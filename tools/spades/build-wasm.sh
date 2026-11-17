@@ -10,9 +10,10 @@
 # (wide-character paths, LLVM-support Win32 backend, MapViewOfFile); under
 # Memory64 Emscripten behaves like 64-bit Linux, so upstream builds as is.
 #
-# Threads: built WITHOUT OpenMP. SPAdes ships a single-threaded fallback
-# (common/utils/parallel/openmp_wrapper.h) that its own CMake allows with clang.
-# Multithreading is a later milestone (Emscripten has no OpenMP runtime).
+# Threads: OPENMP=1 (default) compiles with -fopenmp; Emscripten builds LLVM's
+# OpenMP runtime (libomp, Wasm64-capable) as a system library on pthreads, so
+# SPAdes' OpenMP code runs unchanged. OPENMP=0 uses SPAdes' own single-threaded
+# fallback (common/utils/parallel/openmp_wrapper.h).
 #
 # TARGET=node (default, NODERAWFS, for validation) or TARGET=web.
 # Usage: tools/spades/build-wasm.sh       (needs emsdk activated)
@@ -27,6 +28,9 @@ SRC="$BUILD_ROOT/src/spades"
 BUILD="$BUILD_ROOT/wasm-spades-$TARGET"
 OUT="$BUILD_ROOT/dist-$TARGET/spades"
 TARGETS="${TARGETS:-spades-hammer spades-core}"
+OPENMP="${OPENMP:-1}"
+[ "$OPENMP" = 1 ] || BUILD="$BUILD-noomp"
+[ "$OPENMP" = 1 ] || OUT="$OUT-noomp"
 
 say() { printf '\033[36m[spades-wasm]\033[0m %s\n' "$*"; }
 die() { printf '\033[31m[spades-wasm] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -57,7 +61,10 @@ EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 # arm_neon.h compat header, which breaks inside xxhash.h. All xxHash code paths
 # give identical hashes.
 OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -I$SHIM -DXXH_VECTOR=1 -Wno-pragma-clang-attribute"
-LINK="-O3 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
+OMP=""
+[ "$OPENMP" = 1 ] && OMP="-fopenmp"
+OPT="$OPT $OMP"
+LINK="-O3 $OMP -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
       -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB \
       -sSTACK_SIZE=16MB -sDEFAULT_PTHREAD_STACK_SIZE=8MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
