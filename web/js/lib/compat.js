@@ -12,9 +12,33 @@ function validate(bytes) {
   try { return WebAssembly.validate(bytes); } catch { return false; }
 }
 
+/** Major version of a Chromium-based browser (Chrome, Edge, ...), or null. */
+function chromiumVersion() {
+  const brands = navigator.userAgentData?.brands || [];
+  const b = brands.find((x) => x.brand === "Chromium");
+  if (b) return Number(b.version);
+  const m = /Chrom(?:e|ium)\/(\d+)/.exec(navigator.userAgent);
+  return m ? Number(m[1]) : null;
+}
+
+// The tools' runtime refuses older Chromium ("requires Chrome v133"), and JSPI
+// ships in 137. Feature probes alone are not enough: an outdated Chrome can
+// validate a 64-bit module (behind a flag or partially) and still fail at run time.
+const MIN_CHROMIUM = 137;
+
 export function checkCapabilities() {
   const hasWasm = typeof WebAssembly === "object";
+  const chromium = chromiumVersion();
   return [
+    {
+      key: "version",
+      label: chromium ? `Chrome/Edge ${chromium}` : "Browser",
+      ok: chromium !== null && chromium >= MIN_CHROMIUM,
+      help: chromium !== null
+        ? `This browser is version ${chromium}; version ${MIN_CHROMIUM} or newer is needed. ` +
+          "Update it (in Chrome: Settings > About Chrome), then reload this page."
+        : `Use Chrome or Edge ${MIN_CHROMIUM}+ (Firefox and Safari are not supported yet).`,
+    },
     {
       key: "isolation",
       label: "Multithreading",

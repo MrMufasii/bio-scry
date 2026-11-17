@@ -368,9 +368,42 @@ function drawContigMap(svg, contigs) {
 
 openWorkflow(WORKFLOWS[0]);
 
-// Local development only: render a results screen from sample outputs.
+// Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+  // Render a results screen from sample outputs.
   globalThis.benchtopDebug = {
     showResults: (outputs) => showResults(WORKFLOWS[0], $("#workflow"), outputs, true),
   };
+  // ?autorun=<url>&type=--nano-hq&threads=8 : load reads from a URL and run, then
+  // store timings in localStorage("autorun-result"). For timing in a tab that no
+  // automation debugger is attached to (an attached debugger slows WebAssembly ~4x).
+  const q = new URLSearchParams(location.search);
+  if (q.get("autorun")) {
+    (async () => {
+      const url = q.get("autorun");
+      const blob = await fetch(url).then((r) => r.blob());
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], url.split("/").pop()));
+      const input = $("#reads");
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change"));
+      if (q.get("type")) $("#read-type").value = q.get("type");
+      if (q.get("threads")) $("#threads").value = q.get("threads");
+      const t0 = Date.now();
+      $("#run").click();
+      const timer = setInterval(async () => {
+        if ($("#run").textContent === "Assembling…") return;
+        clearInterval(timer);
+        const lines = $("#log").textContent.split("\n")
+          .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting/.test(l));
+        const info = $("#contig-table")?.innerText || "";
+        try {
+          localStorage.setItem("autorun-result", JSON.stringify({
+            seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3").textContent,
+            stages: lines, contigs: info,
+          }));
+        } catch { /* storage unavailable */ }
+      }, 1000);
+    })();
+  }
 }

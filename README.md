@@ -32,9 +32,9 @@ Accuracy is identity to the MG1655 reference (NC_000913.3) over primary alignmen
 | Native macOS Flye, run 1 | 4,622,750 bp, 99.6376% | 99.6388% (4,638,182 / 4,654,994) | 68 s |
 | Native macOS Flye, run 2 | 4,622,749 bp, 99.6376% | 99.6388% (4,638,181 / 4,654,993) | 68 s |
 | WebAssembly under Node | | 99.6386% (4,638,168) | 93 s |
-| Browser, first version | 4,622,746 bp, 99.6376% | 99.6389% (4,638,179) | 22 min 31 s |
-| Browser + mimalloc | 4,622,748 bp, 99.6376% | 99.6388% (4,638,180) | 13 min 24 s |
-| **Browser + parallel Python** | 4,622,743 bp, 99.6375% | 99.6387% (4,638,175) | **7 min 08 s** |
+| **Browser: normal Chrome tab** | 4,622,747 bp | (same 4 contigs) | **1 min 50 s** |
+| Browser under automation, final version | 4,622,738 bp, 99.6373% | 99.6386% (4,638,168) | 6 min 45 s |
+| Browser under automation, first version | 4,622,746 bp, 99.6376% | 99.6389% (4,638,179) | 22 min 31 s |
 
 All runs give the same 4 contigs (4.62 Mb chromosome, 85 kb, 13.5 kb, 4.7 kb).
 **Native Flye is not deterministic with several threads**: two identical native runs
@@ -42,18 +42,31 @@ differ by a base. So on real data the right check is accuracy against the refere
 not byte equality, and on that the browser matches native (all runs within
 4,638,168–4,638,182 matching bases).
 
-Where the browser time goes now (the browser pane was a hidden background page in
-these tests, which macOS schedules on efficiency cores):
+**Measure in a normal tab.** Browser automation (the built-in app pane, or Chrome
+controlled through the Claude in Chrome extension) attaches Chrome's debugger, and with a
+debugger attached V8 runs WebAssembly about 4× slower. A 10,000-bubble polisher
+benchmark (`web/bench.html`) shows it:
 
-| Stage | Browser, before | Browser, now | Native |
-|---|---|---|---|
-| Assembly (C++) | 85 s | 97 s | 18 s |
-| Alignment for consensus (minimap2 + samtools) | 39 s | 36 s | 4 s |
-| Consensus (Flye's Python) | ~4 min | **63 s** (7 regions, 7 helper Pythons) | 9 s |
-| Repeat graph + contigs (C++) | 26 s | 26 s | 6 s |
-| Alignment for polishing | 52 s | 29 s | 4 s |
-| Bubble separation (Flye's Python) | 4.4 min | **67 s** (14 regions, 8 helper Pythons) | 10 s |
-| Bubble correction (C++ polisher) | 94 s | 96 s | 16 s |
+| Polisher, 10,000 bubbles | 1 thread | 8 threads |
+|---|---|---|
+| Native | 1.84 s | 0.36 s |
+| WebAssembly under Node | 2.33 s | 0.55 s |
+| Chrome with debugger attached | 7.27 s | 1.96 s |
+| **Chrome, normal tab** | **1.81 s** | **0.33 s** |
+
+So the browser build itself runs at native speed. For timing, open the app with
+`?autorun=<reads URL>&type=--nano-hq&threads=8` (localhost only) in a tab no tool
+controls; it stores the timings in `localStorage["autorun-result"]`.
+
+Where the time goes in a normal Chrome tab:
+
+| Stage | Chrome | Native |
+|---|---|---|
+| Assembly (C++) | 21 s | 18 s |
+| Consensus: alignment + Python (7 regions, 7 helper Pythons: 17 s) | 28 s | 13 s |
+| Repeat graph + contigs (C++) | 8 s | 6 s |
+| Polishing: alignment + bubbles (14 regions, 8 helpers: 20 s) + C++ polisher (22 s) | 52 s | 30 s |
+| **Total** | **1 min 50 s** | **68 s** |
 
 **Parallel Python.** Natively Flye runs its Python consensus and bubble stages in 8
 processes. In the browser each region now goes to a separate helper Pyodide worker
@@ -80,6 +93,10 @@ native ones do.
   single-threaded** (686 s vs 16 s native). Linking with `-sMALLOC=mimalloc`
   (per-thread heaps) cut a 10,000-bubble benchmark from 18.1 s to 0.55 s and the real
   polishing step from 686 s to 94 s. Output is unchanged.
+- **Link-time optimisation.** The link step now uses `-O3`. Before, Emscripten linked at
+  its debug default: runtime assertions (including a check that reads the browser version
+  from the user-agent string and refused a current Chrome whose user-agent string was
+  overridden) and no `wasm-opt` pass. The `.wasm` files are about 10% smaller.
 - **Buffered output.** The polisher flushed its output file after every bubble
   (`std::endl`). Under WebAssembly each flush is a syscall relayed to the main thread.
   Replaced with `'\n'`; the bytes written are identical
@@ -106,6 +123,7 @@ web/                          the web app (static files)
   js/engine/pool.js             page side: helper Pythons for parallel stages
   js/engine/py-helper-worker.js a helper Python running single jobs
   js/engine/selftest-worker.js  diagnostics (nested workers, isolation)
+  bench.html                    polisher speed benchmark (development)
   js/workflows/                 workflow definitions (Flye now; others listed as planned)
   py/biobridge.py               subprocess/multiprocessing shims for Python drivers
   vendor/                       staged build outputs (git-ignored)
@@ -180,8 +198,8 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
 
 1. ✅ Flye in the browser: drop in FASTQ, get `assembly.fasta`, stats and a contig map.
 2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
-3. Speed: ✅ parallel Python stages (13.4 → 7.1 min). Next: measure in a foreground
-   Chrome tab; assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
+3. ✅ Speed: real E. coli assembly in 1 min 50 s in a normal Chrome tab (native 68 s).
+   Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
 4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
 5. Assembly and polishing: SPAdes (OpenMP replaced by a thread pool), Raven, Polypolish,
    pypolca, dnaapler.

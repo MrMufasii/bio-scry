@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Engine Benchmark</title>
+  <style>
+    :root { --bg: #f3efe6; --ink: #1d1b16; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #17150f; --ink: #f1ebdd; } }
+    body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--ink);
+      font: 15px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <h1>Engine benchmark</h1>
+  <p>Development diagnostic: runs Flye's polisher (WebAssembly) on 10,000 bubbles with 1 and
+    8 threads. Needs the files in <code>vendor/test-data</code>.</p>
+  <pre id="out">running…</pre>
+  <script type="module">
+    import * as B from "./js/engine/tools.js";
+    const out = document.getElementById("out");
+    const get = async (p) => new Uint8Array(await fetch(p).then((r) => r.arrayBuffer()));
+    try {
+      B.register("fm-bench", "vendor/flye/flye-modules");
+      const files = [
+        ["/b/bubbles.fasta", await get("vendor/test-data/bubbles-10k.fasta")],
+        ["/b/subs.mat", await get("vendor/test-data/cfg/nano_r94_substitutions.mat")],
+        ["/b/hopo.mat", await get("vendor/test-data/cfg/nano_r94_g36_homopolymers.mat")],
+      ];
+      await B.load("fm-bench");
+      const result = { when: new Date().toISOString(), ua: navigator.userAgent };
+      for (const t of [1, 8]) {
+        const t0 = performance.now();
+        const r = await B.run("fm-bench", ["polisher", "--bubbles", "/b/bubbles.fasta", "--subs-mat", "/b/subs.mat",
+          "--hopo-mat", "/b/hopo.mat", "--out", "/b/out.fasta", "--threads", String(t)],
+          null, { files: files.map(([p, d]) => [p, d.slice()]), dirs: ["/b"] }, [], null);
+        result["threads" + t] = ((performance.now() - t0) / 1000).toFixed(2) + " s, exit " + r.code;
+      }
+      out.textContent = JSON.stringify(result, null, 2);
+      try { localStorage.setItem("bench-result", JSON.stringify(result)); } catch {}
+    } catch (e) {
+      out.textContent = "failed: " + (e.stack || e);
+    }
+  </script>
+</body>
+</html>

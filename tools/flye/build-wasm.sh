@@ -67,7 +67,10 @@ OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
 # -sMALLOC=mimalloc: Emscripten's default dlmalloc guards the heap with one global
 # lock; with 8 threads allocating small strings/vectors (Flye's polisher) that made
 # the multithreaded run 7x slower than single-threaded. mimalloc has per-thread heaps.
-LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+# -O3 at link time too: without it Emscripten links at its debug default (runtime
+# assertions, which include a user-agent-string browser version check, and no
+# wasm-opt pass over the whole program).
+LINK="-O3 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
       -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
 if [ "$TARGET" = node ]; then
