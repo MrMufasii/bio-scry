@@ -1,7 +1,8 @@
 import { checkCapabilities } from "./lib/compat.js";
 import { parseAssemblyInfo, summarize, formatBp } from "./lib/assembly.js";
 import { WORKFLOWS } from "./workflows/index.js";
-import { register as registerTool, serveTools } from "./engine/tools.js";
+import { register as registerTool, serveTools, clearFileCache } from "./engine/tools.js";
+import { servePython } from "./engine/pool.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -181,12 +182,18 @@ function run(wf, root, files, values) {
   for (const [name, base] of Object.entries(wf.tools)) registerTool(name, base);
   const worker = new Worker(wf.worker, { type: "module" });
   serveTools(worker, { inputs: files, onLine: appendLog });
+  const pool = servePython(worker, {
+    inputs: files, onLine: appendLog,
+    packages: wf.python.packages, setup: wf.python.helperSetup,
+  });
   running = { worker, timer };
   const inputPaths = files.map((f) => "/input/" + f.name);
 
   function finish() {
     clearInterval(timer);
     worker.terminate();
+    pool.terminate();
+    clearFileCache();
     running = null;
     runBtn.disabled = false;
     runBtn.textContent = "Assemble again";
@@ -217,7 +224,11 @@ function run(wf, root, files, values) {
     finish();
     appendLog("Worker error: " + e.message);
   };
-  worker.postMessage({ type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values) });
+  worker.postMessage({
+    type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values),
+    // helper Pythons for parallel stages; each holds a full Pyodide, so cap the count
+    pythonWorkers: Math.min(values.threads, 8),
+  });
 }
 
 // --- results ---------------------------------------------------------------------------

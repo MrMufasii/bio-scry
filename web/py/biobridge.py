@@ -279,3 +279,145 @@ def install():
         except (ValueError, OSError):
             return signal.SIG_DFL
     signal.signal = _safe_signal
+
+
+# --- parallel stages across helper Pyodide workers -----------------------------------
+#
+# Flye's parallel Python stages run `process_in_parallel(worker, args, n)`: n
+# processes pull 1 Mb contig regions from a shared feeder and put results on
+# shared queues. In the browser there are no processes, so for the worker
+# functions listed in PARALLEL_SPECS the coordinator instead hands each region to
+# the next free helper worker (each a separate Pyodide), then replays the
+# results into the real queues *in region order*. That is exactly the order a
+# single process produces, so output is identical to the sequential run.
+#
+# A spec gives argument positions: the chunk feeder, the results and error
+# queues, and (for bubbles) the output file workers append to and its lock.
+
+import pickle as _pickle
+
+PARALLEL_SPECS = {
+    ("flye.polishing.consensus", "_thread_worker"):
+        {"feeder": 1, "results": 3, "errors": 4, "outfile": None, "lock": None},
+    ("flye.polishing.bubbles", "_thread_worker"):
+        {"feeder": 1, "results": 4, "errors": 5, "outfile": 6, "lock": 7},
+}
+
+_parallel_workers = 1
+
+
+def enable_parallel(num_workers):
+    """Route known parallel stages to helper workers (coordinator side)."""
+    global _parallel_workers
+    _parallel_workers = max(1, int(num_workers))
+    # Flye modules bind process_in_parallel at import; patch every binding.
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("flye") and getattr(mod, "process_in_parallel", None) is not None:
+            if getattr(mod.process_in_parallel, "_biobridge", False):
+                continue
+            original = mod.process_in_parallel
+            mod.process_in_parallel = _make_parallel(original)
+
+
+def _make_parallel(original):
+    def process_in_parallel(function, arguments, num_proc):
+        key = (function.__module__, function.__name__)
+        spec = PARALLEL_SPECS.get(key)
+        # The helper count comes from enable_parallel(), not num_proc: results
+        # do not depend on it, and the page caps it by available memory.
+        if spec is None or _parallel_workers <= 1:
+            return original(function, arguments, num_proc)
+        return _run_parallel(key, spec, function, list(arguments), _parallel_workers)
+    process_in_parallel._biobridge = True
+    return process_in_parallel
+
+
+def _run_parallel(key, spec, function, args, num_workers):
+    import os
+    import flye.config.py_cfg as py_cfg
+
+    feeder = args[spec["feeder"]]
+    jobs = list(feeder.fetch_list)
+    results_q, errors_q = args[spec["results"]], args[spec["errors"]]
+    outfile = args[spec["outfile"]] if spec["outfile"] is not None else None
+
+    template = list(args)
+    for k in ("feeder", "results", "errors", "outfile", "lock"):
+        if spec[k] is not None:
+            template[spec[k]] = None
+
+    # The alignment (and its index) is read by samtools in every job: keep one
+    # copy on the page and let helpers refer to it.
+    aln_path = args[0].aln_path
+    externals = [p for p in (aln_path, aln_path + ".csi", aln_path + ".bai") if os.path.exists(p)]
+
+    ctx = _pickle.dumps({"args": template, "cfg": py_cfg.vals, "jobs": jobs},
+                        protocol=_pickle.HIGHEST_PROTOCOL)
+    res = run_sync(js.bioParallelMap(key[0], key[1], to_js(memoryview(ctx)),
+                                     len(jobs), to_js(externals), num_workers))
+    outputs = [bytes(r.to_py()) for r in res]
+
+    appended = []
+    for blob in outputs:
+        r = _pickle.loads(blob)
+        for item in r["results"]:
+            results_q.put(item)
+        for err in r["errors"]:
+            errors_q.put(err)
+        if r["append"]:
+            appended.append(r["append"])
+    if outfile and appended:
+        with open(outfile, "a") as fout:
+            fout.write("".join(appended))
+
+
+class _OneChunk:
+    """Chunk feeder that hands out a single region."""
+    def __init__(self, region):
+        self._region = region
+
+    def get_chunk(self):
+        region, self._region = self._region, None
+        return region
+
+
+_ctx_cache = {}
+
+
+def run_job(module, func, ctx_bytes, call_id, job_index):
+    """Helper side: run one region of a parallel stage, return pickled results."""
+    import importlib
+    import os
+    import flye.config.py_cfg as py_cfg
+
+    if call_id not in _ctx_cache:
+        _ctx_cache.clear()
+        raw = ctx_bytes.to_bytes() if hasattr(ctx_bytes, "to_bytes") else bytes(ctx_bytes)
+        ctx = _pickle.loads(raw)
+        py_cfg.vals.clear()
+        py_cfg.vals.update(ctx["cfg"])
+        _ctx_cache[call_id] = ctx
+    ctx = _ctx_cache[call_id]
+    spec = PARALLEL_SPECS[(module, func)]
+    function = getattr(importlib.import_module(module), func)
+
+    args = list(ctx["args"])
+    args[spec["feeder"]] = _OneChunk(ctx["jobs"][job_index])
+    results_q, errors_q = _queue.Queue(), _queue.Queue()
+    args[spec["results"]] = results_q
+    args[spec["errors"]] = errors_q
+    out_path = None
+    if spec["outfile"] is not None:
+        out_path = "/tmp/biobridge_job_%d.out" % job_index
+        open(out_path, "w").close()
+        args[spec["outfile"]] = out_path
+
+    function(*args)
+
+    appended = None
+    if out_path:
+        with open(out_path) as f:
+            appended = f.read()
+        os.remove(out_path)
+    return _pickle.dumps({"results": list(results_q.queue), "errors": list(errors_q.queue),
+                          "append": appended}, protocol=_pickle.HIGHEST_PROTOCOL)

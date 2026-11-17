@@ -11,6 +11,16 @@ export const flye = {
     "flye-minimap2": "vendor/flye/flye-minimap2",
     "flye-samtools": "vendor/flye/flye-samtools",
   },
+  // Python driver package, and how helper workers prepare for parallel stages
+  python: {
+    packages: [{ url: "vendor/flye/flye-py.zip", extractDir: "/opt/flye" }],
+    helperSetup: `
+sys.path[:0] = ["/opt/flye"]
+biobridge.register_tools("flye-modules", "flye-minimap2", "flye-samtools")
+import flye.utils.utils as _u
+_u.which = lambda program: program
+`,
+  },
   example: {
     url: "vendor/examples/ecoli_500kb_reads.fastq.gz",
     name: "ecoli_500kb_reads.fastq.gz",

@@ -1,25 +1,27 @@
 // Module worker: runs the Flye assembler entirely in the browser.
 //
-// Flye's own (unmodified) Python driver runs here in Pyodide. Its calls to
-// flye-modules / flye-minimap2 / flye-samtools are routed by biobridge.py to
-// bioRunTool(), which sends the tool's input files to the page; the page runs the
-// WebAssembly tool (see tools.js serveTools) and returns the files it changed.
-// JSPI lets the synchronous Python wait for that reply without blocking this
-// worker's event loop.
+// Flye's own (unmodified) Python driver runs here in Pyodide. biobridge routes
+// its tool calls (flye-modules, flye-minimap2, flye-samtools) to the page, which
+// runs the WebAssembly builds (tools.js), and its parallel Python stages
+// (consensus, bubbles) to helper Pyodide workers started by the page (pool.js).
+// JSPI lets the synchronous Python wait for those replies without blocking
+// this worker's event loop.
 //
-// Messages in:  { type: "run", files: File[], args: string[], env?: {} }
-//               { type: "tool-result", id, result | error }
+// Messages in:  { type: "run", files: File[], args: string[], env?: {}, pythonWorkers?: n }
+//               replies: { type: "tool-result" | "pmap-result", id, result | error }
 // Messages out: { type: "log", text } | { type: "stage", name }
-//               | { type: "tool", id, name, args, stdin, bundle }
+//               | { type: "tool" | "pmap" | "share", ... } (requests to the page)
 //               | { type: "done", code, outputs: {name: Blob} } | { type: "error", message }
-import { INPUT_ROOT, collectFiles, applyChanges } from "./tools.js";
-import { loadPyodide } from "../../vendor/pyodide/pyodide.mjs";
+import { INPUT_ROOT } from "./tools.js";
+import { createPython, PageClient } from "./pyenv.js";
 
-const ROOT = new URL("../../", import.meta.url).href; // web/
+export const FLYE_PACKAGES = [{ url: "vendor/flye/flye-py.zip", extractDir: "/opt/flye" }];
 const TOOLS = ["flye-modules", "flye-minimap2", "flye-samtools"];
 const OUT_DIR = "/work/out";
 const OUTPUT_FILES = ["assembly.fasta", "assembly_graph.gfa", "assembly_graph.gv",
   "assembly_info.txt", "flye.log", "params.json"];
+
+let client = null;
 
 function log(text) {
   const m = /^.*>>>STAGE: (\S+)/.exec(text);
@@ -27,36 +29,12 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-// --- tool calls via the page ---------------------------------------------------------
-let nextId = 1;
-const pending = new Map();
-
-let toolEnv = {};
-
-function requestTool(name, args, stdin, bundle) {
-  const id = nextId++;
-  const transfer = bundle.files.map(([, data]) => data.buffer);
-  if (stdin) transfer.push(stdin.buffer);
-  self.postMessage({ type: "tool", id, name, args, stdin, bundle, env: toolEnv }, transfer);
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-}
-
-async function runFlye(files, flyeArgs) {
+async function runFlye({ files, args, env, pythonWorkers }) {
   log("Loading Python (Pyodide)…");
-  const pyodide = await loadPyodide({
-    indexURL: ROOT + "vendor/pyodide/",
-    stdout: log,
-    stderr: log,
-  });
+  const pyodide = await createPython(FLYE_PACKAGES, log);
   const FS = pyodide.FS;
-
-  log("Loading Flye…");
-  const [pkg, bridge] = await Promise.all([
-    fetch(ROOT + "vendor/flye/flye-py.zip").then((r) => r.arrayBuffer()),
-    fetch(ROOT + "py/biobridge.py").then((r) => r.text()),
-  ]);
-  pyodide.unpackArchive(pkg, "zip", { extractDir: "/opt/flye" });
-  FS.writeFile("/opt/biobridge.py", bridge);
+  client = new PageClient(FS, log);
+  client.env = env || {};
 
   // Inputs: mounted read-only from the user's files when possible (no copy).
   FS.mkdirTree(INPUT_ROOT);
@@ -70,18 +48,14 @@ async function runFlye(files, flyeArgs) {
   }
   FS.mkdirTree("/work");
 
-  // Python -> JS bridge for tool calls (awaited from Python via JSPI run_sync).
-  self.bioRunTool = async (name, args, stdin) => {
-    const argv = Array.from(args, String);
-    log("$ " + name + " " + argv.join(" "));
-    const bundle = collectFiles(FS, argv);
-    const res = await requestTool(name, argv, stdin ? new Uint8Array(stdin) : null, bundle);
-    applyChanges(FS, res.changed);
-    return { code: res.code, stdout: res.stdout, stderr: res.stderr };
-  };
+  // Python -> JS bridges (awaited from Python via JSPI run_sync).
+  self.bioRunTool = (name, toolArgs, stdin) => client.runTool(name, toolArgs, stdin);
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers);
 
-  pyodide.globals.set("flye_argv", pyodide.toPy(["flye", ...flyeArgs, "-o", OUT_DIR]));
+  pyodide.globals.set("flye_argv", pyodide.toPy(["flye", ...args, "-o", OUT_DIR]));
   pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+  pyodide.globals.set("python_workers", pythonWorkers || 1);
   const code = await pyodide.runPythonAsync(`
 import sys, os
 sys.path[:0] = ["/opt", "/opt/flye"]
@@ -96,6 +70,7 @@ _u.which = lambda program: program
 
 sys.argv = list(flye_argv)
 from flye.main import main
+biobridge.enable_parallel(python_workers)
 try:
     rc = main()
 except SystemExit as e:
@@ -115,18 +90,10 @@ rc
 
 self.onmessage = async (e) => {
   const m = e.data;
-  if (m.type === "tool-result") {
-    const p = pending.get(m.id);
-    pending.delete(m.id);
-    if (!p) return;
-    if (m.error) p.reject(new Error(m.error));
-    else p.resolve(m.result);
-    return;
-  }
+  if (client && client.handleReply(m)) return;
   if (m.type !== "run") return;
   try {
-    toolEnv = m.env || {};
-    const { code, outputs } = await runFlye(m.files, m.args);
+    const { code, outputs } = await runFlye(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
     self.postMessage({ type: "error", message: String((err && err.stack) || err) });

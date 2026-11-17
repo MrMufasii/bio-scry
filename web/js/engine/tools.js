@@ -55,20 +55,34 @@ function isSkippable(path) {
 // --- driver side -----------------------------------------------------------------------
 
 /**
+ * Remembers which file versions the page already holds, so each version of a
+ * file crosses from the driver to the page once (a BAM is read by many samtools
+ * calls). `external` lists files that exist only on the page: helper workers
+ * see them as empty placeholders and always refer to the page's copy.
+ */
+export class FileSync {
+  constructor() {
+    this.sent = new Map(); // path -> stamp the page holds
+    this.external = new Map(); // path -> stamp (page-only files)
+  }
+}
+
+/**
  * Gather the files a tool invocation needs from the driver's filesystem: every
  * absolute path in args that is a file (with the other files in its directory)
  * or a directory (recursively), plus the directories of output paths that do
- * not exist yet.
- * @returns {{files: [string, Uint8Array][], dirs: string[]}}
+ * not exist yet. Files the page already holds are sent as references.
+ * @param {FileSync} [sync]
+ * @returns {{files: [string, Uint8Array, string][], refs: [string, string][], dirs: string[]}}
  */
-export function collectFiles(hostFS, args) {
-  const files = new Map();
+export function collectFiles(hostFS, args, sync) {
+  const paths = new Set();
   const dirs = new Set();
   for (const a of args) {
     if (!a.startsWith("/") || isSkippable(a)) continue;
     if (isDir(hostFS, a)) {
       dirs.add(a);
-      for (const f of walk(hostFS, a, [])) files.set(f, hostFS.readFile(f));
+      for (const f of walk(hostFS, a, [])) paths.add(f);
     } else if (exists(hostFS, a)) {
       // Include sibling files too: tools often read companions of a named file
       // (Flye's config includes asm_defaults.cfg; BAM index next to the BAM).
@@ -76,15 +90,34 @@ export function collectFiles(hostFS, args) {
       dirs.add(dir);
       for (const entry of hostFS.readdir(dir)) {
         const p = (dir === "/" ? "" : dir) + "/" + entry;
-        if (entry !== "." && entry !== ".." && !isDir(hostFS, p) && !files.has(p)) {
-          files.set(p, hostFS.readFile(p));
-        }
+        if (entry !== "." && entry !== ".." && !isDir(hostFS, p)) paths.add(p);
       }
     } else if (isDir(hostFS, dirname(a))) {
       dirs.add(dirname(a)); // output path or prefix
     }
   }
-  return { files: [...files], dirs: [...dirs] };
+  const files = [];
+  const refs = [];
+  for (const p of paths) {
+    const ext = sync?.external.get(p);
+    if (ext) {
+      refs.push([p, ext]);
+      continue;
+    }
+    const st = stamp(hostFS, p);
+    if (sync && sync.sent.get(p) === st) {
+      refs.push([p, st]);
+    } else {
+      files.push([p, hostFS.readFile(p), st]);
+      sync?.sent.set(p, st);
+    }
+  }
+  return { files, refs, dirs: [...dirs] };
+}
+
+/** Stamp ("mtime:size") of a file in an Emscripten FS, for FileSync. */
+export function fileStamp(FS, path) {
+  return stamp(FS, path);
 }
 
 /** Write a tool's new or modified files back into the driver's filesystem. */
@@ -119,6 +152,19 @@ export function load(name) {
     })());
   }
   return loaded.get(name);
+}
+
+// Driver files the page holds, by path: { stamp, data }. Filled from tool
+// bundles (see FileSync / collectFiles) and by shareFile(); cleared per run.
+const fileCache = new Map();
+
+/** Make a file available to tool runs by reference (path + stamp). */
+export function shareFile(path, stamp, data) {
+  fileCache.set(path, { stamp, data });
+}
+
+export function clearFileCache() {
+  fileCache.clear();
 }
 
 const inputCache = new WeakMap(); // File -> Promise<Uint8Array>
@@ -160,7 +206,8 @@ class ByteSink {
  * @param {string} name registered tool
  * @param {string[]} args argv without the program name
  * @param {Uint8Array|null} stdin
- * @param {{files: [string, Uint8Array][], dirs: string[]}} bundle from collectFiles()
+ * @param {{files: [string, Uint8Array, string][], refs?: [string, string][], dirs: string[]}} bundle
+ *   from collectFiles(); refs name files the page already holds
  * @param {File[]} inputs placed at /input/<name>
  * @param {(line: string) => void} [onStderrLine] live stderr (progress)
  * @param {Record<string, string>} [env] environment variables for the tool
@@ -208,11 +255,22 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env) 
   }
 
   const before = new Map();
-  for (const d of bundle?.dirs || []) mkdirTree(FS, d);
-  for (const [path, data] of bundle?.files || []) {
+  const place = (path, data) => {
     mkdirTree(FS, dirname(path));
-    FS.writeFile(path, data);
+    FS.writeFile(path, data); // copies: the cached array must stay unmodified
     before.set(path, stamp(FS, path));
+  };
+  for (const d of bundle?.dirs || []) mkdirTree(FS, d);
+  for (const [path, data, st] of bundle?.files || []) {
+    if (st) fileCache.set(path, { stamp: st, data });
+    place(path, data);
+  }
+  for (const [path, st] of bundle?.refs || []) {
+    const cached = fileCache.get(path);
+    if (!cached || cached.stamp !== st) {
+      throw new Error(`File not available on the page: ${path} (${st})`);
+    }
+    place(path, cached.data);
   }
 
   let code;

@@ -31,27 +31,38 @@ Accuracy is identity to the MG1655 reference (NC_000913.3) over primary alignmen
 |---|---|---|---|
 | Native macOS Flye, run 1 | 4,622,750 bp, 99.6376% | 99.6388% (4,638,182 / 4,654,994) | 68 s |
 | Native macOS Flye, run 2 | 4,622,749 bp, 99.6376% | 99.6388% (4,638,181 / 4,654,993) | 68 s |
-| WebAssembly under Node | 4,726,224 bp total | 99.6386% | 93 s |
-| **Browser (web app)** | 4,622,748 bp, **99.6376%** | **99.6388%** (4,638,180 / 4,654,993) | 13 min 24 s |
+| WebAssembly under Node | | 99.6386% (4,638,168) | 93 s |
+| Browser, first version | 4,622,746 bp, 99.6376% | 99.6389% (4,638,179) | 22 min 31 s |
+| Browser + mimalloc | 4,622,748 bp, 99.6376% | 99.6388% (4,638,180) | 13 min 24 s |
+| **Browser + parallel Python** | 4,622,743 bp, 99.6375% | 99.6387% (4,638,175) | **7 min 08 s** |
 
 All runs give the same 4 contigs (4.62 Mb chromosome, 85 kb, 13.5 kb, 4.7 kb).
 **Native Flye is not deterministic with several threads**: two identical native runs
 differ by a base. So on real data the right check is accuracy against the reference,
-not byte equality, and on that the browser matches native.
+not byte equality, and on that the browser matches native (all runs within
+4,638,168–4,638,182 matching bases).
 
-Where the browser time goes (the browser pane was a hidden background page in these
-tests, which macOS schedules on efficiency cores):
+Where the browser time goes now (the browser pane was a hidden background page in
+these tests, which macOS schedules on efficiency cores):
 
-| Stage | Browser | Native |
-|---|---|---|
-| Assembly (C++) | 85 s | 18 s |
-| Consensus (Flye's Python) | ~4 min | 9 s |
-| Repeat graph + contigs (C++) | 26 s | 6 s |
-| Bubble separation (Flye's Python) | 4.4 min | 10 s |
-| Bubble correction (C++ polisher) | 94 s | 16 s |
+| Stage | Browser, before | Browser, now | Native |
+|---|---|---|---|
+| Assembly (C++) | 85 s | 97 s | 18 s |
+| Alignment for consensus (minimap2 + samtools) | 39 s | 36 s | 4 s |
+| Consensus (Flye's Python) | ~4 min | **63 s** (7 regions, 7 helper Pythons) | 9 s |
+| Repeat graph + contigs (C++) | 26 s | 26 s | 6 s |
+| Alignment for polishing | 52 s | 29 s | 4 s |
+| Bubble separation (Flye's Python) | 4.4 min | **67 s** (14 regions, 8 helper Pythons) | 10 s |
+| Bubble correction (C++ polisher) | 94 s | 96 s | 16 s |
 
-Flye's Python stages are now the bottleneck: natively they use 8 processes, in the
-browser they run sequentially in Pyodide. Running them in parallel is the next step.
+**Parallel Python.** Natively Flye runs its Python consensus and bubble stages in 8
+processes. In the browser each region now goes to a separate helper Pyodide worker
+started by the page, and the results are merged back in region order, which is exactly
+the order a single process produces. Tested: byte-identical to Flye's sequential path on
+real data with jobs completing in reverse order (`tools/flye/test_parallel_merge.py`),
+and byte-identical to native Flye end to end single-threaded.
+Each samtools call no longer copies the alignment file either: the page keeps one copy
+of each file version and tool calls refer to it.
 
 ### Small test: Flye's bundled E. coli 500 kb set (PacBio CLR)
 
@@ -91,6 +102,9 @@ web/                          the web app (static files)
   index.html, css/, js/app.js   UI: workflows, progress, results
   js/engine/tools.js            runs WebAssembly tools as "processes" (page main thread)
   js/engine/flye-worker.js      Flye's Python driver in Pyodide (module worker)
+  js/engine/pyenv.js            shared Pyodide setup + client for tool/parallel requests
+  js/engine/pool.js             page side: helper Pythons for parallel stages
+  js/engine/py-helper-worker.js a helper Python running single jobs
   js/engine/selftest-worker.js  diagnostics (nested workers, isolation)
   js/workflows/                 workflow definitions (Flye now; others listed as planned)
   py/biobridge.py               subprocess/multiprocessing shims for Python drivers
@@ -98,6 +112,7 @@ web/                          the web app (static files)
 tools/flye/
   build-wasm.sh                 build flye-modules, flye-minimap2, flye-samtools
   test-node.sh                  run Flye's Python driver against the WebAssembly tools
+  test_parallel_merge.py        parallel Python stages == sequential, byte for byte
   patches/flye-mingw.patch      portability patch (from Flye-for-Windows)
   patches/flye-low-memory-kmer-counter.patch   runtime low-memory switch
   patches/flye-buffered-polisher-output.patch  no per-bubble flush in the polisher
@@ -140,8 +155,9 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
   nested workers (a worker starting workers) are not reliable in every browser.
 - Each tool call sends only the files named in its arguments (and their sibling files);
   the user's reads are read once and shared with every tool instance without copying.
-- Flye's `multiprocessing` stages run sequentially in Python; the heavy parallel work
-  is inside the C++ tools, which use real threads.
+- Flye's parallel Python stages (consensus, bubbles) are split by region across helper
+  Pyodide workers that the page starts (`pool.js`); other `multiprocessing` use runs
+  in-process. The C++ tools use real threads.
 
 ## Technical decisions
 
@@ -164,8 +180,8 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
 
 1. ✅ Flye in the browser: drop in FASTQ, get `assembly.fasta`, stats and a contig map.
 2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
-3. Speed: run Flye's Python stages (consensus, bubbles) in parallel; measure in a
-   foreground Chrome tab; assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
+3. Speed: ✅ parallel Python stages (13.4 → 7.1 min). Next: measure in a foreground
+   Chrome tab; assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
 4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
 5. Assembly and polishing: SPAdes (OpenMP replaced by a thread pool), Raven, Polypolish,
    pypolca, dnaapler.
