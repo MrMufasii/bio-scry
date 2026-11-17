@@ -1,0 +1,365 @@
+import { checkCapabilities } from "./lib/compat.js";
+import { parseAssemblyInfo, summarize, formatBp } from "./lib/assembly.js";
+import { WORKFLOWS } from "./workflows/index.js";
+import { register as registerTool, serveTools } from "./engine/tools.js";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+// --- compatibility ---------------------------------------------------------------
+const caps = checkCapabilities();
+const compatEl = $("#compat");
+for (const c of caps) {
+  const chip = document.createElement("span");
+  chip.className = "chip " + (c.ok ? "ok" : "bad");
+  chip.textContent = c.label;
+  chip.title = c.ok ? "Supported" : c.help;
+  compatEl.append(chip);
+}
+const missing = caps.filter((c) => !c.ok);
+
+// --- workflow list -----------------------------------------------------------------
+const list = $("#workflow-list");
+for (const wf of WORKFLOWS) {
+  const li = document.createElement("li");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.disabled = !!wf.planned;
+  b.innerHTML = `<span class="wf-name"></span><span class="wf-sub"></span>`;
+  b.querySelector(".wf-name").textContent = wf.name;
+  b.querySelector(".wf-sub").textContent = wf.sub;
+  if (wf.planned) b.querySelector(".wf-name").insertAdjacentHTML("beforeend", '<span class="soon">soon</span>');
+  b.addEventListener("click", () => openWorkflow(wf));
+  li.append(b);
+  list.append(li);
+  wf.button = b;
+}
+
+let running = null; // { worker, timer }
+
+function openWorkflow(wf) {
+  if (running) return;
+  for (const w of WORKFLOWS) w.button.setAttribute("aria-current", String(w === wf));
+  const main = $("#workflow");
+  main.replaceChildren($("#" + wf.template).content.cloneNode(true));
+  if (missing.length) {
+    const n = document.createElement("div");
+    n.className = "notice";
+    n.innerHTML = "<strong>This browser can't run the tools yet.</strong> ";
+    n.append(missing.map((m) => `${m.label}: ${m.help}`).join(" "));
+    main.prepend(n);
+  }
+  setupForm(wf, main);
+}
+
+// --- form -----------------------------------------------------------------------------
+function setupForm(wf, root) {
+  const form = $("#flye-form", root);
+  const fileInput = $("#reads", root);
+  const drop = $("#drop", root);
+  const picked = $("#picked", root);
+  const runBtn = $("#run", root);
+  const hint = $("#run-hint", root);
+  let files = [];
+
+  const cores = navigator.hardwareConcurrency || 4;
+  $("#threads", root).value = Math.max(1, Math.min(16, cores - 1));
+
+  function setFiles(list) {
+    files = Array.from(list);
+    picked.hidden = files.length === 0;
+    picked.replaceChildren(...files.map((f) => {
+      const s = document.createElement("span");
+      s.textContent = `${f.name} · ${formatBp(f.size).join(" ").replace("bp", "B").replace("kb", "kB").replace("Mb", "MB")}`;
+      return s;
+    }));
+    refresh();
+  }
+  function refresh() {
+    const blocked = missing.length > 0;
+    runBtn.disabled = blocked || files.length === 0;
+    hint.textContent = blocked ? "Unsupported browser" : files.length ? "" : "Add reads to start";
+  }
+
+  fileInput.addEventListener("change", () => setFiles(fileInput.files));
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); setFiles(e.dataTransfer.files); });
+
+  $("#use-example", root).addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.textContent = "Loading example…";
+    const blob = await fetch(wf.example.url).then((r) => r.blob());
+    setFiles([new File([blob], wf.example.name)]);
+    for (const [id, v] of Object.entries(wf.example.settings)) $("#" + id, root).value = v;
+    btn.textContent = "Example loaded";
+  });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!form.reportValidity() || !files.length) return;
+    const values = {
+      readType: $("#read-type", root).value,
+      genomeSize: $("#genome-size", root).value.trim(),
+      threads: Number($("#threads", root).value) || 1,
+      meta: $("#meta", root).checked,
+      lowMemory: $("#low-memory", root).checked,
+      iterations: $("#iterations", root).value,
+    };
+    run(wf, root, files, values);
+  });
+  refresh();
+}
+
+// --- run ---------------------------------------------------------------------------
+function run(wf, root, files, values) {
+  const progress = $("#progress", root);
+  const results = $("#results", root);
+  const gel = $("#gel", root);
+  const logEl = $("#log", root);
+  const runBtn = $("#run", root);
+  const elapsed = $("#elapsed", root);
+
+  results.hidden = true;
+  progress.hidden = false;
+  runBtn.disabled = true;
+  runBtn.textContent = "Assembling…";
+  logEl.textContent = "";
+  $("h3", progress).textContent = "Running";
+
+  gel.style.setProperty("--lanes", wf.stages.length);
+  gel.replaceChildren(...wf.stages.map((s) => {
+    const li = document.createElement("li");
+    li.dataset.stage = s.id;
+    li.innerHTML = '<div class="well"><div class="band"></div></div><span class="lane-name"></span>';
+    li.querySelector(".lane-name").textContent = s.label;
+    return li;
+  }));
+  let current = null;
+  function setStage(id) {
+    const lanes = [...gel.children];
+    const idx = lanes.findIndex((l) => l.dataset.stage === id);
+    if (idx < 0) return;
+    lanes.forEach((l, i) => {
+      l.classList.toggle("done", i < idx);
+      l.classList.toggle("active", i === idx);
+    });
+    current = id;
+  }
+
+  let pending = "";
+  let flushQueued = false;
+  function appendLog(text) {
+    pending += text + "\n";
+    if (!flushQueued) {
+      flushQueued = true;
+      // a timer, not requestAnimationFrame: keeps flushing while the tab is in the background
+      setTimeout(() => {
+        const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+        const frag = document.createDocumentFragment();
+        for (const line of pending.split("\n")) {
+          if (!line) continue;
+          const span = document.createElement("span");
+          if (line.startsWith("$ ")) span.className = "cmd";
+          else if (/ERROR|Traceback|aborted/i.test(line)) span.className = "err";
+          span.textContent = line + "\n";
+          frag.append(span);
+        }
+        logEl.append(frag);
+        if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+        pending = "";
+        flushQueued = false;
+      }, 100);
+    }
+  }
+
+  const t0 = performance.now();
+  const timer = setInterval(() => {
+    const s = Math.round((performance.now() - t0) / 1000);
+    elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }, 1000);
+
+  for (const [name, base] of Object.entries(wf.tools)) registerTool(name, base);
+  const worker = new Worker(wf.worker, { type: "module" });
+  serveTools(worker, { inputs: files, onLine: appendLog });
+  running = { worker, timer };
+  const inputPaths = files.map((f) => "/input/" + f.name);
+
+  function finish() {
+    clearInterval(timer);
+    worker.terminate();
+    running = null;
+    runBtn.disabled = false;
+    runBtn.textContent = "Assemble again";
+  }
+
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "log") appendLog(m.text);
+    else if (m.type === "stage") setStage(m.name);
+    else if (m.type === "done") {
+      finish();
+      const ok = m.code === 0 && m.outputs["assembly.fasta"];
+      [...gel.children].forEach((l) => {
+        l.classList.remove("active");
+        if (ok) l.classList.add("done");
+      });
+      if (!ok && current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
+      $("h3", progress).textContent = ok ? `Finished in ${elapsed.textContent}` : "Stopped with an error";
+      showResults(wf, root, m.outputs, ok);
+    } else if (m.type === "error") {
+      finish();
+      appendLog(m.message);
+      $("h3", progress).textContent = "Stopped with an error";
+      if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
+    }
+  };
+  worker.onerror = (e) => {
+    finish();
+    appendLog("Worker error: " + e.message);
+  };
+  worker.postMessage({ type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values) });
+}
+
+// --- results ---------------------------------------------------------------------------
+async function showResults(wf, root, outputs, ok) {
+  const results = $("#results", root);
+  const downloads = $("#downloads", root);
+  downloads.replaceChildren();
+  for (const out of wf.outputs) {
+    const blob = outputs[out.name];
+    if (!blob) continue;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = out.name;
+    a.className = out.primary ? "primary" : "";
+    a.innerHTML = `<span></span><small></small>`;
+    a.querySelector("span").textContent = out.label;
+    a.querySelector("small").textContent = out.name;
+    downloads.append(a);
+  }
+  results.hidden = false;
+  const verdict = $("#verdict", root);
+
+  if (!ok || !outputs["assembly_info.txt"]) {
+    verdict.textContent = "No assembly was produced. Check the log for details.";
+    verdict.className = "verdict partial";
+    $("#stats", root).replaceChildren();
+    $("#contig-table", root).replaceChildren();
+    $("#contig-map", root).replaceChildren();
+    return;
+  }
+
+  const contigs = parseAssemblyInfo(await outputs["assembly_info.txt"].text());
+  const s = summarize(contigs);
+  verdict.className = "verdict";
+  verdict.textContent = s.count === 1 && s.circular === 1
+    ? "One circular contig: likely a complete chromosome."
+    : `${s.count} contig${s.count === 1 ? "" : "s"}, ${s.circular} circular.`;
+
+  const stat = (label, [v, unit]) => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
+  $("#stats", root).innerHTML = [
+    stat("Total length", formatBp(s.total)),
+    stat("Contigs", [s.count, ""]),
+    stat("N50", formatBp(s.n50)),
+    stat("Largest", formatBp(s.largest)),
+    stat("Circular", [s.circular, ""]),
+    stat("Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
+  ].join("");
+
+  const table = $("#contig-table", root);
+  table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th><th class="num">Coverage</th>
+    <th>Shape</th><th class="hide-sm">Repeat</th></tr></thead>`;
+  const tbody = document.createElement("tbody");
+  for (const c of contigs) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td><td></td><td class="hide-sm"></td>`;
+    const td = tr.children;
+    td[0].textContent = c.name;
+    td[1].textContent = c.length.toLocaleString();
+    td[2].textContent = c.coverage + "×";
+    td[3].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
+    td[4].textContent = c.repeat ? "yes" : "";
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  drawContigMap($("#contig-map", root), contigs);
+}
+
+/** Circular contigs as rings (circumference ∝ length), linear contigs as bars. */
+function drawContigMap(svg, contigs) {
+  const NS = "http://www.w3.org/2000/svg";
+  const W = 760;
+  const PAD = 16;
+  const LABEL = 22;
+  const max = Math.max(...contigs.map((c) => c.length));
+  const maxR = 70;
+  const anyRing = contigs.some((c) => c.circular);
+  const ringR = (c) => Math.max(6, maxR * Math.sqrt(c.length / max));
+  // Lay items out in rows; a row is as tall as its tallest item.
+  const rows = [];
+  let row = { items: [], width: PAD, height: 0 };
+  for (const c of contigs.slice(0, 40)) {
+    // every slot is at least as wide as its label (12px monospace ≈ 7.3px/char)
+    const labelW = `${c.name} · ${formatBp(c.length).join(" ")}`.length * 7.3 + 10;
+    const item = c.circular
+      ? { c, kind: "ring", r: ringR(c), w: Math.max(2 * ringR(c) + 24, labelW), h: 2 * ringR(c) + 8 }
+      : { c, kind: "bar", len: Math.max(8, (W - 2 * PAD) * (c.length / max)), h: 10 };
+    if (item.kind === "bar") item.w = Math.max(item.len, labelW);
+    if (row.items.length && row.width + item.w > W - PAD) {
+      rows.push(row);
+      row = { items: [], width: PAD, height: 0 };
+    }
+    item.x = row.width;
+    row.items.push(item);
+    row.width += item.w + 16;
+    row.height = Math.max(row.height, item.h);
+  }
+  if (row.items.length) rows.push(row);
+
+  svg.replaceChildren();
+  let y = PAD;
+  for (const r of rows) {
+    for (const it of r.items) {
+      const label = document.createElementNS(NS, "text");
+      label.textContent = `${it.c.name} · ${formatBp(it.c.length).join(" ")}`;
+      if (it.kind === "ring") {
+        const cx = it.x + it.w / 2;
+        const cy = y + r.height / 2;
+        const circle = document.createElementNS(NS, "circle");
+        circle.setAttribute("class", "ring");
+        circle.setAttribute("cx", cx);
+        circle.setAttribute("cy", cy);
+        circle.setAttribute("r", it.r);
+        circle.setAttribute("stroke-width", Math.max(3, it.r / 7));
+        svg.append(circle);
+        label.setAttribute("x", cx);
+        label.setAttribute("y", y + r.height + 16);
+        label.setAttribute("text-anchor", "middle");
+      } else {
+        const by = y + (r.height - 10) / 2;
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("class", "bar");
+        rect.setAttribute("x", it.x);
+        rect.setAttribute("y", by);
+        rect.setAttribute("width", it.len);
+        rect.setAttribute("height", 10);
+        rect.setAttribute("rx", 3);
+        svg.append(rect);
+        label.setAttribute("x", it.x);
+        label.setAttribute("y", y + r.height + 16);
+      }
+      svg.append(label);
+    }
+    y += r.height + LABEL + (anyRing ? 12 : 6);
+  }
+  svg.setAttribute("viewBox", `0 0 ${W} ${y + PAD / 2}`);
+}
+
+openWorkflow(WORKFLOWS[0]);
+
+// Local development only: render a results screen from sample outputs.
+if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+  globalThis.benchtopDebug = {
+    showResults: (outputs) => showResults(WORKFLOWS[0], $("#workflow"), outputs, true),
+  };
+}

@@ -1,0 +1,27 @@
+--- a/src/sequence/vertex_index.cpp	2026-11-17 12:34:58
++++ b/src/sequence/vertex_index.cpp	2026-11-17 12:34:58
+@@ -8,6 +8,7 @@
+ #include <algorithm>
+ #include <queue>
+ #include <cmath>
++#include <cstdlib>
+ 
+ #include "vertex_index.h"
+ #include "../common/logger.h"
+@@ -18,7 +19,15 @@
+ 
+ void VertexIndex::countKmers()
+ {
+-	_kmerCounter.count(/*use flat counter*/ true);
++	//FLYE_HASH_KMER_COUNTER=1 (low-memory mode): count k-mers in the hash table
++	//only. The flat counter is a fixed 4^k/2-byte array (8 GB at k=17); natively
++	//the OS commits only touched pages, but in a browser tab all of it must be
++	//allocated and later scanned. The hash counter uses memory proportional to
++	//the number of distinct k-mers. Frequencies are identical, but iteration
++	//order differs, so assemblies can differ slightly from upstream Flye.
++	const char* hashOnly = std::getenv("FLYE_HASH_KMER_COUNTER");
++	bool useFlat = !(hashOnly && hashOnly[0] == '1');
++	_kmerCounter.count(/*use flat counter*/ useFlat);
+ }
+ 
+ 

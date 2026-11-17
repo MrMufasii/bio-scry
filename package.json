@@ -1,0 +1,12 @@
+{
+  "name": "bioinformatics-universal-porting",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "bash tools/web/stage.sh",
+    "dev": "node tools/web/serve.mjs"
+  },
+  "dependencies": {
+    "pyodide": "314.0.7"
+  }
+}

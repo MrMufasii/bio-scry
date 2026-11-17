@@ -4,3 +4,4 @@ build/
 dist/
 *.wasm
 __pycache__/
+web/vendor/

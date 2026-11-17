@@ -46,6 +46,7 @@ if [ ! -e "$SRC/.ported" ]; then
     tar xzf "$TARBALL" -C "$SRC" --strip-components=1
     say "applying portability patch"
     patch -p1 -s -d "$SRC" < "$HERE/patches/flye-mingw.patch"
+    patch -p1 -s -d "$SRC" < "$HERE/patches/flye-low-memory-kmer-counter.patch"
     mkdir -p "$SRC/_shim"; cp "$HERE/shim/"*.h "$SRC/_shim/"
     touch "$SRC/.ported"
 fi
@@ -56,15 +57,21 @@ cd "$SRC"
 # -sMEMORY64=1: 64-bit WebAssembly. Flye static_asserts sizeof(size_t)==8 (its k-mer
 # encoding packs up to 31-mers into a size_t), and 64-bit memory also lifts the 4 GB cap.
 # Browser support: Chrome/Edge 133+, Firefox 134+.
-OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1"
-LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+# -fwasm-exceptions: Flye's C++ core uses exceptions for control flow (Emscripten
+# disables catching by default); native WebAssembly exceptions are fast.
+EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
+# Low-memory mode is a runtime switch: FLYE_HASH_KMER_COUNTER=1 in the tool's
+# environment (patches/flye-low-memory-kmer-counter.patch). Default = upstream.
+OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
+LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
       -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
 if [ "$TARGET" = node ]; then
     LINK="$LINK -sENVIRONMENT=node -sNODERAWFS=1"
 else
-    LINK="$LINK -sENVIRONMENT=web,worker -sMODULARIZE=1 -sINVOKE_RUN=0 \
-          -sEXPORTED_RUNTIME_METHODS=callMain,FS -lworkerfs.js -sFORCE_FILESYSTEM=1"
+    # ES modules: the engine runs in a module worker (Pyodide requires one).
+    LINK="$LINK -sENVIRONMENT=web,worker -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
+          -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1"
 fi
 mkdir -p "$OUT"
 
@@ -92,18 +99,21 @@ say "building samtools/htslib 1.9"
   emconfigure ./configure --without-curses --disable-bz2 --disable-lzma --with-htslib=htslib-1.9 \
       CFLAGS="$OPT -fcommon -I$SRC/_shim -D_FILE_OFFSET_BITS=64" >/dev/null
   emmake make -j "$JOBS" AR=emar RANLIB=emranlib samtools LDFLAGS="$LINK -sEXPORT_NAME=FlyeSamtools" >/dev/null
-  # the Makefile links to "samtools"; point its loader at the renamed .wasm
-  sed 's/samtools\.wasm/flye-samtools.wasm/g' samtools > "$OUT/flye-samtools.js"
+  # The Makefile links to "samtools", and the generated loader refers to its own
+  # file name (for the .wasm, and for pthread workers in the browser build).
+  sed -e 's/samtools\.wasm/flye-samtools.wasm/g' \
+      -e 's/new URL("samtools",/new URL("flye-samtools.js",/g' samtools > "$OUT/flye-samtools.js"
   cp samtools.wasm "$OUT/flye-samtools.wasm" )
 
 # --- 5. flye-modules ---------------------------------------------------------------
 say "building flye-modules"
-emmake make -C src release -j "$JOBS" CXX=em++ BIN_DIR="$SRC/bin" \
+# Link to flye-modules.js: the generated loader refers to its own file name
+# (pthread workers in the browser build start from it).
+emmake make -C src release -j "$JOBS" CXX=em++ BIN_DIR="$SRC/bin" MODULES_BIN="$SRC/bin/flye-modules.js" \
     CXXFLAGS="$OPT -std=c++11 -Wall -Wextra -Wno-missing-field-initializers \
               -I../lib/libcuckoo -I../lib/interval_tree -I../lib/lemon -I../lib/minimap2 -I../_shim" \
     LDFLAGS="$LINK -sEXPORT_NAME=FlyeModules ../lib/minimap2/libminimap2.a" >/dev/null
-cp "$SRC/bin/flye-modules" "$OUT/flye-modules.js"
-cp "$SRC/bin/flye-modules.wasm" "$OUT/flye-modules.wasm"
+cp "$SRC/bin/flye-modules.js" "$SRC/bin/flye-modules.wasm" "$OUT/"
 
 # --- 6. Flye's Python driver + configs ----------------------------------------------
 rm -rf "$OUT/flye"; cp -R flye "$OUT/flye"
