@@ -55,9 +55,12 @@ browser they run sequentially in Pyodide. Running them in parallel is the next s
 
 ### Small test: Flye's bundled E. coli 500 kb set (PacBio CLR)
 
-The browser, Node and native builds produced byte-identical assemblies on this set
-(418,481 bp) before the allocator change below. That agreement depended on thread
-timing: native Flye itself gives 418,481 bp with 8 threads and 418,448 bp with one.
+**Single-threaded, the WebAssembly build is byte-identical to native at every stage**
+(disjointigs, consensus, contigs and final assembly; 418,448 bp, SHA-256 of the
+sequence `6f35c035764f9b58…`). With several threads Flye's results depend on thread
+timing, natively too: native gives 418,448 bp with one thread and 418,481 bp with 8.
+So the port computes exactly what Flye computes, and multithreaded runs vary the way
+native ones do.
 
 ### Performance fixes found on real data
 
