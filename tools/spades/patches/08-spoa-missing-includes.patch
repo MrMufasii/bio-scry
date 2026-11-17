@@ -1,0 +1,20 @@
+diff -ru a/ext/src/spoa/src/alignment_engine.cpp b/ext/src/spoa/src/alignment_engine.cpp
+--- a/ext/src/spoa/src/alignment_engine.cpp	2026-11-17 17:06:37
++++ b/ext/src/spoa/src/alignment_engine.cpp	2026-11-17 17:06:37
+@@ -1,5 +1,6 @@
+ // Copyright (c) 2020 Robert Vaser
+ 
++#include <cstdlib>  // std::abs (was only included transitively)
+ #include "spoa/alignment_engine.hpp"
+ 
+ #include <algorithm>
+diff -ru a/ext/src/spoa/src/graph.cpp b/ext/src/spoa/src/graph.cpp
+--- a/ext/src/spoa/src/graph.cpp	2026-11-17 17:06:37
++++ b/ext/src/spoa/src/graph.cpp	2026-11-17 17:06:37
+@@ -1,5 +1,6 @@
+ // Copyright (c) 2020 Robert Vaser
+ 
++#include <iterator>  // std::inserter (was only included transitively)
+ #include "spoa/graph.hpp"
+ 
+ #include <algorithm>

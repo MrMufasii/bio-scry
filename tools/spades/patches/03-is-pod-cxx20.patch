@@ -1,0 +1,61 @@
+--- a/src/common/io/binary/binary.hpp	2026-11-17 17:03:09
++++ b/src/common/io/binary/binary.hpp	2026-11-17 17:03:09
+@@ -18,6 +18,13 @@
+ #include <memory>
+ #include <cstdint>
+ 
++#include <type_traits>
++
++// std::is_pod was deprecated in C++20 and is gone from newer libc++ (e.g.
++// Emscripten's). This is its exact definition.
++template<class T>
++inline constexpr bool is_pod_v = std::is_trivial<T>::value && std::is_standard_layout<T>::value;
++
+ namespace io {
+ 
+ namespace binary {
+@@ -34,7 +41,7 @@
+ // TODO implement special wrapper for pointers and disable direct serialization
+ template<typename T>
+ static constexpr Encoding GetEncoding() {
+-    return !std::is_pod<T>::value ? Encoding::Unknown :
++    return !is_pod_v<T> ? Encoding::Unknown :
+            std::is_floating_point<T>::value || sizeof(T) == 1 || std::is_pointer<T>::value ? Encoding::Raw : //Required because is_signed is true for floats
+            std::is_unsigned<T>::value ? Encoding::ULEB128 :
+            std::is_signed<T>::value ? Encoding::SLEB128 :
+@@ -233,7 +240,7 @@
+     }
+ 
+     template <typename T>
+-    std::enable_if_t<std::is_pod<T>::value> raw(const T &value) {
++    std::enable_if_t<is_pod_v<T>> raw(const T &value) {
+         os_.write(reinterpret_cast<const char*>(&value), sizeof(T));
+     }
+ 
+@@ -244,7 +251,7 @@
+     }
+ 
+     template <typename T>
+-    std::enable_if_t<std::is_pod<T>::value> raw_array(const T *p, size_t count) {
++    std::enable_if_t<is_pod_v<T>> raw_array(const T *p, size_t count) {
+         os_.write(reinterpret_cast<const char*>(p), count * sizeof(T));
+     }
+ 
+@@ -272,7 +279,7 @@
+     }
+ 
+     template <typename T>
+-    std::enable_if_t<std::is_pod<T>::value> raw(T &value) {
++    std::enable_if_t<is_pod_v<T>> raw(T &value) {
+         is_.read(reinterpret_cast<char*>(&value), sizeof(T));
+     }
+ 
+@@ -283,7 +290,7 @@
+     }
+ 
+     template <typename T>
+-    std::enable_if_t<std::is_pod<T>::value> raw_array(T *p, size_t count) {
++    std::enable_if_t<is_pod_v<T>> raw_array(T *p, size_t count) {
+         is_.read(reinterpret_cast<char*>(p), count * sizeof(T));
+     }
+ 

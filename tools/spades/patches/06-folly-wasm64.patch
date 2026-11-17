@@ -1,0 +1,13 @@
+--- a/ext/include/folly/PackedSyncPtr.h	2026-11-17 17:04:11
++++ b/ext/include/folly/PackedSyncPtr.h	2026-11-17 17:04:11
+@@ -21,7 +21,9 @@
+ #include <folly/Portability.h>
+ #include <folly/synchronization/PicoSpinLock.h>
+ 
+-#if !FOLLY_X64 && !FOLLY_PPC64 && !FOLLY_AARCH64
++// 64-bit WebAssembly qualifies too: pointers are 64-bit and, with memory capped
++// well below 2^48 bytes, the top 16 bits are always free.
++#if !FOLLY_X64 && !FOLLY_PPC64 && !FOLLY_AARCH64 && !defined(__wasm64__)
+ #error "PackedSyncPtr is x64, ppc64 or aarch64 specific code."
+ #endif
+ 

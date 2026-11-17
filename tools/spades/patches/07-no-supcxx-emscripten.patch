@@ -1,0 +1,11 @@
+--- a/src/cmake/flags.cmake	2026-11-17 17:04:45
++++ b/src/cmake/flags.cmake	2026-11-17 17:04:45
+@@ -23,7 +23,7 @@
+ if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
+   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -stdlib=libc++")
+   # Require libsupc++ on Linux
+-  if (UNIX AND NOT APPLE)
++  if (UNIX AND NOT APPLE AND NOT EMSCRIPTEN)  # Emscripten uses libc++abi
+     set(SYSTEM_LIBRARIES "supc++")
+   endif()
+ endif()

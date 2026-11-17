@@ -1,0 +1,10 @@
+--- a/src/common/utils/stl_utils.hpp	2026-11-17 17:03:39
++++ b/src/common/utils/stl_utils.hpp	2026-11-17 17:03:39
+@@ -8,6 +8,7 @@
+ 
+ #pragma once
+ 
++#include <iterator>  // std::back_inserter (was only included transitively)
+ #include "utils/verify.hpp"
+ 
+ #include <algorithm>

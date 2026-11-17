@@ -1,0 +1,11 @@
+--- a/ext/include/xxh/xxhash.h	2026-11-17 17:03:29
++++ b/ext/include/xxh/xxhash.h	2026-11-17 17:03:29
+@@ -3693,7 +3693,7 @@
+ #  if defined(__ARM_NEON__) || defined(__ARM_NEON) \
+    || (defined(_M_ARM) && _M_ARM >= 7) \
+    || defined(_M_ARM64) || defined(_M_ARM64EC) \
+-   || (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>)) /* WASM SIMD128 via SIMDe */
++   || (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>) && !defined(__EMSCRIPTEN__)) /* WASM SIMD128 via SIMDe; Emscripten: use its SSE2 emulation instead */
+ #    define inline __inline__  /* circumvent a clang bug */
+ #    include <arm_neon.h>
+ #    undef inline

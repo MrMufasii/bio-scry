@@ -1,0 +1,11 @@
+--- a/ext/src/llvm/CMakeLists.txt	2026-11-17 16:58:17
++++ b/ext/src/llvm/CMakeLists.txt	2026-11-17 16:58:17
+@@ -7,6 +7,8 @@
+ include(CheckIncludeFiles)
+ include(CheckIncludeFileCXX)
+ include(CheckSymbolExists)
++# Used below; upstream only works when an earlier find_package(OpenMP) happened to load it.
++include(CheckLibraryExists)
+ 
+ check_include_file(execinfo.h  HAVE_EXECINFO_H)
+ check_include_file(signal.h    HAVE_SIGNAL_H)
