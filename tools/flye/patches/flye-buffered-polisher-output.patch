@@ -1,0 +1,33 @@
+--- a/src/polishing/bubble_processor.cpp	2026-11-17 13:33:44
++++ b/src/polishing/bubble_processor.cpp	2026-11-17 13:33:44
+@@ -115,9 +115,13 @@
+ {
+ 	for (auto& bubble : bubbles)
+ 	{
++		//'\n', not std::endl: endl flushes the file on every bubble. Under
++		//WebAssembly each flush is a syscall proxied to the main thread while
++		//_stateMutex is held, which serialised all worker threads (40x slower).
++		//Output bytes are unchanged; the stream is flushed when it is closed.
+ 		_consensusFile << ">" << bubble.header << " " << bubble.position
+-			 		   << " " << bubble.branches.size() << " " << bubble.subPosition << std::endl
+-			 		   << bubble.candidate << std::endl;
++			 		   << " " << bubble.branches.size() << " " << bubble.subPosition << '\n'
++			 		   << bubble.candidate << '\n';
+ 	}
+ }
+ 
+@@ -142,11 +146,11 @@
+ 		{
+ 			 _logFile << std::fixed
+ 				 << std::setw(22) << std::left << "Consensus: " 
+-				 << std::right << stepInfo.sequence << std::endl
++				 << std::right << stepInfo.sequence << '\n'
+ 				 << std::setw(22) << std::left << "Score: " << std::right 
+-				 << std::setprecision(2) << stepInfo.score << std::endl;
++				 << std::setprecision(2) << stepInfo.score << '\n';
+ 
+-			_logFile << std::endl;
++			_logFile << '\n';
+ 		}
+ 		_logFile << "-----------------\n";
+ 	}

@@ -16,28 +16,70 @@ over directly to WebAssembly.
 
 ## Status
 
-| Tool | In the browser | Matches native | Universal native |
+| Tool | In the browser | Accuracy vs native | Universal native |
 |---|---|---|---|
-| **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ **bit-identical** (E. coli 500 kb test) | planned |
+| **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ same accuracy on real nanopore data | planned |
 | SPAdes, Bakta, QC, typing, Snippy-style variants, phylogeny | planned | | |
 
-Flye on its bundled E. coli 500 kb test (PacBio CLR, 8 threads, M-series Mac):
+### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
-| Run | Result | SHA-256 of sequence | Wall time |
+46,733 MinION reads, 128 Mb, about 28× coverage, `--nano-hq`, 8 threads, M-series Mac.
+Accuracy is identity to the MG1655 reference (NC_000913.3) over primary alignments
+(`minimap2 -x asm5 -c --eqx`).
+
+| Run | Chromosome | Total identity | Wall time |
 |---|---|---|---|
-| Native macOS Flye | 1 contig, 418,481 bp | `1af2ef75…aa0da0f` | 51 s |
-| WebAssembly under Node | identical | `1af2ef75…aa0da0f` | 108 s |
-| **Browser (web app)** | identical | `1af2ef75…aa0da0f` | 4 min 42 s |
-| Native, low-memory mode | 1 contig, 418,483 bp | `d0a1b6d3…ca89f0e` | |
-| **Browser, low-memory mode** | identical to native low-memory | `d0a1b6d3…ca89f0e` | 2 min 49 s |
+| Native macOS Flye, run 1 | 4,622,750 bp, 99.6376% | 99.6388% (4,638,182 / 4,654,994) | 68 s |
+| Native macOS Flye, run 2 | 4,622,749 bp, 99.6376% | 99.6388% (4,638,181 / 4,654,993) | 68 s |
+| WebAssembly under Node | 4,726,224 bp total | 99.6386% | 93 s |
+| **Browser (web app)** | 4,622,748 bp, **99.6376%** | **99.6388%** (4,638,180 / 4,654,993) | 13 min 24 s |
 
-**Low-memory mode.** Flye counts k-mers in a fixed 8 GB table (4^17 / 2 bytes at k=17).
-Natively the operating system only commits the pages it touches, but a browser tab has
-to allocate the whole table and later scan it, which dominates the browser run time
-and fails on machines with less memory. Low-memory mode (`FLYE_HASH_KMER_COUNTER=1`,
-an option in the web app) counts in Flye's hash table instead. The frequencies are the
-same, but the hash table is iterated in a different order, so the assembly can differ
-from standard Flye by a few bases (here: 2 bp). The default stays exactly upstream.
+All runs give the same 4 contigs (4.62 Mb chromosome, 85 kb, 13.5 kb, 4.7 kb).
+**Native Flye is not deterministic with several threads**: two identical native runs
+differ by a base. So on real data the right check is accuracy against the reference,
+not byte equality, and on that the browser matches native.
+
+Where the browser time goes (the browser pane was a hidden background page in these
+tests, which macOS schedules on efficiency cores):
+
+| Stage | Browser | Native |
+|---|---|---|
+| Assembly (C++) | 85 s | 18 s |
+| Consensus (Flye's Python) | ~4 min | 9 s |
+| Repeat graph + contigs (C++) | 26 s | 6 s |
+| Bubble separation (Flye's Python) | 4.4 min | 10 s |
+| Bubble correction (C++ polisher) | 94 s | 16 s |
+
+Flye's Python stages are now the bottleneck: natively they use 8 processes, in the
+browser they run sequentially in Pyodide. Running them in parallel is the next step.
+
+### Small test: Flye's bundled E. coli 500 kb set (PacBio CLR)
+
+The browser, Node and native builds produced byte-identical assemblies on this set
+(418,481 bp) before the allocator change below. That agreement depended on thread
+timing: native Flye itself gives 418,481 bp with 8 threads and 418,448 bp with one.
+
+### Performance fixes found on real data
+
+- **Allocator.** Emscripten's default `malloc` (dlmalloc) uses one global lock. With 8
+  threads allocating small strings and vectors, Flye's polisher ran **7× slower than
+  single-threaded** (686 s vs 16 s native). Linking with `-sMALLOC=mimalloc`
+  (per-thread heaps) cut a 10,000-bubble benchmark from 18.1 s to 0.55 s and the real
+  polishing step from 686 s to 94 s. Output is unchanged.
+- **Buffered output.** The polisher flushed its output file after every bubble
+  (`std::endl`). Under WebAssembly each flush is a syscall relayed to the main thread.
+  Replaced with `'\n'`; the bytes written are identical
+  (`patches/flye-buffered-polisher-output.patch`).
+
+### Low-memory mode
+
+Flye counts k-mers in a fixed 8 GB table (4^17 / 2 bytes at k=17) for raw or older
+reads (not for `--nano-hq`, which uses a minimizer index). Natively the operating
+system only commits the pages it touches, but a browser tab has to allocate the
+whole table and later scan it. Low-memory mode (`FLYE_HASH_KMER_COUNTER=1`, an option
+in the web app) counts in Flye's hash table instead. The frequencies are the same, but
+the table is iterated in a different order, so assemblies can differ by a few bases
+(2 bp on the 500 kb set). The default stays exactly upstream.
 
 ## Layout
 
@@ -55,6 +97,7 @@ tools/flye/
   test-node.sh                  run Flye's Python driver against the WebAssembly tools
   patches/flye-mingw.patch      portability patch (from Flye-for-Windows)
   patches/flye-low-memory-kmer-counter.patch   runtime low-memory switch
+  patches/flye-buffered-polisher-output.patch  no per-bubble flush in the polisher
   shim/                         POSIX header shims (execinfo.h, regex.h)
 tools/web/
   stage.sh                      copy builds, Pyodide and example data into web/vendor
@@ -109,6 +152,7 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
   `Cross-Origin-Embedder-Policy: require-corp`.
 - **Exceptions.** Flye's C++ uses exceptions; built with native WebAssembly exceptions
   (`-fwasm-exceptions`).
+- **Allocator.** `-sMALLOC=mimalloc` for multithreaded allocation (see above).
 - **Python bridge.** Flye's Python stages (orchestration, consensus, bubble detection;
   about 4,700 lines) run unchanged under Pyodide 314.0.7. Synchronous tool calls use JSPI,
   which needs Chrome/Edge 137+. Firefox and Safari are not supported yet.
@@ -116,17 +160,18 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
 ## Roadmap
 
 1. ✅ Flye in the browser: drop in FASTQ, get `assembly.fasta`, stats and a contig map.
-2. Web app: assembly-graph (GFA) viewer, project storage (OPFS), test on large real data
-   (e.g. 4.6 Mb E. coli nanopore), Firefox/Safari support without JSPI.
-3. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
-4. Assembly and polishing: SPAdes (OpenMP replaced by a thread pool), Raven, Polypolish,
+2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
+3. Speed: run Flye's Python stages (consensus, bubbles) in parallel; measure in a
+   foreground Chrome tab; assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
+4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
+5. Assembly and polishing: SPAdes (OpenMP replaced by a thread pool), Raven, Polypolish,
    pypolca, dnaapler.
-5. Annotation and typing: Bakta-lite, then full Bakta; AMRFinderPlus, mlst, MOB-suite, Kleborate.
-6. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
+6. Annotation and typing: Bakta-lite, then full Bakta; AMRFinderPlus, mlst, MOB-suite, Kleborate.
+7. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
    `bcftools csq`, core alignment).
-7. Phylogeny: snp-dists, FastTree, IQ-TREE 2, Gubbins, Panaroo.
-8. Viewers: igv.js, Open Vector Editor, tree viewer, combined report.
-9. Universal native builds (Cosmopolitan) and website hand-off to them.
+8. Phylogeny: snp-dists, FastTree, IQ-TREE 2, Gubbins, Panaroo.
+9. Viewers: igv.js, Open Vector Editor, tree viewer, combined report.
+10. Universal native builds (Cosmopolitan) and website hand-off to them.
 
 Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
 

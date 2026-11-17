@@ -47,6 +47,7 @@ if [ ! -e "$SRC/.ported" ]; then
     say "applying portability patch"
     patch -p1 -s -d "$SRC" < "$HERE/patches/flye-mingw.patch"
     patch -p1 -s -d "$SRC" < "$HERE/patches/flye-low-memory-kmer-counter.patch"
+    patch -p1 -s -d "$SRC" < "$HERE/patches/flye-buffered-polisher-output.patch"
     mkdir -p "$SRC/_shim"; cp "$HERE/shim/"*.h "$SRC/_shim/"
     touch "$SRC/.ported"
 fi
@@ -63,7 +64,10 @@ EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 # Low-memory mode is a runtime switch: FLYE_HASH_KMER_COUNTER=1 in the tool's
 # environment (patches/flye-low-memory-kmer-counter.patch). Default = upstream.
 OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
-LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+# -sMALLOC=mimalloc: Emscripten's default dlmalloc guards the heap with one global
+# lock; with 8 threads allocating small strings/vectors (Flye's polisher) that made
+# the multithreaded run 7x slower than single-threaded. mimalloc has per-thread heaps.
+LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
       -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
 if [ "$TARGET" = node ]; then
