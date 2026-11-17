@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+#
+# Build Flye's native components as WebAssembly with Emscripten.
+#
+#   flye-modules.js/.wasm   the C++ assembler core (assemble/repeat/contigger/polisher)
+#   flye-minimap2.js/.wasm  vendored minimap2 2.24
+#   flye-samtools.js/.wasm  vendored samtools/htslib 1.9
+#
+# Source: upstream Flye 2.9.6 (commit 886b8c1) + the portability patch from
+# MrMufasii/Flye-for-Windows (persistent thread pool, thread-safe logger, fixed
+# BFContainer iterator, LLP64 literal fix). The pool fix matters for the web:
+# Emscripten threads are Web Workers, which are expensive to spawn.
+#
+# TARGET=node (default) builds with NODERAWFS so the tools read/write the real
+# filesystem; used to validate against native Flye. TARGET=web builds browser
+# modules (MEMFS/WORKERFS, files passed in by the JS driver).
+#
+# Usage: tools/flye/build-wasm.sh            (needs emsdk activated)
+#        TARGET=web tools/flye/build-wasm.sh
+#
+# Build trees live in $BUILD_ROOT (default ~/.cache/bioinfo-universal) because
+# Flye's Makefiles break on paths containing spaces.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
+TARGET="${TARGET:-node}"
+JOBS="${JOBS:-8}"
+FLYE_COMMIT="886b8c1"
+SRC="$BUILD_ROOT/wasm-$TARGET/flye"
+OUT="$BUILD_ROOT/dist-$TARGET/flye"
+
+say() { printf '\033[36m[flye-wasm]\033[0m %s\n' "$*"; }
+die() { printf '\033[31m[flye-wasm] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+command -v emcc >/dev/null || die "emcc not found; run: source ~/.local/emsdk/emsdk_env.sh"
+
+# --- 1. pristine source + patch ------------------------------------------------
+TARBALL="$BUILD_ROOT/dl/flye-$FLYE_COMMIT.tar.gz"
+if [ ! -f "$TARBALL" ]; then
+    mkdir -p "$BUILD_ROOT/dl"
+    say "downloading Flye $FLYE_COMMIT"
+    curl -fsSL -o "$TARBALL" "https://github.com/mikolmogorov/Flye/archive/$FLYE_COMMIT.tar.gz"
+fi
+if [ ! -e "$SRC/.ported" ]; then
+    rm -rf "$SRC"; mkdir -p "$SRC"
+    tar xzf "$TARBALL" -C "$SRC" --strip-components=1
+    say "applying portability patch"
+    patch -p1 -s -d "$SRC" < "$HERE/patches/flye-mingw.patch"
+    mkdir -p "$SRC/_shim"; cp "$HERE/shim/"*.h "$SRC/_shim/"
+    touch "$SRC/.ported"
+fi
+cd "$SRC"
+
+# --- 2. common flags -------------------------------------------------------------
+# -msimd128 + -msse4.1: Emscripten maps SSE intrinsics onto 128-bit WebAssembly SIMD.
+# -sMEMORY64=1: 64-bit WebAssembly. Flye static_asserts sizeof(size_t)==8 (its k-mer
+# encoding packs up to 31-mers into a size_t), and 64-bit memory also lifts the 4 GB cap.
+# Browser support: Chrome/Edge 133+, Firefox 134+.
+OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1"
+LINK="-pthread -sUSE_ZLIB=1 -sMEMORY64=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+      -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
+      -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
+if [ "$TARGET" = node ]; then
+    LINK="$LINK -sENVIRONMENT=node -sNODERAWFS=1"
+else
+    LINK="$LINK -sENVIRONMENT=web,worker -sMODULARIZE=1 -sINVOKE_RUN=0 \
+          -sEXPORTED_RUNTIME_METHODS=callMain,FS -lworkerfs.js -sFORCE_FILESYSTEM=1"
+fi
+mkdir -p "$OUT"
+
+# --- 3. minimap2 (library for flye-modules + standalone tool) ----------------------
+# sse2only selects the non-dispatching ksw2 kernels; with -msse4.1 they compile to
+# their SSE4.1 paths (no x86 cpuid dispatch, which WebAssembly cannot do).
+say "building minimap2"
+( cd lib/minimap2
+  emmake make clean >/dev/null 2>&1 || true
+  emmake make -j "$JOBS" sse2only=1 CC=emcc AR=emar \
+      CFLAGS="$OPT -Wall -Wno-unused-function" LIBS="-lm -pthread" \
+      minimap2 libminimap2.a >/dev/null
+  # relink the CLI with Emscripten settings
+  emcc $OPT main.o -o "$OUT/flye-minimap2.js" libminimap2.a -lm $LINK -sEXPORT_NAME=FlyeMinimap2 )
+
+# --- 4. samtools/htslib ------------------------------------------------------------
+say "building samtools/htslib 1.9"
+( cd lib/samtools-1.9/htslib-1.9
+  emmake make distclean >/dev/null 2>&1 || true
+  emconfigure ./configure --disable-bz2 --disable-lzma --disable-libcurl --disable-plugins \
+      CFLAGS="$OPT -fcommon -D_FILE_OFFSET_BITS=64" >/dev/null
+  emmake make -j "$JOBS" AR=emar RANLIB=emranlib libhts.a >/dev/null )
+( cd lib/samtools-1.9
+  emmake make distclean >/dev/null 2>&1 || true
+  emconfigure ./configure --without-curses --disable-bz2 --disable-lzma --with-htslib=htslib-1.9 \
+      CFLAGS="$OPT -fcommon -I$SRC/_shim -D_FILE_OFFSET_BITS=64" >/dev/null
+  emmake make -j "$JOBS" AR=emar RANLIB=emranlib samtools LDFLAGS="$LINK -sEXPORT_NAME=FlyeSamtools" >/dev/null
+  # the Makefile links to "samtools"; point its loader at the renamed .wasm
+  sed 's/samtools\.wasm/flye-samtools.wasm/g' samtools > "$OUT/flye-samtools.js"
+  cp samtools.wasm "$OUT/flye-samtools.wasm" )
+
+# --- 5. flye-modules ---------------------------------------------------------------
+say "building flye-modules"
+emmake make -C src release -j "$JOBS" CXX=em++ BIN_DIR="$SRC/bin" \
+    CXXFLAGS="$OPT -std=c++11 -Wall -Wextra -Wno-missing-field-initializers \
+              -I../lib/libcuckoo -I../lib/interval_tree -I../lib/lemon -I../lib/minimap2 -I../_shim" \
+    LDFLAGS="$LINK -sEXPORT_NAME=FlyeModules ../lib/minimap2/libminimap2.a" >/dev/null
+cp "$SRC/bin/flye-modules" "$OUT/flye-modules.js"
+cp "$SRC/bin/flye-modules.wasm" "$OUT/flye-modules.wasm"
+
+# --- 6. Flye's Python driver + configs ----------------------------------------------
+rm -rf "$OUT/flye"; cp -R flye "$OUT/flye"
+find "$OUT/flye" -name '__pycache__' -type d -prune -exec rm -rf {} +
+
+say "done -> $OUT"
+ls -la "$OUT"
