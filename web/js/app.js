@@ -187,7 +187,7 @@ function run(wf, root, files, values) {
 
   registerTools(wf.tools);
   // Reference data for the tools (read from the browser's storage on demand).
-  const dataReady = wf.data ? datastore.files(wf.data.name).then(setDataFiles) : Promise.resolve();
+  const dataReady = wf.data ? datastore.filesFor(wf.data).then(setDataFiles) : Promise.resolve();
   const inputPaths = files.map((f) => "/input/" + f.name);
   let worker = null;
   let pool = { terminate() {} };
@@ -256,7 +256,7 @@ function run(wf, root, files, values) {
   };
   dataReady.then(() => worker.postMessage({
     type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values),
-    dbName: wf.data?.name,
+    data: wf.data ? { name: wf.data.name, extras: (wf.data.extras || []).map(({ name, mount }) => ({ name, mount })) } : null,
     // helper Pythons for parallel stages; each holds a full Pyodide, so cap the count
     pythonWorkers: Math.min(values.threads, 8),
   }), (err) => failed("Database not readable: " + err));
@@ -289,19 +289,36 @@ function setupData(wf, root, onReady) {
   const folderInput = $("#data-folder", panel);
   const fmtGB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
 
+  const extras = wf.data.extras || [];
+  async function missingExtras() {
+    const out = [];
+    for (const x of extras) if (!(await datastore.status(x.name))) out.push(x);
+    return out;
+  }
   async function show() {
     const st = await datastore.status(wf.data.name);
-    panel.classList.toggle("ready", !!st);
-    state.textContent = st
-      ? `Installed (${fmtGB(st.bytes)}, ${st.files} files). Stored in this browser; nothing is uploaded.`
-      : `Not installed yet. Needs about ${fmtGB(wf.data.bytes)} of browser storage, once.`;
+    const missing = st ? await missingExtras() : extras;
+    const ready = !!st && !missing.length;
+    panel.classList.toggle("ready", ready);
+    state.textContent = ready
+      ? `Installed (${fmtGB(st.bytes)}, ${st.files} files${extras.length ? " + " + extras.map((x) => x.label).join(", ") : ""}). Stored in this browser; nothing is uploaded.`
+      : st
+        ? `Also needs: ${missing.map((x) => x.label).join(", ")}.`
+        : `Not installed yet. Needs about ${fmtGB(wf.data.bytes)} of browser storage, once.`;
     $("#data-remove", panel).hidden = !st;
-    onReady(!!st);
+    onReady(ready);
+    return { st, missing };
+  }
+  // Extras (e.g. a current AMRFinderPlus database) always come from their mirror.
+  async function installExtras(onProgress) {
+    for (const x of await missingExtras()) {
+      await datastore.installFromUrl(x.name, x.mirror, { onProgress, version: x.label });
+    }
   }
 
   async function install(fn) {
     const { quota, usage } = await datastore.quota();
-    if (quota && quota - usage < wf.data.bytes * 1.05) {
+    if (fn && quota && quota - usage < wf.data.bytes * 1.05) {
       state.textContent = `Not enough browser storage: ${fmtGB(wf.data.bytes)} needed, ` +
         `${fmtGB(Math.max(0, quota - usage))} available. Free up disk space and try again.`;
       return;
@@ -309,11 +326,13 @@ function setupData(wf, root, onReady) {
     await datastore.persist();
     panel.classList.add("busy");
     bar.hidden = false;
+    const progress = ({ done, total, file }) => {
+      bar.value = total ? done / total : 0;
+      state.textContent = `Installing… ${fmtGB(done)} of ${fmtGB(total)} (${file})`;
+    };
     try {
-      await fn(({ done, total, file }) => {
-        bar.value = total ? done / total : 0;
-        state.textContent = `Installing… ${fmtGB(done)} of ${fmtGB(total)} (${file})`;
-      });
+      if (fn) await fn(progress);
+      await installExtras(progress);
     } catch (err) {
       state.textContent = "Install failed: " + (err.message || err);
       panel.classList.remove("busy");
@@ -341,9 +360,11 @@ function setupData(wf, root, onReady) {
     install((onProgress) => datastore.installFromUrl(wf.data.name, wf.data.mirror, { onProgress, version: wf.data.version })));
   $("#data-remove", panel).addEventListener("click", async () => {
     await datastore.remove(wf.data.name);
+    for (const x of extras) await datastore.remove(x.name);
     show();
   });
-  show();
+  // An installed main database with a missing extra: fetch the extra now.
+  show().then(({ st, missing }) => { if (st && missing.length) install(null); });
 }
 
 // --- results ---------------------------------------------------------------------------

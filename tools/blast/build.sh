@@ -27,6 +27,7 @@ mkdir -p "$DL" "$OUT" "$BUILD_ROOT/bin"
 SHIM="$BUILD_ROOT/wasm-shim"; mkdir -p "$SHIM/sys"
 cp "$HERE/../common/"*.h "$HERE/../common/node-stdin.js" "$SHIM/"; cp "$HERE/../common/sys/"*.h "$SHIM/sys/"
 cp "$HERE/../common/emcc-exec" "$BUILD_ROOT/bin/emcc-exec"; cp "$HERE/../common/emcc-exec" "$BUILD_ROOT/bin/emxx-exec"
+cp "$HERE/wasm-prelude.h" "$SHIM/blast-prelude.h"
 
 [ -f "$DL/ncbi-blast-2.17.0+-src.tar.gz" ] || curl -fsSL -o "$DL/ncbi-blast-2.17.0+-src.tar.gz" \
     https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/ncbi-blast-2.17.0+-src.tar.gz
@@ -36,8 +37,8 @@ if [ ! -d "$SRC/c++" ]; then
 fi
 
 # 64-bit memory, threads, SIMD (SSE via WebAssembly SIMD; BitMagic's own WASM mode)
-export EMCC_CFLAGS="-sMEMORY64=1 -pthread -msimd128 -msse4.1 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
-  -I$SHIM -sUSE_ZLIB=1 -sUSE_BZIP2=1 -DBMWASMSIMDOPT"
+export EMCC_CFLAGS="-sMEMORY64=1 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
+  -I$SHIM -sUSE_ZLIB=1 -sUSE_BZIP2=1 -DBMWASMSIMDOPT -include $SHIM/blast-prelude.h"
 export EMCC_EXEC_LDFLAGS="-sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
   -sPTHREAD_POOL_SIZE_STRICT=0 -sDEFAULT_PTHREAD_STACK_SIZE=4MB --pre-js $SHIM/node-stdin.js"
 

@@ -6,7 +6,7 @@
 # amrfinder is a driver: it runs blastp (BLAST+, tools/blast), hmmsearch (HMMER,
 # built with Infernal in tools/bakta) and its own helpers through system(). The
 # WebAssembly amrfinder replaces system() with the page's process host
-# (tools/common/spawn-emscripten.c, JSPI), runs on one thread itself, and finds
+# (tools/common/spawn-emscripten.c, JSPI; 64-bit: it asserts 64-bit long), runs on one thread itself, and finds
 # its helper programs in /opt/amrfinder (placeholders; patch amrfinder-01).
 #
 # TARGET=native | node | web.  Programs: amrfinder amr_report fasta_check
@@ -56,20 +56,22 @@ if [ "$TARGET" = native ]; then
         $CXX -pthread -o "$OUT/$p" $objs
     done
 else
-    # Two builds of the objects: amrfinder (single-threaded, JSPI, system() bridge,
-    # 32-bit) and the helpers (the usual threaded 64-bit builds).
+    # Two builds of the objects: amrfinder (single-threaded, JSPI, system() bridge)
+    # and the helpers (the usual threaded 64-bit builds).
     EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
     DRV="$WORK/driver"; HLP="$WORK/helpers"; mkdir -p "$DRV" "$HLP"
+    cp "$HERE/stdio-shim.h" "$SHIM/amrfinder-stdio.h"
+    CXXF="$CXXF -I$SHIM -include $SHIM/amrfinder-stdio.h"
     for o in amrfinder common gff tsv; do
-        eval "em++ -O2 $EH ${CXXF/-O3/} -c \"$S/$o.cpp\" -o \"$DRV/$o.o\"" &
+        eval "em++ -O2 -sMEMORY64=1 $EH ${CXXF/-O3/} -c \"$S/$o.cpp\" -o \"$DRV/$o.o\"" &
     done
     for o in amrfinder_index amr_report fasta_check fasta_extract fasta2parts gff_check dna_mutation \
              disruption2genesymbol common gff alignment seq graph; do
         eval "$CXX $OPT ${CXXF/-O3/} -c \"$S/$o.cpp\" -o \"$HLP/$o.o\"" &
     done
     wait
-    emcc -O2 -c "$COMMON/spawn-emscripten.c" -o "$DRV/spawn.o"
-    DLINK="-O2 $EH -sJSPI -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB -sEXIT_RUNTIME=1"
+    emcc -O2 -sMEMORY64=1 -c "$COMMON/spawn-emscripten.c" -o "$DRV/spawn.o"
+    DLINK="-O2 -sMEMORY64=1 $EH -sJSPI -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB -sEXIT_RUNTIME=1"
     if [ "$TARGET" = node ]; then
         DLINK="$DLINK -sENVIRONMENT=node -sNODERAWFS=1 --pre-js $BUILD_ROOT/bin/node-spawn.js"
     else

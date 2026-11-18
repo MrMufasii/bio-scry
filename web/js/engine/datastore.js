@@ -133,3 +133,19 @@ export async function installFromUrl(name, base, { onProgress, version } = {}) {
   await writeStream(dir, MARKER, new Blob([JSON.stringify(marker)]).stream());
   return marker;
 }
+
+/**
+ * All files a workflow's data needs, by path relative to the data root: the
+ * main database plus its extras (each { name, mount }), an extra's files placed
+ * under its mount and replacing whatever the main database has there (e.g. a
+ * newer AMRFinderPlus database at amrfinderplus-db/latest).
+ */
+export async function filesFor(data) {
+  const all = await files(data.name);
+  for (const extra of data.extras || []) {
+    const prefix = extra.mount.replace(/\/$/, "") + "/";
+    for (const p of [...all.keys()]) if (p.startsWith(prefix)) all.delete(p);
+    for (const [p, f] of await files(extra.name)) all.set(prefix + p, f);
+  }
+  return all;
+}

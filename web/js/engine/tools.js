@@ -263,7 +263,8 @@ function dataFilesFor(args) {
     if (!a.startsWith(DATA_ROOT + "/")) continue;
     const rel = a.slice(DATA_ROOT.length + 1);
     if (dataFiles.has(rel)) out.set(rel, dataFiles.get(rel));
-    else for (const [p, f] of dataFiles) if (p.startsWith(rel + ".")) out.set(p, f);
+    // a prefix of files (/db/rRNA -> rRNA.i1m ...) or a directory (amrfinderplus-db/latest)
+    else for (const [p, f] of dataFiles) if (p.startsWith(rel + ".") || p.startsWith(rel.replace(/\/$/, "") + "/")) out.set(p, f);
   }
   return out;
 }
@@ -437,7 +438,9 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   for (const d of bundle?.dirs || []) {
     if (!isDir(FS, d)) continue;
     for (const f of walk(FS, d, [])) {
-      if (isSkippable(f) || seen.has(f) || fromPackages.has(f)) continue;
+      // a driver's /tmp is its own; a child program shares its caller's (opts.child)
+      const skipped = opts.child ? !f.startsWith("/tmp") && isSkippable(f) : isSkippable(f);
+      if (skipped || seen.has(f) || fromPackages.has(f)) continue;
       seen.add(f);
       const was = before.get(f);
       if (was !== undefined && stamp(FS, f) === was) continue;
@@ -494,7 +497,7 @@ function childBundle(FS, argv, cwd) {
 async function runChild(parentFS, name, argv, stdin, cwd, runtime, env) {
   const bundle = childBundle(parentFS, argv, cwd);
   const res = await run(name, argv, stdin, bundle, runtime.inputs, runtime.onLine,
-    { ...runtime.env, ...env }, { cwd });
+    { ...runtime.env, ...env }, { cwd, child: true });
   for (const [p, d] of res.changed) {
     mkdirTree(parentFS, dirname(p));
     parentFS.writeFile(p, d);

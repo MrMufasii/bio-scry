@@ -1,0 +1,35 @@
+--- a/c++/src/util/regexp/config.h
++++ b/c++/src/util/regexp/config.h
+@@ -246,7 +246,9 @@
+ /* #undef SUPPORT_DIFF_FUZZ */
+ 
+ /* Define to any value to enable support for Just-In-Time compiling. */
++#ifndef __EMSCRIPTEN__ /* sljit has no WebAssembly backend */
+ #define SUPPORT_JIT 1
++#endif
+ 
+ /* Define to any value to allow pcre2grep to be linked with libbz2, so that it
+    is able to handle .bz2 files. */
+--- a/c++/include/util/impl/compile_time_bits.hpp
++++ b/c++/include/util/impl/compile_time_bits.hpp
+@@ -764,7 +764,7 @@
+ 
+         size_t get_alignment() const
+         { // debug method for unit tests
+-            return std::uintptr_t(m_backend.get_index()) % std::hardware_constructive_interference_size;
++            return std::uintptr_t(m_backend.get_index()) % 64; // cache line (std::hardware_constructive_interference_size; not in every C++ library)
+         }
+ 
+         constexpr auto& get_backend() const noexcept { return m_backend; }
+--- a/c++/src/connect/ncbi_lbdns.c
++++ b/c++/src/connect/ncbi_lbdns.c
+@@ -54,6 +54,9 @@
+ #include <arpa/nameser.h>
+ #include <netinet/in.h>
+ #include <resolv.h>
++#ifdef __EMSCRIPTEN__
++typedef unsigned long u_long;  /* BSD type the resolver code uses */
++#endif
+ 
+ #define NCBI_USE_ERRCODE_X   Connect_LBSM  /* errors: 32 and up */
+ 

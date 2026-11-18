@@ -69,7 +69,7 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-async function runBakta({ files, args, dbName }) {
+async function runBakta({ files, args, data }) {
   log("Loading Python (Pyodide) and Bakta…");
   const pyodide = await createPython(PACKAGES, log);
   const wheels = await fetch(ROOT + "vendor/bakta/wheels.json").then((r) => r.json());
@@ -83,7 +83,7 @@ async function runBakta({ files, args, dbName }) {
   // Inputs and the database, read-only and read from disk on demand.
   FS.mkdirTree(INPUT_ROOT);
   FS.mount(WORKERFS, { files }, INPUT_ROOT);
-  const db = await datastore.files(dbName);
+  const db = await datastore.filesFor(data);
   if (!db.size) throw new Error("The Bakta database is not installed.");
   FS.mkdirTree(DATA_ROOT);
   FS.mount(WORKERFS, { blobs: [...db].map(([name, data]) => ({ name, data })) }, DATA_ROOT);
