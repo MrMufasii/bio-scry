@@ -76,7 +76,7 @@ install_bin() { # built-file name
     else
         local base="${1%.js}"
         # configure-based builds name the loader without .js (e.g. src/cmscan)
-        [ -f "$base.js" ] || cp "$base" "$base.js"
+        [ -f "$base" ] && cp "$base" "$base.js"   # refresh: must match this build's .wasm
         sed -e "s/new URL(\"$(basename "$base")\",/new URL(\"$2.js\",/g" \
             -e "s/new URL(\"$(basename "$base").wasm\"/new URL(\"$2.wasm\"/g" "$base.js" > "$OUT/$2.js"
         cp "$base.wasm" "$OUT/$2.wasm"

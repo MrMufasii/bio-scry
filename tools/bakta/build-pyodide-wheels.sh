@@ -42,13 +42,13 @@ if ! ls "$OUT"/pyhmmer-0.12.3-*.whl >/dev/null 2>&1; then
     [ -f pyhmmer-0.12.3.tar.gz ] || pip3 download -q pyhmmer==0.12.3 --no-binary :all: --no-deps -d .
     rm -rf pyhmmer-0.12.3; tar xzf pyhmmer-0.12.3.tar.gz
     # Emscripten as a Linux-like platform (musl has fopencookie); Easel without cpuid.
-    patch -p1 -s -d pyhmmer-0.12.3 < "$HERE/patches/pyhmmer-01-emscripten.patch"
+    for p in "$HERE"/patches/pyhmmer-*.patch; do patch -p1 -s -d pyhmmer-0.12.3 < "$p"; done
     # x86intrin.h shim: clang's own one pulls in x86-only headers under Emscripten 5.
     mkdir -p "$BUILD_ROOT/bakta-shim"; cp "$HERE/shim/"*.h "$BUILD_ROOT/bakta-shim/"
     say "building pyhmmer (pyodide build)"
     # Static HMMER/Easel inside each extension module: Pyodide's loader does not find
     # shared libraries in the wheel's pyhmmer.libs/ folder.
-    (cd pyhmmer-0.12.3 && CFLAGS="-I$BUILD_ROOT/bakta-shim" BUILD_SHARED_LIBS=0 \
+    (cd pyhmmer-0.12.3 && CFLAGS="-I$BUILD_ROOT/bakta-shim -msimd128 -msse4.1" BUILD_SHARED_LIBS=0 \
         pyodide build . -o "$OUT" > ../build.log 2>&1) \
         || { tail -30 build.log; exit 1; }
 fi
