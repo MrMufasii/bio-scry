@@ -25,8 +25,14 @@ WHEELS="$BUILD_ROOT/pyodide-wheels"
 [ -d "$BAKTA_SRC/bakta" ] || { echo "Bakta 1.12.0 source missing at $BAKTA_SRC (git clone --branch v1.12.0)" >&2; exit 1; }
 ls "$WHEELS"/pyhmmer-*.whl >/dev/null 2>&1 || { echo "build first: tools/bakta/build-pyodide-wheels.sh" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,pyodide,examples}
-mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples"
+PERL_WEB="$BUILD_ROOT/build-perl/web"
+[ -f "$PERL_WEB/perl.wasm" ] || { echo "build first: tools/perl/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/trnascan/trnascan.zip" ] || { echo "build first: TARGET=web tools/trnascan/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/snippy/freebayes.wasm" ] || { echo "build first: TARGET=web tools/snippy/build-tools.sh (all tools)" >&2; exit 1; }
+
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,pyodide,examples}
+mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -73,7 +79,7 @@ cp "$SPADES_NATIVE"/share/spades/test_dataset/ecoli_1K_{1,2}.fq.gz "$VENDOR/exam
 
 # Bakta: WebAssembly tools, its Python package (+ the AMRFinderPlus placeholder),
 # and the Pyodide wheels Pyodide does not ship.
-cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,diamond}.{js,wasm} "$VENDOR/bakta/"
+cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,cmsearch,diamond}.{js,wasm} "$VENDOR/bakta/"
 python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" <<'EOF'
 import os, sys, zipfile
 src, stubs, dst = sys.argv[1:4]
@@ -92,6 +98,41 @@ cp "$WHEELS"/*.whl "$VENDOR/bakta/wheels/"
 cp "$BAKTA_SRC/test/data/GCF_000008865.2.fna.gz" "$VENDOR/examples/"
 # Local dev only: the database as a download mirror (tools/bakta/make-db-mirror.sh --link).
 [ -d "$BUILD_ROOT/bakta-db/mirror-dev" ] && ln -sfn "$BUILD_ROOT/bakta-db/mirror-dev" "$VENDOR/bakta-db-light"
+
+# Perl (WebAssembly, runs tRNAscan-SE and Snippy) and its modules
+cp "$PERL_WEB"/{perl.js,perl.wasm,perl-lib.zip} "$VENDOR/perl/"
+
+# tRNAscan-SE: its C programs and the Perl part (/opt/trnascan)
+cp "$BUILD_ROOT"/dist-web/trnascan/{eufindtRNA,trnascan-1.4,covels-SE,coves-SE}.{js,wasm} \
+   "$BUILD_ROOT/dist-web/trnascan/trnascan.zip" "$VENDOR/trnascan/"
+
+# Snippy: its tools, and its Perl (/opt/snippy) with our helpers (/opt/snippy/helpers),
+# and BioPerl (/opt/bioperl/lib)
+cp "$BUILD_ROOT"/dist-web/snippy/{samtools,bcftools,bwa,seqtk,freebayes,vt,bgzip,tabix}.{js,wasm} "$VENDOR/snippy/"
+python3 - "$BUILD_ROOT/src/snippy" "$REPO/tools/snippy/bin" "$BUILD_ROOT/src/bioperl/lib" "$VENDOR/snippy" <<'EOF'
+import os, stat, sys, zipfile
+snippy, helpers, bioperl, out = sys.argv[1:5]
+def add(z, path, arc):
+    info = zipfile.ZipInfo.from_file(path, arc)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    with open(path, "rb") as fh:
+        z.writestr(info, fh.read())
+def add_tree(z, root, prefix, skip=()):
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in skip and not x.startswith(".")]
+        for f in files:
+            full = os.path.join(d, f)
+            add(z, full, prefix + os.path.relpath(full, root))
+with zipfile.ZipFile(os.path.join(out, "snippy.zip"), "w") as z:
+    add_tree(z, os.path.join(snippy, "bin"), "bin/")
+    add_tree(z, os.path.join(snippy, "perl5"), "perl5/")
+    add_tree(z, os.path.join(snippy, "etc"), "etc/")
+    for f in ("samclip", "any2fasta"):
+        add(z, os.path.join(snippy, "binaries", "noarch", f), "binaries/noarch/" + f)
+    add_tree(z, helpers, "helpers/")
+with zipfile.ZipFile(os.path.join(out, "bioperl.zip"), "w") as z:
+    add_tree(z, bioperl, "lib/")
+EOF
 
 P="$REPO/node_modules/pyodide"
 cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$VENDOR/pyodide/"

@@ -63,7 +63,7 @@ export class PageClient {
     const opts = { ...this.toolOpts, cwd: cwd || undefined };
     const res = await this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer);
     applyChanges(this.FS, res.changed, this.sync);
-    return { code: res.code, stdout: res.stdout, stderr: res.stderr };
+    return { code: res.code, stdout: res.stdout, stderr: res.stderr, combined: res.combined };
   }
 
   /** Make sure the page holds the current version of these files. */

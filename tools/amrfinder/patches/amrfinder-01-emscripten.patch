@@ -1,0 +1,41 @@
+--- a/common.cpp
++++ b/common.cpp
+@@ -3966,6 +3966,18 @@
+   ASSERT (! programArgs. empty ());
+ 
+   // execDir, programName
++#ifdef __EMSCRIPTEN__
++  // WebAssembly: there is no executable file. The host runs the programs this
++  // one starts; their directory holds placeholders for existence checks.
++  {
++    const char* dir = getenv ("AMRFINDER_EXEC_DIR");
++    execDir = dir && *dir ? dir : "/opt/amrfinder/";
++    if (execDir. back () != '/')
++      execDir += '/';
++    string s (programArgs. front ());
++    programName = rfindSplit (s, fileSlash);
++  }
++#else
+ 	execDir = getProgramDirName ();
+ 	if (execDir. empty ())
+ 		execDir = which (programArgs. front ());
+@@ -3976,6 +3988,7 @@
+     programName = rfindSplit (s, fileSlash);
+     execDir = getDirName (path2canonical (execDir + programName));
+   }
++#endif
+ 
+   string execDir_ (execDir);
+   trimSuffix (execDir_, "/");
+@@ -4314,6 +4327,11 @@
+     	threads_max = str2<size_t> (getArg ("threads"));
+     	if (! threads_max)
+     		throw runtime_error ("Number of threads cannot be 0");
++    #ifdef __EMSCRIPTEN__
++      // WebAssembly: this program runs on one thread (it waits for the programs it
++      // starts through the host); those programs use their own threads.
++      threads_max = 1;
++    #endif
+     	if (threads_max > 1 && Chronometer::enabled)
+     		throw runtime_error ("Cannot profile with threads");
+     }

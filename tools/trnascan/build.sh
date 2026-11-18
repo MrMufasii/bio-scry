@@ -66,8 +66,13 @@ for p in "${PROGS[@]}"; do install_bin "$WORK/$p.js" "$p"; done
 if [ "$TARGET" = web ]; then
     ST="$WORK/stage"; rm -rf "$ST" "$WORK/inst-src"; cp -R "$S" "$WORK/inst-src"
     (cd "$WORK/inst-src" && ./configure --prefix=/opt/trnascan PERL=/usr/bin/perl > /dev/null 2>&1 \
-        && make -j1 > /dev/null 2>&1 && make install DESTDIR="$ST" > /dev/null 2>&1) \
-        || die "staging install failed"
+        && make -j1 > /dev/null 2>&1) || die "staging build failed"
+    # its install-data-hook ignores DESTDIR (writes to the real prefix): let it
+    # fail and copy the library (Perl modules, models) like the hook would
+    (cd "$WORK/inst-src" && make install DESTDIR="$ST" > /dev/null 2>&1) || true
+    [ -f "$ST/opt/trnascan/bin/tRNAscan-SE" ] || die "staging install failed"
+    mkdir -p "$ST/opt/trnascan/lib/tRNAscan-SE"
+    cp -Rf "$WORK/inst-src/lib/"* "$ST/opt/trnascan/lib/tRNAscan-SE/"
     # Placeholders: tRNAscan-SE checks these exist and are executable; the page
     # runs the WebAssembly builds instead.
     for p in "${PROGS[@]}" cmsearch cmscan; do : > "$ST/opt/trnascan/bin/$p"; chmod +x "$ST/opt/trnascan/bin/$p"; done

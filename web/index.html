@@ -201,7 +201,7 @@
       <p class="eyebrow">Annotation</p>
       <h2>Annotate a genome with Bakta</h2>
       <p class="lede">Finds and names the genes in a bacterial genome or plasmid assembly and writes GenBank, GFF3 and EMBL files. Uses Bakta's light database, kept in this browser.</p>
-      <p class="note">Not in the browser version yet: tRNAs, AMR genes (AMRFinderPlus) and origins of replication. Everything else matches desktop Bakta.</p>
+      <p class="note">Not in the browser version yet: AMR genes (AMRFinderPlus) and origins of replication. Everything else matches desktop Bakta.</p>
     </section>
 
     <section class="panel data" id="data-panel">
@@ -293,6 +293,69 @@
         <figcaption>Bakta's genome plot: genes on each strand, RNA genes, GC content and GC skew.</figcaption>
       </figure>
       <div class="table-wrap"><table class="contigs features" id="feature-table"></table></div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
+
+  <template id="tpl-snippy">
+    <section class="wf-head">
+      <p class="eyebrow">Variants vs reference</p>
+      <h2>Find variants with Snippy</h2>
+      <p class="lede">Maps reads to a reference genome and reports SNPs and small insertions and deletions, with a consensus genome. Snippy, bwa, freebayes and bcftools run in this browser.</p>
+      <p class="note">The reference must be FASTA for now: variant effects on genes (snpEff, from a GenBank reference) are not in the browser version yet.</p>
+    </section>
+
+    <form id="snippy-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Reads and reference</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fna,.fa,.fasta.gz,.fna.gz,.fa.gz" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop the reads (R1, R2) and the reference genome</strong> or click to choose<br><small>reads as FASTQ, the reference as FASTA</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="label" for="mincov">Minimum depth to call a variant</label>
+        <input id="mincov" type="number" min="1" max="1000" value="10">
+        <label class="label" for="minfrac">Minimum fraction of reads with the variant <small>(0 = Snippy's default)</small></label>
+        <input id="minfrac" type="number" min="0" max="1" step="0.05" value="0">
+        <label class="label" for="minqual">Minimum quality</label>
+        <input id="minqual" type="number" min="1" max="10000" value="100">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Call variants</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Variants</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <div class="table-wrap"><table class="contigs features" id="variant-table"></table></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>

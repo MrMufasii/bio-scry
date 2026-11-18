@@ -1,0 +1,14 @@
+#!/usr/bin/env perl
+# Placeholder for programs Snippy checks for but the browser version does not
+# have: snpEff and Java (used only with GenBank references that carry genes)
+# and GNU parallel (replaced by freebayes-parallel in Perl). Answers snpEff's
+# version check; anything else fails with an explanation.
+use strict;
+use warnings;
+if (grep { $_ eq '-version' } @ARGV) {
+    print "SnpEff 4.3t (placeholder: not available in the browser)\n";
+    exit 0;
+}
+print STDERR "Not available in the browser version: snpEff/Java (variant effects need a "
+  . "GenBank reference with genes; use a FASTA reference for now).\n";
+exit 1;

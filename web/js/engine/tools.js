@@ -170,19 +170,51 @@ export function applyChanges(hostFS, changed, sync) {
 
 // --- main-thread side ---------------------------------------------------------------------
 
-const defs = new Map(); // name -> { script, wasm }
+const defs = new Map(); // name -> { script, wasm, preload?, spawn? } | { runner, path }
 const loaded = new Map(); // name -> Promise<{ factory, compiled }>
 
-/** Register a tool: base is the URL without extension (base.js + base.wasm). */
-export function register(name, base) {
+/**
+ * Register a tool: base is the URL without extension (base.js + base.wasm).
+ * opts.preload: [{ url, mount }] zip packages unpacked into its filesystem at
+ *   mount (e.g. Perl's modules); opts.spawn: the program runs other programs
+ *   (Perl's system(), see shell.js): give it a process host.
+ */
+export function register(name, base, opts = {}) {
   const href = new URL(base, globalThis.location.href).href;
-  defs.set(name, { script: href + ".js", wasm: href + ".wasm" });
+  defs.set(name, { script: href + ".js", wasm: href + ".wasm", preload: opts.preload || [], spawn: !!opts.spawn });
+}
+
+/** Register a script command: `name args` runs `runner path args` (e.g. a Perl script). */
+export function registerScript(name, runner, path) {
+  defs.set(name, { runner, path });
+}
+
+export function isRegistered(name) {
+  return defs.has(name);
+}
+
+const packages = new Map(); // url -> Promise<[{ path, data, mode, dir }]>
+function loadPackage({ url, mount }) {
+  const href = new URL(url, globalThis.location.href).href;
+  if (!packages.has(href)) {
+    packages.set(href, (async () => {
+      const { unzip } = await import("../lib/unzip.js");
+      const entries = await unzip(await fetch(href).then((r) => {
+        if (!r.ok) throw new Error(`Package not available: ${url} (${r.status})`);
+        return r.arrayBuffer();
+      }));
+      const root = mount.replace(/\/$/, "");
+      return entries.map((e) => ({ ...e, path: root + "/" + e.path }));
+    })());
+  }
+  return packages.get(href);
 }
 
 export function load(name) {
   if (!loaded.has(name)) {
     const def = defs.get(name);
     if (!def) return Promise.reject(new Error("Unknown tool: " + name));
+    if (def.runner) return load(def.runner);
     loaded.set(name, (async () => {
       const [mod, compiled] = await Promise.all([
         import(def.script),
@@ -287,22 +319,36 @@ class ByteSink {
  * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array|null, string?][]}>}
  */
 export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, opts = {}) {
+  const def = defs.get(name);
+  if (def?.runner) { // a script: run its interpreter with the script path first
+    return run(def.runner, [def.path, ...args], stdin, bundle, inputs, onStderrLine, env, opts);
+  }
   const { factory, compiled } = await load(name);
+  const preloaded = await Promise.all((def?.preload || []).map(loadPackage));
   const out = new ByteSink(opts.liveStdout ? onStderrLine : null);
   const err = new ByteSink(onStderrLine);
+  const both = new ByteSink(null); // stdout and stderr in the order written (for 2>&1)
   let si = 0;
   let resolveExit;
   const exited = new Promise((r) => { resolveExit = r; });
 
+  // Programs that start other programs (Perl): commands go to the shell, whose
+  // programs run here as further tool instances sharing this one's files.
+  const runtime = { inputs, onLine: onStderrLine, env: env || {} };
+  const spawnOpts = def?.spawn
+    ? { bioSpawn: (cmd, inPath, outPath, cwd, FS) => spawnHost(cmd, inPath, outPath, cwd, FS, runtime) }
+    : {};
+
   const mod = await factory({
+    ...spawnOpts,
     instantiateWasm(imports, done) {
       WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled));
       return {};
     },
     preRun: [(m) => { if (env) Object.assign(m.ENV, env); }],
     stdin: () => (stdin && si < stdin.length ? stdin[si++] : null),
-    stdout: (c) => out.push(c),
-    stderr: (c) => err.push(c),
+    stdout: (c) => { out.push(c); both.push(c); },
+    stderr: (c) => { err.push(c); both.push(c); },
     onExit: (code) => resolveExit(code),
     // An uncaught exception in the tool's main thread (a pthread under
     // PROXY_TO_PTHREAD) is only reported here; without this the run would hang.
@@ -316,6 +362,17 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     },
   });
   const FS = mod.FS;
+  // Packages (read-only, shared by reference between instances).
+  const fromPackages = new Set();
+  for (const entries of preloaded) {
+    for (const e of entries) {
+      if (e.dir) { mkdirTree(FS, e.path); continue; }
+      mkdirTree(FS, dirname(e.path));
+      FS.writeFile(e.path, e.data, { canOwn: true });
+      FS.chmod(e.path, e.mode);
+      fromPackages.add(e.path);
+    }
+  }
 
   if (inputs && inputs.length) {
     // WORKERFS only works inside workers (it reads synchronously), and tools run
@@ -359,7 +416,16 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
 
   let code;
   try {
-    mod.callMain(args);
+    // JSPI builds (Perl) return a promise from main; a rejection is an exit or a crash
+    const ran = mod.callMain(args);
+    if (ran && typeof ran.then === "function") {
+      ran.catch((e) => {
+        if (!(e && e.name === "ExitStatus")) {
+          for (const ch of new TextEncoder().encode(`\naborted: ${e}\n`)) err.push(ch);
+        }
+        resolveExit(e && e.name === "ExitStatus" ? e.status : 134);
+      });
+    }
     code = await exited;
   } catch (e) {
     if (e && e.name === "ExitStatus") code = e.status;
@@ -371,7 +437,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   for (const d of bundle?.dirs || []) {
     if (!isDir(FS, d)) continue;
     for (const f of walk(FS, d, [])) {
-      if (isSkippable(f) || seen.has(f)) continue;
+      if (isSkippable(f) || seen.has(f) || fromPackages.has(f)) continue;
       seen.add(f);
       const was = before.get(f);
       if (was !== undefined && stamp(FS, f) === was) continue;
@@ -385,7 +451,70 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
       changed.push([f, data.length >= LARGE_OUTPUT ? null : data.slice(), key]);
     }
   }
-  return { code, stdout: out.bytes(), stderr: err.bytes(), changed };
+  return { code, stdout: out.bytes(), stderr: err.bytes(), combined: both.bytes(), changed };
+}
+
+// --- process host for programs that run other programs ---------------------------------
+
+/** Files a child command needs from its parent's filesystem: everything under the
+ * working directory, and each absolute path argument (with its directory's other
+ * files) - except shared inputs/data, which every instance gets anyway. */
+function childBundle(FS, argv, cwd) {
+  const skip = (p) => p === INPUT_ROOT || p.startsWith(INPUT_ROOT + "/") || p === DATA_ROOT ||
+    p.startsWith(DATA_ROOT + "/") || p.startsWith("/dev") || p.startsWith("/proc");
+  const paths = new Set();
+  const dirs = new Set();
+  if (cwd && cwd !== "/" && isDir(FS, cwd)) {
+    dirs.add(cwd);
+    for (const f of walk(FS, cwd, [], dirs)) paths.add(f);
+  }
+  for (const raw of argv) {
+    // option=value forms (--db=/x) as well as plain paths
+    const a = raw.includes("=") && raw.startsWith("-") ? raw.slice(raw.indexOf("=") + 1) : raw;
+    if (!a.startsWith("/") || skip(a)) continue;
+    if (isDir(FS, a)) {
+      dirs.add(a);
+      for (const f of walk(FS, a, [], dirs)) paths.add(f);
+    } else if (exists(FS, a)) {
+      const d = dirname(a);
+      dirs.add(d);
+      for (const e of FS.readdir(d)) {
+        const p = (d === "/" ? "" : d) + "/" + e;
+        if (e !== "." && e !== ".." && !isDir(FS, p)) paths.add(p);
+      }
+    } else if (isDir(FS, dirname(a))) {
+      dirs.add(dirname(a));
+    }
+  }
+  const files = [];
+  for (const p of paths) if (!skip(p)) files.push([p, FS.readFile(p)]);
+  return { files, dirs: [...dirs].filter((d) => !skip(d)) };
+}
+
+async function runChild(parentFS, name, argv, stdin, cwd, runtime, env) {
+  const bundle = childBundle(parentFS, argv, cwd);
+  const res = await run(name, argv, stdin, bundle, runtime.inputs, runtime.onLine,
+    { ...runtime.env, ...env }, { cwd });
+  for (const [p, d] of res.changed) {
+    mkdirTree(parentFS, dirname(p));
+    parentFS.writeFile(p, d);
+  }
+  // stderr was shown live already; the shell only needs it for redirections
+  return { code: res.code, stdout: res.stdout, stderr: res.stderr, streamed: true };
+}
+
+async function spawnHost(cmd, inPath, outPath, cwd, FS, runtime) {
+  const { runShell } = await import("./shell.js");
+  const stdin = inPath ? FS.readFile(inPath) : null;
+  const r = await runShell(cmd, {
+    FS, cwd, env: runtime.env, stdin,
+    has: (n) => defs.has(n),
+    run: (n, argv, input, wd, env) => runChild(FS, n, argv, input, wd, runtime, env),
+  });
+  if (outPath) FS.writeFile(outPath, r.stdout);
+  else if (r.stdout.length) FS.write(FS.getStream(1), r.stdout, 0, r.stdout.length);
+  if (r.stderr.length) FS.write(FS.getStream(2), r.stderr, 0, r.stderr.length);
+  return (r.code & 0xff) << 8;
 }
 
 /**
@@ -399,7 +528,7 @@ export function serveTools(worker, { inputs, onLine }) {
     if (!m || m.type !== "tool") return;
     try {
       const result = await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts);
-      const transfer = [result.stdout.buffer, result.stderr.buffer,
+      const transfer = [result.stdout.buffer, result.stderr.buffer, result.combined.buffer,
         ...result.changed.filter(([, d]) => d).map(([, d]) => d.buffer)];
       worker.postMessage({ type: "tool-result", id: m.id, result }, transfer);
     } catch (err) {

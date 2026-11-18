@@ -342,3 +342,4 @@ input:invalid { border-color: var(--bad); }
 .features td.gene { font-style: italic; }
 .features td.product { min-width: 18ch; }
 .features td.hypo { color: var(--ink-3); }
+.features td.seq { font-family: var(--mono); max-width: 14ch; overflow-wrap: anywhere; }

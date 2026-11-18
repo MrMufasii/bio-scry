@@ -44,7 +44,19 @@ export const bakta = {
     aragorn: "vendor/bakta/aragorn",
     pilercr: "vendor/bakta/pilercr",
     cmscan: "vendor/bakta/cmscan",
+    cmsearch: "vendor/bakta/cmsearch",
     diamond: "vendor/bakta/diamond",
+    // tRNAscan-SE (Perl) in the WebAssembly Perl, with its own small C programs
+    perl: {
+      base: "vendor/perl/perl", spawn: true,
+      preload: [{ url: "vendor/perl/perl-lib.zip", mount: "/opt/perl/lib/5.40.2" },
+        { url: "vendor/trnascan/trnascan.zip", mount: "/opt/trnascan" }],
+    },
+    "tRNAscan-SE": { runner: "perl", path: "/opt/trnascan/bin/tRNAscan-SE" },
+    eufindtRNA: "vendor/trnascan/eufindtRNA",
+    "trnascan-1.4": "vendor/trnascan/trnascan-1.4",
+    "covels-SE": "vendor/trnascan/covels-SE",
+    "coves-SE": "vendor/trnascan/coves-SE",
   },
   python: {
     packages: [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }],
@@ -108,8 +120,8 @@ export const bakta = {
   buildArgs(values, inputPaths) {
     const genome = inputPaths.find((p) => FASTA_RE.test(p)) || inputPaths[0];
     const base = genome.split("/").pop().replace(FASTA_RE, "").replace(/[^A-Za-z0-9_.-]/g, "_") || "genome";
-    // tRNAscan-SE and BLAST+ (oriC/oriT) are not in the browser build yet.
-    const args = ["--db", "/db", "--skip-trna", "--skip-ori", "--tmp-dir", "/work/tmp",
+    // BLAST+ (oriC/oriT) is not in the browser build yet.
+    const args = ["--db", "/db", "--skip-ori", "--tmp-dir", "/work/tmp",
       "-o", "/work/out", "--prefix", base, "-t", String(values.threads)];
     if (values.genus) args.push("--genus", values.genus);
     if (values.species) args.push("--species", values.species);
@@ -141,7 +153,7 @@ export const bakta = {
     const n = (k) => Number(a[k] || 0);
     verdict.className = "verdict";
     verdict.textContent = `${n("CDSs").toLocaleString()} protein-coding genes, ` +
-      `${n("rRNAs")} rRNAs, ${n("ncRNAs")} ncRNAs` +
+      `${n("tRNAs")} tRNAs, ${n("rRNAs")} rRNAs, ${n("ncRNAs")} ncRNAs` +
       (n("CRISPR arrays") ? `, ${n("CRISPR arrays")} CRISPR array${n("CRISPR arrays") === 1 ? "" : "s"}` : "") + ".";
 
     const stat = (label, v, unit = "") => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
@@ -151,6 +163,7 @@ export const bakta = {
       stat("GC", sum.sequence.GC || "–", "%"),
       stat("Protein genes", n("CDSs").toLocaleString()),
       stat("Hypothetical", n("hypotheticals").toLocaleString()),
+      stat("tRNA", n("tRNAs")),
       stat("rRNA · tmRNA", `${n("rRNAs")} · ${n("tmRNAs")}`),
       stat("ncRNA", `${n("ncRNAs")}`),
       stat("CRISPR arrays", n("CRISPR arrays")),

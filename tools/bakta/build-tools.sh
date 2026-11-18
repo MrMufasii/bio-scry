@@ -69,6 +69,7 @@ build_cmscan() {
     fi
     install_bin "$b/src/cmscan$EXE" cmscan
     install_bin "$b/src/cmsearch$EXE" cmsearch   # for tRNAscan-SE
+    install_bin "$b/hmmer/src/hmmsearch$EXE" hmmsearch   # for AMRFinderPlus (HMMER 3.4)
     cd - >/dev/null
 }
 

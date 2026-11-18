@@ -7,9 +7,9 @@
 // storage: mounted read-only here at /db (read from disk on demand, e.g.
 // SQLite lookups), and handed to tools by the page (see tools.js DATA_ROOT).
 //
-// Not yet in the browser: tRNAscan-SE (tRNAs), BLAST+ (oriC/oriT) and
-// AMRFinderPlus (AMR genes); runs use --skip-trna --skip-ori and an
-// AMRFinderPlus placeholder that reports no hits.
+// tRNAscan-SE (Perl) runs on the page in the WebAssembly Perl. Not yet in the
+// browser: BLAST+ (oriC/oriT) and AMRFinderPlus (AMR genes); runs use
+// --skip-ori and an AMRFinderPlus placeholder that reports no hits.
 //
 // Messages in:  { type: "run", files: File[], args: string[], dbName }
 //               replies: { type: "tool-result", id, result | error }
@@ -22,7 +22,7 @@ import * as datastore from "./datastore.js";
 
 const PACKAGES = [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }];
 const PYODIDE_PACKAGES = ["pyrodigal", "biopython", "matplotlib", "pandas", "numpy", "pyyaml", "requests"];
-const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond"];
+const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond", "tRNAscan-SE"];
 const OUT_DIR = "/work/out";
 
 let client = null;
@@ -122,6 +122,8 @@ try:
     rc = 0
 except SystemExit as e:
     rc = e.code
+    if isinstance(rc, str):
+        print(rc, file=sys.stderr)  # sys.exit("ERROR: ...") prints only at interpreter exit
 rc = 0 if rc is None else (rc if isinstance(rc, int) else 1)
 rc
 `);

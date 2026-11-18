@@ -4,6 +4,7 @@
 import { flye } from "./flye.js";
 import { spades } from "./spades.js";
 import { bakta } from "./bakta.js";
+import { snippy } from "./snippy.js";
 
 export const WORKFLOWS = [
   flye,
@@ -11,6 +12,6 @@ export const WORKFLOWS = [
   spades,
   bakta,
   { id: "typing", name: "Typing", sub: "mlst · MOB-suite · Kleborate", planned: true },
-  { id: "variants", name: "Variants vs reference", sub: "Snippy-style", planned: true },
+  snippy,
   { id: "phylo", name: "Phylogeny", sub: "snp-dists · FastTree · IQ-TREE", planned: true },
 ];

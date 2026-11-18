@@ -125,8 +125,10 @@ def _run_python(argv, stdin_bytes, cwd):
 
 
 class _ToolResult:
-    def __init__(self, code, stdout, stderr):
+    def __init__(self, code, stdout, stderr, combined=None):
         self.code, self.stdout, self.stderr = code, stdout, stderr
+        # both streams in the order written (stderr=STDOUT); else stdout then stderr
+        self.combined = combined if combined is not None else stdout + stderr
 
 
 def _run_tool(cmd, stdin_bytes, cwd=None):
@@ -142,7 +144,9 @@ def _run_tool(cmd, stdin_bytes, cwd=None):
     stdin_js = to_js(memoryview(stdin_bytes)) if stdin_bytes else None
     cwd = os.path.abspath(cwd) if cwd else None
     res = run_sync(js.bioRunTool(name, to_js(args), stdin_js, cwd))
-    return _ToolResult(int(res.code), bytes(res.stdout.to_py()), bytes(res.stderr.to_py()))
+    combined = getattr(res, "combined", None)
+    return _ToolResult(int(res.code), bytes(res.stdout.to_py()), bytes(res.stderr.to_py()),
+                       bytes(combined.to_py()) if combined is not None else None)
 
 
 def _read_stdin(stdin):
@@ -189,7 +193,7 @@ class Popen:
         self.pid = 0
         self._out, self._err = res.stdout, res.stderr
         if stderr == _subprocess.STDOUT:
-            self._out = self._out + self._err
+            self._out = res.combined
             self._err = b""
 
         self.stdout = None

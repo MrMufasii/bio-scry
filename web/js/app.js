@@ -1,7 +1,7 @@
 import { checkCapabilities } from "./lib/compat.js";
 import { summarize, formatBp } from "./lib/assembly.js";
 import { WORKFLOWS } from "./workflows/index.js";
-import { register as registerTool, serveTools, clearFileCache, setDataFiles } from "./engine/tools.js";
+import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles } from "./engine/tools.js";
 import * as datastore from "./engine/datastore.js";
 import { servePython } from "./engine/pool.js";
 
@@ -91,7 +91,7 @@ function setupForm(wf, root) {
   for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => { e.preventDefault(); setFiles(e.dataTransfer.files); });
 
-  $("#use-example", root).addEventListener("click", async (e) => {
+  $("#use-example", root)?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.textContent = "Loading example…";
     const examples = wf.example.files || [wf.example];
@@ -185,22 +185,16 @@ function run(wf, root, files, values) {
     elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   }, 1000);
 
-  for (const [name, base] of Object.entries(wf.tools)) registerTool(name, base);
+  registerTools(wf.tools);
   // Reference data for the tools (read from the browser's storage on demand).
   const dataReady = wf.data ? datastore.files(wf.data.name).then(setDataFiles) : Promise.resolve();
-  const worker = new Worker(wf.worker, { type: "module" });
-  serveTools(worker, { inputs: files, onLine: appendLog });
-  // Helper Pythons for parallel Python stages (Flye), started on demand.
-  const pool = wf.python?.helperSetup
-    ? servePython(worker, { inputs: files, onLine: appendLog,
-      packages: wf.python.packages, setup: wf.python.helperSetup })
-    : { terminate() {} };
-  running = { worker, timer };
   const inputPaths = files.map((f) => "/input/" + f.name);
+  let worker = null;
+  let pool = { terminate() {} };
 
   function finish() {
     clearInterval(timer);
-    worker.terminate();
+    worker?.terminate();
     pool.terminate();
     clearFileCache();
     running = null;
@@ -208,27 +202,53 @@ function run(wf, root, files, values) {
     runBtn.textContent = wf.againLabel || "Assemble again";
     delete document.body.dataset.running;
   }
+  function done(code, outputs) {
+    finish();
+    const ok = code === 0 && outputName(wf.outputs.find((o) => o.primary), outputs);
+    [...gel.children].forEach((l) => {
+      l.classList.remove("active");
+      if (ok) l.classList.add("done");
+    });
+    if (!ok && current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
+    $("h3", progress).textContent = ok ? `Finished in ${elapsed.textContent}` : "Stopped with an error";
+    showResults(wf, root, outputs, ok);
+  }
+  function failed(message) {
+    finish();
+    appendLog(message);
+    $("h3", progress).textContent = "Stopped with an error";
+    if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
+  }
+
+  // Drivers that are themselves page tools (Snippy: Perl) run here, no worker.
+  if (wf.runOnPage) {
+    running = { timer };
+    const onLine = (line) => {
+      appendLog(line);
+      const st = wf.stageFromLine?.(line);
+      if (st) setStage(st);
+    };
+    dataReady
+      .then(() => wf.runOnPage({ files, inputPaths, values, onLine, env: wf.buildEnv(values) }))
+      .then(({ code, outputs }) => done(code, outputs), (err) => failed(String((err && err.stack) || err)));
+    return;
+  }
+
+  worker = new Worker(wf.worker, { type: "module" });
+  serveTools(worker, { inputs: files, onLine: appendLog });
+  // Helper Pythons for parallel Python stages (Flye), started on demand.
+  if (wf.python?.helperSetup) {
+    pool = servePython(worker, { inputs: files, onLine: appendLog,
+      packages: wf.python.packages, setup: wf.python.helperSetup });
+  }
+  running = { worker, timer };
 
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === "log") appendLog(m.text);
     else if (m.type === "stage") setStage(wf.stageFor ? wf.stageFor(m.name) : m.name);
-    else if (m.type === "done") {
-      finish();
-      const ok = m.code === 0 && outputName(wf.outputs.find((o) => o.primary), m.outputs);
-      [...gel.children].forEach((l) => {
-        l.classList.remove("active");
-        if (ok) l.classList.add("done");
-      });
-      if (!ok && current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
-      $("h3", progress).textContent = ok ? `Finished in ${elapsed.textContent}` : "Stopped with an error";
-      showResults(wf, root, m.outputs, ok);
-    } else if (m.type === "error") {
-      finish();
-      appendLog(m.message);
-      $("h3", progress).textContent = "Stopped with an error";
-      if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
-    }
+    else if (m.type === "done") done(m.code, m.outputs);
+    else if (m.type === "error") failed(m.message);
   };
   worker.onerror = (e) => {
     finish();
@@ -239,7 +259,19 @@ function run(wf, root, files, values) {
     dbName: wf.data?.name,
     // helper Pythons for parallel stages; each holds a full Pyodide, so cap the count
     pythonWorkers: Math.min(values.threads, 8),
-  }), (err) => { finish(); appendLog("Database not readable: " + err); });
+  }), (err) => failed("Database not readable: " + err));
+}
+
+/**
+ * A workflow's tools: name -> "url base" (WebAssembly tool), or { base, preload,
+ * spawn } (with packages / running other programs), or { runner, path } (a script).
+ */
+function registerTools(tools) {
+  for (const [name, spec] of Object.entries(tools)) {
+    if (typeof spec === "string") registerTool(name, spec);
+    else if (spec.runner) registerScript(name, spec.runner, spec.path);
+    else registerTool(name, spec.base, spec);
+  }
 }
 
 /** An output's file name: fixed (`name`) or the produced file ending in `suffix`. */
@@ -512,7 +544,7 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
         clearInterval(timer);
         const lines = $("#log").textContent.split("\n")
           .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));
-        const info = $("#contig-table")?.innerText || "";
+        const info = $("#results table")?.innerText || "";
         try {
           localStorage.setItem("autorun-result", JSON.stringify({
             seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3").textContent,
