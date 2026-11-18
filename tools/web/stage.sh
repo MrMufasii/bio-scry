@@ -18,8 +18,15 @@ SPADES_NATIVE="$BUILD_ROOT/native-spades"
 [ -f "$SPADES_NATIVE/bin/spades.py" ] || { echo "native SPAdes install missing at $SPADES_NATIVE" >&2; exit 1; }
 [ -d "$REPO/node_modules/pyodide" ] || { echo "run: npm install" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,pyodide,examples}
-mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/pyodide" "$VENDOR/examples"
+BAKTA_DIST="$BUILD_ROOT/dist-web/bakta"
+BAKTA_SRC="$BUILD_ROOT/src/bakta"
+WHEELS="$BUILD_ROOT/pyodide-wheels"
+[ -f "$BAKTA_DIST/diamond.wasm" ] || { echo "build first: TARGET=web tools/bakta/build-tools.sh" >&2; exit 1; }
+[ -d "$BAKTA_SRC/bakta" ] || { echo "Bakta 1.12.0 source missing at $BAKTA_SRC (git clone --branch v1.12.0)" >&2; exit 1; }
+ls "$WHEELS"/pyhmmer-*.whl >/dev/null 2>&1 || { echo "build first: tools/bakta/build-pyodide-wheels.sh" >&2; exit 1; }
+
+rm -rf "$VENDOR"/{flye,spades,bakta,pyodide,examples}
+mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -64,8 +71,61 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
 EOF
 cp "$SPADES_NATIVE"/share/spades/test_dataset/ecoli_1K_{1,2}.fq.gz "$VENDOR/examples/"
 
+# Bakta: WebAssembly tools, its Python package (+ the AMRFinderPlus placeholder),
+# and the Pyodide wheels Pyodide does not ship.
+cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,diamond}.{js,wasm} "$VENDOR/bakta/"
+python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" <<'EOF'
+import os, sys, zipfile
+src, stubs, dst = sys.argv[1:4]
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(os.path.join(src, "bakta")):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for f in files:
+            if f.endswith(".pyc"):
+                continue
+            full = os.path.join(root, f)
+            z.write(full, os.path.relpath(full, src))
+    z.write(os.path.join(stubs, "amrfinder"), "stubs/amrfinder")
+EOF
+cp "$WHEELS"/*.whl "$VENDOR/bakta/wheels/"
+(cd "$VENDOR/bakta/wheels" && python3 -c "import json,glob; print(json.dumps(sorted(glob.glob('*.whl'))))") > "$VENDOR/bakta/wheels.json"
+cp "$BAKTA_SRC/test/data/GCF_000008865.2.fna.gz" "$VENDOR/examples/"
+# Local dev only: the database as a download mirror (tools/bakta/make-db-mirror.sh --link).
+[ -d "$BUILD_ROOT/bakta-db/mirror-dev" ] && ln -sfn "$BUILD_ROOT/bakta-db/mirror-dev" "$VENDOR/bakta-db-light"
+
 P="$REPO/node_modules/pyodide"
 cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$VENDOR/pyodide/"
+
+# Pyodide's own packages the drivers load (and their dependencies, per the lock
+# file), served from this site: npm's pyodide has only the core. Downloaded once
+# from Pyodide's release CDN into the build cache and checked against the lock.
+python3 - "$P/pyodide-lock.json" "$BUILD_ROOT/pyodide-packages" "$VENDOR/pyodide" \
+    pyrodigal biopython matplotlib pandas numpy pyyaml requests <<'EOF'
+import hashlib, json, os, shutil, sys, urllib.request
+lock_path, cache, dest, *want = sys.argv[1:]
+lock = json.load(open(lock_path))
+pkgs, version = lock["packages"], json.load(open(os.path.join(os.path.dirname(lock_path), "package.json")))["version"]
+seen, order = set(), []
+def visit(n):
+    n = n.lower()
+    if n not in seen:
+        seen.add(n)
+        for d in pkgs[n].get("depends", []):
+            visit(d)
+        order.append(n)
+for w in want:
+    visit(w)
+os.makedirs(cache, exist_ok=True)
+for n in order:
+    f, sha = pkgs[n]["file_name"], pkgs[n]["sha256"]
+    path = os.path.join(cache, f)
+    if not os.path.exists(path) or hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
+        urllib.request.urlretrieve(f"https://cdn.jsdelivr.net/pyodide/v{version}/full/{f}", path)
+        if hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
+            sys.exit(f"checksum mismatch: {f}")
+    shutil.copy(path, os.path.join(dest, f))
+print(f"pyodide packages: {len(order)}")
+EOF
 
 cp "$DIST/flye/tests/data/ecoli_500kb_reads.fastq.gz" "$VENDOR/examples/"
 

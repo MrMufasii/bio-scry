@@ -195,5 +195,106 @@
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
+
+  <template id="tpl-bakta">
+    <section class="wf-head">
+      <p class="eyebrow">Annotation</p>
+      <h2>Annotate a genome with Bakta</h2>
+      <p class="lede">Finds and names the genes in a bacterial genome or plasmid assembly and writes GenBank, GFF3 and EMBL files. Uses Bakta's light database, kept in this browser.</p>
+      <p class="note">Not in the browser version yet: tRNAs, AMR genes (AMRFinderPlus) and origins of replication. Everything else matches desktop Bakta.</p>
+    </section>
+
+    <section class="panel data" id="data-panel">
+      <div class="data-head">
+        <span class="label">Database</span>
+        <strong>Bakta light database v6.0</strong>
+      </div>
+      <p class="data-state" id="data-state">Checking…</p>
+      <progress id="data-progress" hidden></progress>
+      <div class="data-actions">
+        <button type="button" class="secondary" id="data-download" hidden>Download into this browser (1.4 GB)</button>
+        <label class="secondary file-button">Use a downloaded db-light folder…
+          <input type="file" id="data-folder" webkitdirectory hidden>
+        </label>
+        <button type="button" class="link" id="data-remove" hidden>Remove from this browser</button>
+      </div>
+      <p class="data-help">To get it: download <a href="https://doi.org/10.5281/zenodo.14916843" target="_blank" rel="noopener">db-light.tar.xz from Zenodo</a>, unpack it (double-click on Mac or Windows 11), then choose the <code>db-light</code> folder above. It is copied into this browser once.</p>
+    </section>
+
+    <form id="bakta-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Genome</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fasta,.fna,.fa,.fas,.fasta.gz,.fna.gz,.fa.gz">
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop an assembly (FASTA)</strong> or click to choose<br><small>contigs from Flye or SPAdes, or any genome FASTA</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+        <button type="button" class="link" id="use-example">Use example: <em>E. coli</em> O157:H7 Sakai, 5.6 Mb (Bakta's test genome)</button>
+      </div>
+
+      <div class="field">
+        <label class="label" for="genus">Genus <small>(optional)</small></label>
+        <input id="genus" placeholder="e.g. Escherichia">
+      </div>
+      <div class="field">
+        <label class="label" for="species">Species <small>(optional)</small></label>
+        <input id="species" placeholder="e.g. coli">
+      </div>
+      <div class="field">
+        <label class="label" for="strain">Strain <small>(optional)</small></label>
+        <input id="strain" placeholder="e.g. K-12">
+      </div>
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="check"><input type="checkbox" id="complete"> Complete genome (all sequences are closed replicons)</label>
+        <label class="check"><input type="checkbox" id="keep-headers"> Keep my contig names</label>
+        <label class="label" for="locus-tag">Locus tag prefix <small>(optional)</small></label>
+        <input id="locus-tag" placeholder="e.g. ECO57" pattern="^\s*$|^[A-Za-z][A-Za-z0-9]{2,23}$">
+        <label class="label" for="translation-table">Genetic code</label>
+        <select id="translation-table">
+          <option value="11">11: bacteria, archaea, plastids</option>
+          <option value="4">4: Mycoplasma / Spiroplasma</option>
+          <option value="25">25: candidate division SR1, Gracilibacteria</option>
+        </select>
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Annotate</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Annotation</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <figure class="genome-plot" id="genome-plot" hidden>
+        <img alt="Circular genome plot: genes on both strands, GC content and GC skew">
+        <figcaption>Bakta's genome plot: genes on each strand, RNA genes, GC content and GC skew.</figcaption>
+      </figure>
+      <div class="table-wrap"><table class="contigs features" id="feature-table"></table></div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
 </body>
 </html>

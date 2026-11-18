@@ -1,0 +1,10 @@
+--- a/src/util/memory/alignment.h
++++ b/src/util/memory/alignment.h
+@@ -20,6 +20,7 @@
+ 
+ #pragma once
+ #include <exception>
++#include <cstdlib>  // posix_memalign (not pulled in transitively under Emscripten's libc++)
+ 
+ namespace Util { namespace Memory {
+ 

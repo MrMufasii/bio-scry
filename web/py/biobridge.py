@@ -31,10 +31,24 @@ from pyodide.ffi import run_sync, to_js
 import js
 
 _TOOLS = set()
+_SCRIPTS = {}
 
 
 def register_tools(*names):
     _TOOLS.update(names)
+
+
+def register_scripts(**scripts):
+    """Commands implemented as Python scripts run in this interpreter
+    (e.g. amrfinder=/opt/bakta/stubs/amrfinder)."""
+    _SCRIPTS.update(scripts)
+
+
+def cpu_count():
+    try:
+        return int(js.navigator.hardwareConcurrency) or 1
+    except Exception:
+        return 1
 
 
 def _tool_name(program):
@@ -117,6 +131,9 @@ class _ToolResult:
 
 def _run_tool(cmd, stdin_bytes, cwd=None):
     program, args = str(cmd[0]), [str(a) for a in cmd[1:]]
+    script = _SCRIPTS.get(os.path.basename(program))
+    if script:
+        return _run_python([script] + args, stdin_bytes, cwd)
     if _is_python(program) and _tool_name(program) is None:
         return _run_python(args, stdin_bytes, cwd)
     name = _tool_name(program)
@@ -409,7 +426,7 @@ def _make_multiprocessing():
     mp.RLock = _Lock
     mp.Value = _Value
     mp.Queue = _queue.Queue
-    mp.cpu_count = lambda: 1
+    mp.cpu_count = cpu_count
     mp.current_process = lambda: _Process(name="MainProcess")
     return mp
 
@@ -417,9 +434,17 @@ def _make_multiprocessing():
 def install():
     """Patch subprocess and replace multiprocessing. Call before importing a driver."""
     _patch_subprocess()
-    sys.modules["multiprocessing"] = _make_multiprocessing()
+    mp = _make_multiprocessing()
+    # a package with the submodules drivers import (pyhmmer: multiprocessing.pool)
+    mp.__path__ = []
+    pool = types.ModuleType("multiprocessing.pool")
+    pool.Pool = pool.ThreadPool = _Pool
+    mp.pool = pool
+    sys.modules["multiprocessing"] = mp
+    sys.modules["multiprocessing.pool"] = pool
     import concurrent.futures as _cf
     _cf.ProcessPoolExecutor = _InlineExecutor
+    _cf.ThreadPoolExecutor = _InlineExecutor  # Python cannot start threads in Pyodide
     import signal
     _orig_signal = signal.signal
 

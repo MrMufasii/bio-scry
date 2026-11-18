@@ -1,0 +1,30 @@
+--- a/easel/esl_threads.c
++++ b/easel/esl_threads.c
+@@ -123,6 +123,18 @@
+  *            <eslESYS> if thread creation fails.
+  *            <eslEINVAL> if something's wrong with the <obj>.
+  */
++/* Worker functions return void, but pthread start routines return void *.
++ * Calling one through the other's type works natively; under WebAssembly the
++ * missing return value becomes NaN in Emscripten's thread-exit glue and the
++ * thread aborts. Start threads through a wrapper with the right type instead. */
++static void *
++esl_threads_start(void *arg)
++{
++  ESL_THREADS *obj = (ESL_THREADS *) arg;
++  obj->func(obj);
++  return NULL;
++}
++
+ int 
+ esl_threads_AddThread(ESL_THREADS *obj, void *data)
+ {
+@@ -136,7 +148,7 @@
+   ESL_RALLOC(obj->data,     p, sizeof(void *)    * (obj->threadCount+1));
+   
+   obj->data[obj->threadCount] = data;
+-  if (pthread_create(&(obj->threadId[obj->threadCount]), NULL, (void *(*)(void *)) obj->func, obj) != 0) ESL_EXCEPTION(eslESYS, "thread creation failed");
++  if (pthread_create(&(obj->threadId[obj->threadCount]), NULL, esl_threads_start, obj) != 0) ESL_EXCEPTION(eslESYS, "thread creation failed");
+   obj->threadCount++;
+   return eslOK;
+ 

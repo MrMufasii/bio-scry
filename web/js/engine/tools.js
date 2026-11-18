@@ -49,8 +49,13 @@ function stamp(FS, path) {
   const st = FS.stat(path);
   return st.mtime.getTime() + ":" + st.size;
 }
+// Reference data (e.g. Bakta's database) lives on the page side, never copied
+// from the driver: tool arguments under this root are resolved by the page.
+export const DATA_ROOT = "/db";
+
 function isSkippable(path) {
   return path === INPUT_ROOT || path.startsWith(INPUT_ROOT + "/") ||
+    path === DATA_ROOT || path.startsWith(DATA_ROOT + "/") ||
     path.startsWith("/dev") || path.startsWith("/proc") || path.startsWith("/tmp");
 }
 
@@ -205,6 +210,30 @@ export function shareFile(path, stamp, data) {
 
 export function clearFileCache() {
   fileCache.clear();
+  dataFiles = new Map(); // lets the browser drop reference data read for this run
+}
+
+// Reference data files by path relative to DATA_ROOT (Files from the browser's
+// storage: disk-backed until read). Set per run with setDataFiles().
+let dataFiles = new Map();
+export function setDataFiles(files) {
+  dataFiles = files || new Map();
+}
+
+/**
+ * Data files a tool invocation names: an argument under DATA_ROOT is a file
+ * (diamond --db /db/pscc.dmnd) or a prefix of files (cmscan /db/rRNA ->
+ * rRNA.i1m, rRNA.i1i, ...).
+ */
+function dataFilesFor(args) {
+  const out = new Map();
+  for (const a of args) {
+    if (!a.startsWith(DATA_ROOT + "/")) continue;
+    const rel = a.slice(DATA_ROOT.length + 1);
+    if (dataFiles.has(rel)) out.set(rel, dataFiles.get(rel));
+    else for (const [p, f] of dataFiles) if (p.startsWith(rel + ".")) out.set(p, f);
+  }
+  return out;
 }
 
 const inputCache = new WeakMap(); // File -> Promise<Uint8Array>
@@ -296,6 +325,12 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     for (const file of inputs) {
       FS.writeFile(INPUT_ROOT + "/" + file.name, await inputBytes(file), { canOwn: true });
     }
+  }
+  // Reference data the arguments name, read once per page session and shared.
+  for (const [rel, file] of dataFilesFor(args)) {
+    const path = DATA_ROOT + "/" + rel;
+    mkdirTree(FS, dirname(path));
+    FS.writeFile(path, await inputBytes(file), { canOwn: true });
   }
 
   const before = new Map();

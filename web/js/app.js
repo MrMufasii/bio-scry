@@ -1,7 +1,8 @@
 import { checkCapabilities } from "./lib/compat.js";
 import { summarize, formatBp } from "./lib/assembly.js";
 import { WORKFLOWS } from "./workflows/index.js";
-import { register as registerTool, serveTools, clearFileCache } from "./engine/tools.js";
+import { register as registerTool, serveTools, clearFileCache, setDataFiles } from "./engine/tools.js";
+import * as datastore from "./engine/datastore.js";
 import { servePython } from "./engine/pool.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -75,11 +76,15 @@ function setupForm(wf, root) {
     }));
     refresh();
   }
+  let dataReady = !wf.data;
   function refresh() {
     const blocked = missing.length > 0;
-    runBtn.disabled = blocked || files.length === 0;
-    hint.textContent = blocked ? "Unsupported browser" : files.length ? "" : "Add reads to start";
+    runBtn.disabled = blocked || files.length === 0 || !dataReady;
+    hint.textContent = blocked ? "Unsupported browser"
+      : !dataReady ? "Install the database first"
+        : files.length ? "" : (wf.addHint || "Add reads to start");
   }
+  if (wf.data) setupData(wf, root, (ready) => { dataReady = ready; refresh(); });
 
   fileInput.addEventListener("change", () => setFiles(fileInput.files));
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
@@ -123,7 +128,8 @@ function run(wf, root, files, values) {
   results.hidden = true;
   progress.hidden = false;
   runBtn.disabled = true;
-  runBtn.textContent = "Assembling…";
+  runBtn.textContent = wf.busyLabel || "Assembling…";
+  document.body.dataset.running = "1";
   logEl.textContent = "";
   $("h3", progress).textContent = "Running";
 
@@ -180,6 +186,8 @@ function run(wf, root, files, values) {
   }, 1000);
 
   for (const [name, base] of Object.entries(wf.tools)) registerTool(name, base);
+  // Reference data for the tools (read from the browser's storage on demand).
+  const dataReady = wf.data ? datastore.files(wf.data.name).then(setDataFiles) : Promise.resolve();
   const worker = new Worker(wf.worker, { type: "module" });
   serveTools(worker, { inputs: files, onLine: appendLog });
   // Helper Pythons for parallel Python stages (Flye), started on demand.
@@ -197,7 +205,8 @@ function run(wf, root, files, values) {
     clearFileCache();
     running = null;
     runBtn.disabled = false;
-    runBtn.textContent = "Assemble again";
+    runBtn.textContent = wf.againLabel || "Assemble again";
+    delete document.body.dataset.running;
   }
 
   worker.onmessage = (e) => {
@@ -206,8 +215,7 @@ function run(wf, root, files, values) {
     else if (m.type === "stage") setStage(wf.stageFor ? wf.stageFor(m.name) : m.name);
     else if (m.type === "done") {
       finish();
-      const primary = wf.outputs.find((o) => o.primary).name;
-      const ok = m.code === 0 && m.outputs[primary];
+      const ok = m.code === 0 && outputName(wf.outputs.find((o) => o.primary), m.outputs);
       [...gel.children].forEach((l) => {
         l.classList.remove("active");
         if (ok) l.classList.add("done");
@@ -226,11 +234,84 @@ function run(wf, root, files, values) {
     finish();
     appendLog("Worker error: " + e.message);
   };
-  worker.postMessage({
+  dataReady.then(() => worker.postMessage({
     type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values),
+    dbName: wf.data?.name,
     // helper Pythons for parallel stages; each holds a full Pyodide, so cap the count
     pythonWorkers: Math.min(values.threads, 8),
+  }), (err) => { finish(); appendLog("Database not readable: " + err); });
+}
+
+/** An output's file name: fixed (`name`) or the produced file ending in `suffix`. */
+function outputName(out, outputs) {
+  if (out.name) return outputs[out.name] ? out.name : null;
+  return Object.keys(outputs).find((k) => k.endsWith(out.suffix)) || null;
+}
+
+// --- reference databases ----------------------------------------------------------------
+/** Status and install controls for a workflow's database (wf.data). */
+function setupData(wf, root, onReady) {
+  const panel = $("#data-panel", root);
+  const state = $("#data-state", panel);
+  const bar = $("#data-progress", panel);
+  const folderInput = $("#data-folder", panel);
+  const fmtGB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
+
+  async function show() {
+    const st = await datastore.status(wf.data.name);
+    panel.classList.toggle("ready", !!st);
+    state.textContent = st
+      ? `Installed (${fmtGB(st.bytes)}, ${st.files} files). Stored in this browser; nothing is uploaded.`
+      : `Not installed yet. Needs about ${fmtGB(wf.data.bytes)} of browser storage, once.`;
+    $("#data-remove", panel).hidden = !st;
+    onReady(!!st);
+  }
+
+  async function install(fn) {
+    const { quota, usage } = await datastore.quota();
+    if (quota && quota - usage < wf.data.bytes * 1.05) {
+      state.textContent = `Not enough browser storage: ${fmtGB(wf.data.bytes)} needed, ` +
+        `${fmtGB(Math.max(0, quota - usage))} available. Free up disk space and try again.`;
+      return;
+    }
+    await datastore.persist();
+    panel.classList.add("busy");
+    bar.hidden = false;
+    try {
+      await fn(({ done, total, file }) => {
+        bar.value = total ? done / total : 0;
+        state.textContent = `Installing… ${fmtGB(done)} of ${fmtGB(total)} (${file})`;
+      });
+    } catch (err) {
+      state.textContent = "Install failed: " + (err.message || err);
+      panel.classList.remove("busy");
+      bar.hidden = true;
+      return;
+    }
+    panel.classList.remove("busy");
+    bar.hidden = true;
+    show();
+  }
+
+  folderInput.addEventListener("change", () => {
+    if (!folderInput.files.length) return;
+    install((onProgress) => datastore.installFromFolder(wf.data.name, folderInput.files, {
+      onProgress, check: wf.data.check, version: wf.data.version,
+    }));
   });
+  const dl = $("#data-download", panel);
+  dl.hidden = true;
+  if (wf.data.mirror) { // offer the download only where a mirror answers
+    fetch(wf.data.mirror.replace(/\/$/, "") + "/manifest.json", { method: "HEAD" })
+      .then((r) => { dl.hidden = !r.ok; }, () => {});
+  }
+  dl.addEventListener("click", () =>
+    install((onProgress) => datastore.installFromUrl(wf.data.name, wf.data.mirror, { onProgress, version: wf.data.version })));
+  $("#data-remove", panel).addEventListener("click", async () => {
+    await datastore.remove(wf.data.name);
+    show();
+  });
+  show();
 }
 
 // --- results ---------------------------------------------------------------------------
@@ -239,19 +320,24 @@ async function showResults(wf, root, outputs, ok) {
   const downloads = $("#downloads", root);
   downloads.replaceChildren();
   for (const out of wf.outputs) {
-    const blob = outputs[out.name];
-    if (!blob) continue;
+    const name = outputName(out, outputs);
+    if (!name) continue;
+    const blob = outputs[name];
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = out.name;
+    a.download = name;
     a.className = out.primary ? "primary" : "";
     a.innerHTML = `<span></span><small></small>`;
     a.querySelector("span").textContent = out.label;
-    a.querySelector("small").textContent = out.name;
+    a.querySelector("small").textContent = name;
     downloads.append(a);
   }
   results.hidden = false;
   const verdict = $("#verdict", root);
+  if (wf.renderResults) {
+    await wf.renderResults(root, outputs, ok, { outputName: (o) => outputName(o, outputs) });
+    return;
+  }
 
   const contigs = ok ? await wf.contigs(outputs) : null;
   if (!contigs || !contigs.length) {
@@ -413,10 +499,12 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
       if (q.get("type")) $("#read-type").value = q.get("type");
       if (q.has("mode")) $("#mode").value = q.get("mode"); // empty: standard SPAdes
       if (q.get("threads")) $("#threads").value = q.get("threads");
+      // wait until the form is ready (e.g. a database check)
+      for (let i = 0; i < 100 && $("#run").disabled; i++) await new Promise((r) => setTimeout(r, 200));
       const t0 = Date.now();
       $("#run").click();
       const timer = setInterval(async () => {
-        if ($("#run").textContent === "Assembling…") return;
+        if (document.body.dataset.running) return;
         clearInterval(timer);
         const lines = $("#log").textContent.split("\n")
           .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));

@@ -3,12 +3,13 @@
 // Planned workflows are listed so colleagues can see what is coming.
 import { flye } from "./flye.js";
 import { spades } from "./spades.js";
+import { bakta } from "./bakta.js";
 
 export const WORKFLOWS = [
   flye,
   { id: "qc", name: "Read QC", sub: "fastp · Filtlong · chopper", planned: true },
   spades,
-  { id: "annotate", name: "Annotation", sub: "Bakta · AMRFinderPlus", planned: true },
+  bakta,
   { id: "typing", name: "Typing", sub: "mlst · MOB-suite · Kleborate", planned: true },
   { id: "variants", name: "Variants vs reference", sub: "Snippy-style", planned: true },
   { id: "phylo", name: "Phylogeny", sub: "snp-dists · FastTree · IQ-TREE", planned: true },

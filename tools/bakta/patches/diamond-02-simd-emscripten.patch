@@ -1,0 +1,33 @@
+--- a/src/util/simd.cpp
++++ b/src/util/simd.cpp
+@@ -42,7 +42,7 @@
+ #ifdef _WIN32
+ #define cpuid(info,x)    __cpuidex(info,x,0)
+ #else
+-#ifdef __SSE2__
++#if defined(__SSE2__) && !defined(__EMSCRIPTEN__)
+ inline void cpuid(int CPUInfo[4], int InfoType) {
+ 	__asm__ __volatile__(
+ 		"cpuid":
+@@ -61,7 +61,20 @@
+ int flags = 0;
+ 
+ Arch init_arch() {
+-#if defined(__aarch64__) | defined(__arm__)
++#if defined(__EMSCRIPTEN__)
++	// WebAssembly: no cpuid; the SIMD level is fixed at compile time and only the
++	// generic dispatch set is built (X86=OFF), compiled with the SSE4.1 emulation.
++#ifdef __SSSE3__
++	flags |= SSSE3;
++#endif
++#ifdef __POPCNT__
++	flags |= POPCNT;
++#endif
++#ifdef __SSE4_1__
++	flags |= SSE4_1;
++#endif
++	return Arch::Generic;
++#elif defined(__aarch64__) | defined(__arm__)
+ 
+ #if defined(__aarch64__)
+ 	flags |= NEON;

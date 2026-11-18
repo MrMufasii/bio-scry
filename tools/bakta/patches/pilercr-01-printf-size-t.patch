@@ -1,0 +1,19 @@
+--- a/outdetailaa.cpp
++++ b/outdetailaa.cpp
+@@ -108,14 +108,14 @@
+ 	//   1234567890  123456  123456  123456  1234567890
+ 	Out("%10d  %6d  %6.1f  ",
+ 	  LocalLo + 1,	// 1-based for user's benefit
+-	  RepeatLength,
++	  (int) RepeatLength,	// size_t passed for %d: wrong under WebAssembly's varargs
+ 	  PctId);
+ 
+ 	const size_t RepeatCount = AA.Repeats.size();
+ 	if (RepeatIndex == RepeatCount - 1)
+ 		Out("        ");
+ 	else
+-		Out("%6d  ", SpacerLength);
++		Out("%6d  ", (int) SpacerLength);
+ 
+ 	for (size_t i = 0; i < LeftFlankLength; ++i)
+ 		Out("%c", LeftFlank[i]);
