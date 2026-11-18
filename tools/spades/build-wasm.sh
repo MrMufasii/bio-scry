@@ -55,7 +55,7 @@ done
 # --- 2. flags (same choices as the Flye build; see tools/flye/build-wasm.sh) ---------------
 # POSIX header shims (execinfo.h stubs), copied to a path without spaces for CMake.
 SHIM="$BUILD_ROOT/spades-shim"
-mkdir -p "$SHIM"; cp "$HERE/shim/"*.h "$SHIM/"
+mkdir -p "$SHIM"; cp "$HERE/shim/"*.h "$HERE/shim/"*.c "$SHIM/"
 EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 # XXH_VECTOR=1 (SSE2): xxHash would otherwise pick its NEON path via Emscripten's
 # arm_neon.h compat header, which breaks inside xxhash.h. All xxHash code paths
@@ -64,7 +64,14 @@ OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZ
 OMP=""
 [ "$OPENMP" = 1 ] && OMP="-fopenmp"
 OPT="$OPT $OMP"
-LINK="-O3 $OMP -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
+# Emscripten's libomp default locks (queuing/futex) break under contention:
+# `omp critical` admits two threads, then deadlocks. Default to the ticket lock.
+LOCKFIX=""
+if [ "$OPENMP" = 1 ]; then
+    LOCKFIX="$SHIM/kmp-lock-default.o"
+    emcc -O2 -pthread -sMEMORY64=1 -c "$SHIM/kmp-lock-default.c" -o "$LOCKFIX"
+fi
+LINK="-O3 $OMP $LOCKFIX -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
       -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB \
       -sSTACK_SIZE=16MB -sDEFAULT_PTHREAD_STACK_SIZE=8MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
@@ -87,7 +94,10 @@ BZ_LIB="$SYSROOT/lib/wasm64-emscripten/libbz2.a"
 # --- 3. configure + build -------------------------------------------------------------------
 mkdir -p "$BUILD" "$OUT"
 cd "$BUILD"
-if [ ! -f CMakeCache.txt ]; then
+# reconfigure when the flags change (they are stored in the CMake cache)
+FLAGS_ID="$(printf %s "$OPT|$LINK" | shasum | cut -c1-12)"
+if [ ! -f CMakeCache.txt ] || [ "$(cat .flags-id 2>/dev/null)" != "$FLAGS_ID" ]; then
+    rm -f CMakeCache.txt
     say "configuring ($TARGET)"
     emcmake cmake "$SRC/src" \
         -DCMAKE_BUILD_TYPE=Release \
@@ -100,6 +110,7 @@ if [ ! -f CMakeCache.txt ]; then
         -DeslENABLE_NEON=OFF -DeslHAVE_NEON_AARCH64=OFF \
         -DCMAKE_DISABLE_FIND_PACKAGE_Readline=ON -DCMAKE_DISABLE_FIND_PACKAGE_Curses=ON \
         > configure.log 2>&1 || { tail -30 configure.log; die "configure failed"; }
+    echo "$FLAGS_ID" > .flags-id
 fi
 say "building: $TARGETS"
 emmake make -j "$JOBS" $TARGETS > build.log 2>&1 || { grep -E "error" build.log | head -20; die "build failed (see $BUILD/build.log)"; }
