@@ -22,66 +22,9 @@ WORK="$BUILD_ROOT/build-bakta-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/bakta-tools"; else OUT="$BUILD_ROOT/dist-$TARGET/bakta"; fi
 TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(aragorn pilercr cmscan diamond)
 
-say() { printf '\033[36m[bakta-tools %s]\033[0m %s\n' "$TARGET" "$*"; }
-die() { printf '\033[31m[bakta-tools] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
-mkdir -p "$DL" "$SRC" "$WORK" "$OUT"
-
-fetch() { # url file
-    [ -f "$DL/$2" ] || { say "downloading $2"; curl -fsSL -o "$DL/$2" "$1"; }
-}
-unpack() { # file dir [strip]
-    [ -d "$SRC/$2" ] && return
-    mkdir -p "$SRC/$2"; tar xzf "$DL/$1" -C "$SRC/$2" --strip-components="${3:-1}"
-    for p in "$HERE"/patches/"$2"-*.patch; do
-        [ -e "$p" ] || continue
-        say "applying $(basename "$p")"; patch -p1 -s -d "$SRC/$2" < "$p"
-    done
-}
-
-# --- toolchain -------------------------------------------------------------------------
-if [ "$TARGET" = native ]; then
-    CC=cc; CXX=c++; MAKE_="make"
-    OPT="-O2"
-    LINK=""
-    EXE=""
-else
-    command -v emcc >/dev/null || die "emcc not found; run: source ~/.local/emsdk/emsdk_env.sh"
-    CC=emcc; CXX=em++; MAKE_="emmake make"
-    # Same choices as the Flye and SPAdes builds (64-bit memory, SIMD, threads,
-    # native exceptions, mimalloc).
-    EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
-    # x86intrin.h shim (Emscripten has the individual SSE headers only), copied to a
-    # path without spaces for configure/CMake.
-    SHIM="$BUILD_ROOT/bakta-shim"
-    mkdir -p "$SHIM"; cp "$HERE/shim/"*.h "$SHIM/"
-    OPT="-O2 -msimd128 -msse4.1 -pthread -sMEMORY64=1 $EH -I$SHIM"
-    LINK="-O3 -pthread -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 \
-          -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB \
-          -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 \
-          -sPTHREAD_POOL_SIZE_STRICT=0 -sUSE_ZLIB=1"
-    LINK_CONFIGURE="$LINK -sENVIRONMENT=node"  # configure's test programs must be runnable
-    if [ "$TARGET" = node ]; then
-        LINK="$LINK -sENVIRONMENT=node -sNODERAWFS=1"
-    else
-        LINK="$LINK -sENVIRONMENT=web,worker -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
-              -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1"
-    fi
-    EXE=".js"
-fi
-
-# Name the loader <tool>.js and keep its self-references consistent (as for SPAdes).
-install_bin() { # built-file name
-    if [ "$TARGET" = native ]; then
-        cp "$1" "$OUT/$2"
-    else
-        local base="${1%.js}"
-        # configure-based builds name the loader without .js (e.g. src/cmscan)
-        [ -f "$base" ] && cp "$base" "$base.js"   # refresh: must match this build's .wasm
-        sed -e "s/new URL(\"$(basename "$base")\",/new URL(\"$2.js\",/g" \
-            -e "s/new URL(\"$(basename "$base").wasm\"/new URL(\"$2.wasm\"/g" "$base.js" > "$OUT/$2.js"
-        cp "$base.wasm" "$OUT/$2.wasm"
-    fi
-}
+NAME=bakta-tools
+# shellcheck source=../common/toolchain.sh
+source "$HERE/../common/toolchain.sh"
 
 build_aragorn() {
     fetch http://www.ansikte.se/ARAGORN/Downloads/aragorn1.2.41.c aragorn1.2.41.c
@@ -125,6 +68,7 @@ build_cmscan() {
         $MAKE_ -j "$JOBS" LDFLAGS="$LINK" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
     fi
     install_bin "$b/src/cmscan$EXE" cmscan
+    install_bin "$b/src/cmsearch$EXE" cmsearch   # for tRNAscan-SE
     cd - >/dev/null
 }
 

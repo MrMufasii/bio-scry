@@ -44,7 +44,7 @@ if ! ls "$OUT"/pyhmmer-0.12.3-*.whl >/dev/null 2>&1; then
     # Emscripten as a Linux-like platform (musl has fopencookie); Easel without cpuid.
     for p in "$HERE"/patches/pyhmmer-*.patch; do patch -p1 -s -d pyhmmer-0.12.3 < "$p"; done
     # x86intrin.h shim: clang's own one pulls in x86-only headers under Emscripten 5.
-    mkdir -p "$BUILD_ROOT/bakta-shim"; cp "$HERE/shim/"*.h "$BUILD_ROOT/bakta-shim/"
+    mkdir -p "$BUILD_ROOT/bakta-shim"; cp "$HERE/../common/"*.h "$BUILD_ROOT/bakta-shim/"
     say "building pyhmmer (pyodide build)"
     # Static HMMER/Easel inside each extension module: Pyodide's loader does not find
     # shared libraries in the wheel's pyhmmer.libs/ folder.

@@ -1,0 +1,10 @@
+--- a/c++/src/corelib/ncbi_system.cpp
++++ b/c++/src/corelib/ncbi_system.cpp
+@@ -30,6 +30,7 @@
+  */
+ 
+ #include <ncbi_pch.hpp>
++#include <new>  // std::set_new_handler (not pulled in transitively by every C++ library)
+ 
+ #ifdef NCBI_OS_MSWIN
+ #  include <windows.h>

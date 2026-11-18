@@ -1,0 +1,52 @@
+#!/usr/bin/env perl
+# vcfstreamsort (vcflib 1.0.12) re-implemented in Perl for Snippy in the browser
+# (and its native reference run): same output. Lines are buffered per sequence
+# (in order of first appearance), position (numeric) and "seq\tpos\tref,alt..."
+# (byte order), keeping input order within a key; once more than -w positions
+# are buffered, the lowest position of the first sequence is written out.
+use strict;
+use warnings;
+use Getopt::Long qw(:config bundling);
+my $window = 10000;
+my $all = 0;
+GetOptions('w|window=i' => \$window, 'a|all' => \$all, 'h|help' => sub {
+    print STDERR "usage: $0 [options] [vcf file]\n"; exit 0 }) or exit 1;
+my $in = \*STDIN;
+if (@ARGV == 1) { open($in, '<', $ARGV[0]) or exit 1 }
+my @header;
+my (%records, @seqs, %seen);
+my $numrecords = 0;
+my $first = <$in>;
+while (defined $first && $first =~ /^#/) { chomp $first; push @header, $first; $first = <$in> }
+print join("\n", @header), "\n";
+sub take {
+    my ($line) = @_;
+    my @f = split /\t/, $line, 6;
+    return if @f < 5;
+    my ($seq, $pos, $ref, $alt) = @f[0, 1, 3, 4];
+    push @seqs, $seq unless $seen{$seq}++;
+    my $key = "$seq\t$pos\t" . join(',', $ref, split(/,/, $alt));
+    my $byPos = ($records{$seq} //= {});
+    $numrecords++ unless exists $byPos->{$pos};
+    push @{ $byPos->{$pos}{$key} }, $line;
+    if (!$all && $numrecords > $window) {
+        shift @seqs if !%{ $records{$seqs[0]} };
+        my $front = $records{$seqs[0]};
+        my ($low) = sort { $a <=> $b } keys %$front;
+        my $vars = delete $front->{$low};
+        print "$_\n" for map { @{ $vars->{$_} } } sort keys %$vars;
+        $numrecords--;
+    }
+}
+for (my $line = $first; defined $line; $line = <$in>) {
+    chomp $line;
+    next if $line eq '' || $line =~ /^#/;
+    take($line);
+}
+for my $s (@seqs) {
+    my $q = $records{$s};
+    for my $pos (sort { $a <=> $b } keys %$q) {
+        my $vars = $q->{$pos};
+        print "$_\n" for map { @{ $vars->{$_} } } sort keys %$vars;
+    }
+}

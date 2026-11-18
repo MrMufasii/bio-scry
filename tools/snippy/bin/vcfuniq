@@ -1,0 +1,25 @@
+#!/usr/bin/env perl
+# vcfuniq (vcflib 1.0.12) re-implemented in Perl for Snippy in the browser (and
+# its native reference run): drops a record whose sequence, position, ref and
+# alt equal the previous record's; writes the header unchanged.
+use strict;
+use warnings;
+my $in = \*STDIN;
+if (@ARGV == 1) {
+    if ($ARGV[0] eq '-h' || $ARGV[0] eq '--help') { print STDERR "Usage: vcfuniq <vcf file>\n"; exit 1 }
+    open($in, '<', $ARGV[0]) or exit 1;
+}
+my @header;
+my $line = <$in>;
+while (defined $line && $line =~ /^#/) { chomp $line; push @header, $line; $line = <$in> }
+print join("\n", @header), "\n";
+my $last;
+for (; defined $line; $line = <$in>) {
+    chomp $line;
+    next if $line eq '' || $line =~ /^#/;
+    my @f = split /\t/, $line, 6;
+    my $key = join "\t", @f[0, 1, 3, 4];
+    next if defined $last && $key eq $last;
+    $last = $key;
+    print "$line\n";
+}

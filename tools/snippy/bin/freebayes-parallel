@@ -1,0 +1,25 @@
+#!/usr/bin/env perl
+# freebayes-parallel (freebayes 1.3) in Perl, for Snippy without bash or GNU
+# parallel: runs "freebayes ARGS --region R" for each region in the regions
+# file, in file order (what `parallel -k` guarantees), and pipes the
+# concatenated output through vcffirstheader | vcfstreamsort -w 1000 | vcfuniq,
+# exactly like the original script. ncpus is accepted for compatibility; the
+# host may run regions concurrently.
+use strict;
+use warnings;
+if (@ARGV < 3) {
+    print "usage: $0 [regions file] [ncpus] [freebayes arguments]\n";
+    exit;
+}
+my ($regionsfile, $ncpus, @args) = @ARGV;
+open(my $rf, '<', $regionsfile) or die "freebayes-parallel: cannot read $regionsfile: $!\n";
+chomp(my @regions = grep { /\S/ } <$rf>);
+close $rf;
+# GNU parallel passes the command line to the shell unquoted: keep that
+my $command = join(' ', 'freebayes', @args);
+open(my $out, '|-', 'vcffirstheader | vcfstreamsort -w 1000 | vcfuniq')
+    or die "freebayes-parallel: cannot start the merge pipeline: $!\n";
+for my $r (@regions) {
+    print {$out} scalar qx{$command --region $r};
+}
+close $out;

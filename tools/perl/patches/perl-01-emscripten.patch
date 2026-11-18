@@ -1,0 +1,72 @@
+--- a/util.c
++++ b/util.c
+@@ -24,6 +24,11 @@
+ #include "EXTERN.h"
+ #define PERL_IN_UTIL_C
+ #include "perl.h"
++#ifdef __EMSCRIPTEN__
++PerlIO *Perl_bio_popen(pTHX_ const char *cmd, const char *mode);
++PerlIO *Perl_bio_popen_list(pTHX_ const char *mode, int n, SV **args);
++I32 Perl_bio_pclose(pTHX_ PerlIO *ptr);
++#endif
+ #include "reentr.h"
+ 
+ #if defined(USE_PERLIO)
+@@ -2502,6 +2507,9 @@
+ PerlIO *
+ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
+ {
++#ifdef __EMSCRIPTEN__
++    return Perl_bio_popen_list(aTHX_ mode, n, args); /* no processes: tools/perl */
++#endif
+ #if (!defined(DOSISH) || defined(HAS_FORK)) && !defined(OS2) && !defined(VMS) && !defined(__LIBCATAMOUNT__) && !defined(__amigaos4__)
+     int p[2];
+     I32 This, that;
+@@ -2669,6 +2677,9 @@
+ PerlIO *
+ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
+ {
++#ifdef __EMSCRIPTEN__
++    return Perl_bio_popen(aTHX_ cmd, mode); /* no processes: tools/perl */
++#endif
+     int p[2];
+     I32 This, that;
+     Pid_t pid;
+@@ -3137,6 +3148,9 @@
+ I32
+ Perl_my_pclose(pTHX_ PerlIO *ptr)
+ {
++#ifdef __EMSCRIPTEN__
++    return Perl_bio_pclose(aTHX_ ptr); /* no processes: tools/perl */
++#endif
+     int status;
+     SV **svp;
+     Pid_t pid;
+--- a/pp_sys.c
++++ b/pp_sys.c
+@@ -29,6 +29,9 @@
+ #include "EXTERN.h"
+ #define PERL_IN_PP_SYS_C
+ #include "perl.h"
++#ifdef __EMSCRIPTEN__
++int Perl_bio_system(pTHX_ SV **first, SV **last);
++#endif
+ #include "time64.h"
+ 
+ #ifdef I_SHADOW
+@@ -4662,6 +4665,15 @@
+         TAINT_PROPER("system");
+     }
+     PERL_FLUSHALL_FOR_CHILD;
++#ifdef __EMSCRIPTEN__
++    { /* no processes: the host runs the command (tools/perl/perl-emscripten.c) */
++        result = Perl_bio_system(aTHX_ ORIGMARK + 1, SP);
++        STATUS_NATIVE_CHILD_SET(result);
++        SP = ORIGMARK;
++        XPUSHi(STATUS_CURRENT);
++        RETURN;
++    }
++#endif
+ #if (defined(HAS_FORK) || defined(__amigaos4__)) && !defined(VMS) && !defined(OS2)
+     {
+ #ifdef __amigaos4__

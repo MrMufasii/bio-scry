@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# emcc wrapper for configure-style builds that run what they compile (Perl's
+# Configure probes, miniperl, ./perl for building extensions; the NCBI C++
+# Toolkit's configure for BLAST+). Invoked as emxx-exec it uses em++. Link steps produce
+# <out>.js plus an executable <out> script that runs it under Node with the real
+# filesystem (NODERAWFS). Compile-only steps pass straight through.
+set -e
+out="a.out"; link=1; prev=""
+for a in "$@"; do
+  case "$a" in -c|-E|-S|-M|-MM) link=0 ;; esac
+  [ "$prev" = "-o" ] && out="$a"
+  prev="$a"
+done
+compiler="${EMCC_EXEC_CC:-emcc}"
+case "$(basename "$0")" in emxx-exec|em++-exec) compiler="${EMCC_EXEC_CXX:-em++}" ;; esac
+# Perl cross-build: build steps run miniperl, and they must start processes, so
+# "miniperl" is the native one from the same source (HOST_MINIPERL); it reads the
+# WebAssembly build's lib/Config.pm via -Ilib.
+if [ "$link" = 1 ] && [ -n "${HOST_MINIPERL:-}" ] && [ "$(basename "$out")" = miniperl ]; then
+  printf '#!/bin/sh\nexec %s "$@"\n' "$HOST_MINIPERL" > "$out"; chmod +x "$out"; exit 0
+fi
+if [ "$link" = 0 ]; then exec "$compiler" "$@"; fi
+case "$out" in *.o|*.a|*.js|*.wasm|*.so|*.dylib) exec "$compiler" "$@" ;; esac
+args=()
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then args+=("$out.js"); else args+=("$a"); fi
+  prev="$a"
+done
+[ "$out" = "a.out" ] && ! printf '%s\n' "$@" | grep -qx -- -o && args+=(-o a.out.js)
+"$compiler" "${args[@]}" -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1 \
+  -sSTACK_SIZE=4MB ${EMCC_EXEC_LDFLAGS:-}
+cat > "$out" <<SH
+#!/bin/sh
+exec node --stack-size=8000 "\$(dirname "\$0")/$(basename "$out").js" "\$@"
+SH
+chmod +x "$out"
