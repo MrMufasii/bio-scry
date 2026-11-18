@@ -20,7 +20,8 @@ over directly to WebAssembly.
 |---|---|---|---|
 | **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ same accuracy on real nanopore data | planned |
 | **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | ✅ full pipeline runs in the web app | ✅ same contigs as native on real Illumina data | planned |
-| Bakta, QC, typing, Snippy-style variants, phylogeny | planned | | |
+| **Bakta 1.12.0** (light DB v6.0; pyrodigal, pyhmmer, Infernal, DIAMOND, Aragorn, PILER-CR) | ✅ runs in the web app; tRNAs, AMR genes and oriC/oriT not yet | ✅ identical to native on E. coli K-12 (all 4,664 features) | planned |
+| QC, typing, Snippy-style variants, phylogeny | planned | | |
 
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
@@ -108,6 +109,40 @@ records" (the 1 kb test set has too few edges to trigger it). The binaries now d
 to libomp's ticket lock (`tools/spades/shim/kmp-lock-default.c`; override with
 `KMP_LOCK_KIND`).
 
+### Annotation: Bakta on E. coli K-12 MG1655 (4.6 Mb)
+
+Bakta 1.12.0 with its light database v6.0, `--skip-trna --skip-ori` and the
+AMRFinderPlus placeholder on both sides (those three are not ported yet):
+
+| Run | Protein genes | rRNA | ncRNA | CRISPR | Output vs native |
+|---|---|---|---|---|---|
+| Native (macOS, 8 threads) | 4,296 | 22 | 232 | 2 | reference |
+| Native Bakta, WebAssembly tools under Node | 4,296 | 22 | 232 | 2 | TSV, FAA, FFN, GFF3 identical |
+| Web app (Pyodide + WebAssembly) | 4,296 | 22 | 232 | 2 | all 4,664 features identical |
+
+Timing, 8 threads: native 75 s; web app in a normal Chrome tab 2 min 31 s (after the
+one-time database install).
+
+The database (3.99 GB unpacked) lives in the browser's own storage (OPFS). It is
+installed once, either from a `db-light` folder the user already downloaded or from a
+mirror (`tools/bakta/make-db-mirror.sh`; Zenodo does not allow cross-site downloads, so
+the site needs its own copy). Each run reads only what it needs from disk: SQLite
+lookups and HMM searches in Python, and DIAMOND/Infernal databases on the page.
+
+**Bugs found while porting Bakta's tools** (all fixed with patches in `tools/bakta/patches`):
+
+- **HMMER's byte scores.** HMMER converts scores with `(uint8_t) sc` where `sc` can be
+  negative. That is undefined behaviour in C: x86 wraps around and HMMER relies on it,
+  but WebAssembly clamps to 0. The first SIMD filter (SSV/MSV) then rejected real hits:
+  AntiFam found nothing, so Bakta kept 8 spurious genes. Cast through `int` instead
+  (HMMER in pyhmmer and in Infernal).
+- **Easel's threads** start functions that return `void` through a `void *` pointer type;
+  Emscripten's thread-exit code turned the missing value into `NaN` and aborted.
+- **PILER-CR** printed `size_t` values with `%d`; WebAssembly's variadic calls read the
+  wrong bytes (repeat length 0, identity 0.0) and Bakta could not parse the output.
+- **CPU feature checks** (`cpuid` assembly) in Easel and DIAMOND, and pyhmmer's
+  platform module, which had no case for Emscripten.
+
 ### Performance fixes found on real data
 
 - **Allocator.** Emscripten's default `malloc` (dlmalloc) uses one global lock. With 8
@@ -175,6 +210,10 @@ source ~/.local/emsdk/emsdk_env.sh
 tools/flye/build-wasm.sh              # Node target, for validation
 tools/flye/test-node.sh 8             # end-to-end Flye run, compare with native
 TARGET=web tools/flye/build-wasm.sh   # browser modules
+TARGET=web tools/spades/build-wasm.sh
+TARGET=web tools/bakta/build-tools.sh # aragorn, pilercr, cmscan, diamond
+tools/bakta/build-pyodide-wheels.sh   # pyhmmer for Pyodide + pure-Python wheels
+tools/bakta/test-node.sh 8            # native Bakta with WebAssembly tools vs native
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
 ```
@@ -232,7 +271,9 @@ tools.js: runs flye-modules /   ◀─ tool ─    Python driver (Flye, or SPAde
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta
    modes; `--careful` needs the mismatch corrector, not built yet), Raven, Polypolish,
    pypolca, dnaapler.
-6. Annotation and typing: Bakta-lite, then full Bakta; AMRFinderPlus, mlst, MOB-suite, Kleborate.
+6. Annotation and typing: ✅ Bakta with the light database (identical to native).
+   Next: tRNAscan-SE (Perl), BLAST+ (oriC/oriT) and AMRFinderPlus for the remaining
+   Bakta features; then mlst, MOB-suite, Kleborate. Full database later.
 7. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
    `bcftools csq`, core alignment).
 8. Phylogeny: snp-dists, FastTree, IQ-TREE 2, Gubbins, Panaroo.
@@ -244,5 +285,8 @@ Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
 ## Licences
 
 Each tool keeps its upstream licence. Flye is BSD-3-Clause; minimap2 is MIT; samtools
-and htslib are MIT/BSD. Translated or ported code is a derivative work and keeps the
+and htslib are MIT/BSD; SPAdes is GPL-2.0; Bakta is GPL-3.0; HMMER, Infernal and Easel
+are BSD; DIAMOND is GPL-3.0; pyhmmer is MIT; pyrodigal is GPL-3.0 (see each project).
+Bakta's database has its own terms (Zenodo record 10.5281/zenodo.14916843) and its
+component databases' licences apply to any mirror. Translated or ported code is a derivative work and keeps the
 original licence and attribution.

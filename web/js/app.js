@@ -499,8 +499,12 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
       if (q.get("type")) $("#read-type").value = q.get("type");
       if (q.has("mode")) $("#mode").value = q.get("mode"); // empty: standard SPAdes
       if (q.get("threads")) $("#threads").value = q.get("threads");
-      // wait until the form is ready (e.g. a database check)
-      for (let i = 0; i < 100 && $("#run").disabled; i++) await new Promise((r) => setTimeout(r, 200));
+      // &installdb=1: install a missing database from the mirror first (dev timing runs)
+      await new Promise((r) => setTimeout(r, 1000));
+      const dl = document.querySelector("#data-download");
+      if (q.get("installdb") && dl && !dl.hidden && $("#run").disabled) dl.click();
+      // wait until the form is ready (database check or install)
+      for (let i = 0; i < 3000 && $("#run").disabled; i++) await new Promise((r) => setTimeout(r, 200));
       const t0 = Date.now();
       $("#run").click();
       const timer = setInterval(async () => {
