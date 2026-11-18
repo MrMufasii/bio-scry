@@ -19,7 +19,8 @@ over directly to WebAssembly.
 | Tool | In the browser | Accuracy vs native | Universal native |
 |---|---|---|---|
 | **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ same accuracy on real nanopore data | planned |
-| SPAdes, Bakta, QC, typing, Snippy-style variants, phylogeny | planned | | |
+| **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | runs under Node; web app next | ✅ byte-identical to native on real Illumina data | planned |
+| Bakta, QC, typing, Snippy-style variants, phylogeny | planned | | |
 
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
@@ -85,6 +86,24 @@ sequence `6f35c035764f9b58…`). With several threads Flye's results depend on t
 timing, natively too: native gives 418,448 bp with one thread and 418,481 bp with 8.
 So the port computes exactly what Flye computes, and multithreaded runs vary the way
 native ones do.
+
+### Real data: E. coli K-12 Illumina MiSeq (SRA SRR4189641, 650k pairs, ~42×)
+
+SPAdes default mode (error correction + assembly), 8 threads, same machine:
+
+| Build | Contigs | Total | N50 | Identity to MG1655 | Wall time |
+|---|---|---|---|---|---|
+| Native | 164 | 4,573,578 | 112,498 | 99.7026% | 105 s |
+| WebAssembly under Node | 164 | 4,573,578 | 112,498 | 99.7026% | 171 s |
+
+`contigs.fasta` and `scaffolds.fasta` are byte-identical to native.
+
+**OpenMP lock bug.** Emscripten's OpenMP runtime (libomp) has broken default locks:
+under contention `#pragma omp critical` lets two threads in at once and then deadlocks.
+SPAdes takes a critical section per graph edge, so real data hung at "Collecting link
+records" (the 1 kb test set has too few edges to trigger it). The binaries now default
+to libomp's ticket lock (`tools/spades/shim/kmp-lock-default.c`; override with
+`KMP_LOCK_KIND`).
 
 ### Performance fixes found on real data
 
@@ -201,7 +220,8 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
 3. ✅ Speed: real E. coli assembly in 1 min 50 s in a normal Chrome tab (native 68 s).
    Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
 4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
-5. Assembly and polishing: SPAdes (OpenMP replaced by a thread pool), Raven, Polypolish,
+5. Assembly and polishing: SPAdes (✅ WebAssembly build, byte-identical to native; web app
+   integration next), Raven, Polypolish,
    pypolca, dnaapler.
 6. Annotation and typing: Bakta-lite, then full Bakta; AMRFinderPlus, mlst, MOB-suite, Kleborate.
 7. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
