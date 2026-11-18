@@ -13,9 +13,15 @@ Pyodide, where there are no processes.
   feeder until it is empty, so running them one after another gives the same
   results. The parallelism that matters is inside the WebAssembly tools, which
   use real threads.
+* Tools may be named by path (SPAdes runs ``<prefix>/bin/spades-core``); the
+  file name is matched. ``python script.py ...`` (or ``sys.executable``) runs
+  the script in this interpreter, as ``__main__``, with its output captured
+  for the caller and also shown live.
 """
 
+import contextlib
 import io
+import os
 import queue as _queue
 import subprocess as _subprocess
 import sys
@@ -31,17 +37,94 @@ def register_tools(*names):
     _TOOLS.update(names)
 
 
+def _tool_name(program):
+    if program in _TOOLS:
+        return program
+    base = os.path.basename(program)
+    return base if base in _TOOLS else None
+
+
+def _is_python(program):
+    return program == sys.executable or os.path.basename(program).startswith("python")
+
+
+class _Tee(io.TextIOBase):
+    """Captures a script's output and echoes it to the real console."""
+
+    def __init__(self, sink, echo):
+        self._sink, self._echo = sink, echo
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        self._sink.write(text)
+        if self._echo is not None:
+            self._echo.write(text)
+        return len(text)
+
+    def flush(self):
+        if self._echo is not None:
+            self._echo.flush()
+
+
+def _run_python(argv, stdin_bytes, cwd):
+    """Run `python argv...` in this interpreter, like a child process."""
+    import runpy
+    import traceback
+    out, err = io.StringIO(), io.StringIO()
+    saved = (sys.argv, list(sys.path), os.getcwd(), sys.stdin)
+    code = 0
+    try:
+        if cwd:
+            os.chdir(cwd)
+        sys.stdin = io.TextIOWrapper(io.BytesIO(stdin_bytes or b""), encoding="utf-8")
+        with contextlib.redirect_stdout(_Tee(out, sys.__stdout__)), \
+                contextlib.redirect_stderr(_Tee(err, sys.__stderr__)):
+            try:
+                if argv and argv[0] == "-m":
+                    sys.argv = argv[1:]
+                    runpy.run_module(argv[1], run_name="__main__", alter_sys=True)
+                elif argv and argv[0] == "-c":
+                    sys.argv = ["-c"] + argv[2:]
+                    exec(compile(argv[1], "<string>", "exec"), {"__name__": "__main__"})
+                else:
+                    script = os.path.abspath(argv[0])
+                    sys.argv = [script] + argv[1:]
+                    sys.path.insert(0, os.path.dirname(script))
+                    runpy.run_path(script, run_name="__main__")
+            except SystemExit as e:
+                if e.code is None:
+                    code = 0
+                elif isinstance(e.code, int):
+                    code = e.code
+                else:
+                    print(e.code, file=sys.stderr)
+                    code = 1
+            except BaseException:
+                traceback.print_exc()
+                code = 1
+    finally:
+        sys.argv, sys.path[:], sys.stdin = saved[0], saved[1], saved[3]
+        os.chdir(saved[2])
+    return _ToolResult(code, out.getvalue().encode(), err.getvalue().encode())
+
+
 class _ToolResult:
     def __init__(self, code, stdout, stderr):
         self.code, self.stdout, self.stderr = code, stdout, stderr
 
 
-def _run_tool(cmd, stdin_bytes):
-    name, args = cmd[0], [str(a) for a in cmd[1:]]
-    if name not in _TOOLS:
-        raise FileNotFoundError(2, "No such tool in the browser build", name)
+def _run_tool(cmd, stdin_bytes, cwd=None):
+    program, args = str(cmd[0]), [str(a) for a in cmd[1:]]
+    if _is_python(program) and _tool_name(program) is None:
+        return _run_python(args, stdin_bytes, cwd)
+    name = _tool_name(program)
+    if name is None:
+        raise FileNotFoundError(2, "No such tool in the browser build", program)
     stdin_js = to_js(memoryview(stdin_bytes)) if stdin_bytes else None
-    res = run_sync(js.bioRunTool(name, to_js(args), stdin_js))
+    cwd = os.path.abspath(cwd) if cwd else None
+    res = run_sync(js.bioRunTool(name, to_js(args), stdin_js, cwd))
     return _ToolResult(int(res.code), bytes(res.stdout.to_py()), bytes(res.stderr.to_py()))
 
 
@@ -78,12 +161,13 @@ class _PipeReader(io.BytesIO):
 
 class Popen:
     def __init__(self, args, stdin=None, stdout=None, stderr=None, text=None,
-                 universal_newlines=None, **_kwargs):
+                 universal_newlines=None, cwd=None, **_kwargs):
         if isinstance(args, str):
-            args = args.split()
+            import shlex
+            args = shlex.split(args)
         self.args = list(args)
         text_mode = bool(text or universal_newlines)
-        res = _run_tool(self.args, _read_stdin(stdin))
+        res = _run_tool(self.args, _read_stdin(stdin), cwd)
         self.returncode = res.code
         self.pid = 0
         self._out, self._err = res.stdout, res.stderr
@@ -253,11 +337,75 @@ class _Manager:
         return False
 
 
+class _Pool:
+    """Pool stand-in: runs work inline (the tools themselves are multithreaded)."""
+
+    def __init__(self, processes=None, *a, **k):
+        pass
+
+    def map(self, func, iterable, chunksize=None):
+        return [func(x) for x in iterable]
+
+    def imap(self, func, iterable, chunksize=None):
+        return (func(x) for x in iterable)
+
+    imap_unordered = imap
+
+    def starmap(self, func, iterable, chunksize=None):
+        return [func(*x) for x in iterable]
+
+    def apply(self, func, args=(), kwds=None):
+        return func(*args, **(kwds or {}))
+
+    def close(self):
+        pass
+
+    def join(self):
+        pass
+
+    terminate = close
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _InlineExecutor:
+    """concurrent.futures ProcessPoolExecutor stand-in: runs each call at submit()."""
+
+    def __init__(self, max_workers=None, *a, **k):
+        pass
+
+    def submit(self, fn, *args, **kwargs):
+        import concurrent.futures as cf
+        f = cf.Future()
+        try:
+            f.set_result(fn(*args, **kwargs))
+        except BaseException as e:
+            f.set_exception(e)
+        return f
+
+    def map(self, fn, *iterables, timeout=None, chunksize=1):
+        return [fn(*args) for args in zip(*iterables)]
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 def _make_multiprocessing():
     mp = types.ModuleType("multiprocessing")
     mp.Process = _Process
     mp.Manager = _Manager
     mp.Lock = _Lock
+    mp.Pool = _Pool
     mp.RLock = _Lock
     mp.Value = _Value
     mp.Queue = _queue.Queue
@@ -270,6 +418,8 @@ def install():
     """Patch subprocess and replace multiprocessing. Call before importing a driver."""
     _patch_subprocess()
     sys.modules["multiprocessing"] = _make_multiprocessing()
+    import concurrent.futures as _cf
+    _cf.ProcessPoolExecutor = _InlineExecutor
     import signal
     _orig_signal = signal.signal
 

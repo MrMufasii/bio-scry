@@ -29,6 +29,10 @@ export class PageClient {
     this.log = log;
     this.sync = new FileSync();
     this.env = {};
+    // Driver-specific tool options (see tools.run): roots synced to every tool
+    // run, live stdout, page keeps outputs.
+    this.syncRoots = [];
+    this.toolOpts = {};
     this.nextId = 1;
     this.pending = new Map();
   }
@@ -49,15 +53,16 @@ export class PageClient {
   }
 
   /** Run a WebAssembly tool on the page as if it were a process. */
-  async runTool(name, args, stdin) {
+  async runTool(name, args, stdin, cwd) {
     const argv = Array.from(args, String);
     this.log("$ " + name + " " + argv.join(" "));
-    const bundle = collectFiles(this.FS, argv, this.sync);
+    const bundle = collectFiles(this.FS, argv, this.sync, this.syncRoots);
     const transfer = bundle.files.map(([, data]) => data.buffer);
     const input = stdin ? new Uint8Array(stdin) : null;
     if (input) transfer.push(input.buffer);
-    const res = await this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env }, transfer);
-    applyChanges(this.FS, res.changed);
+    const opts = { ...this.toolOpts, cwd: cwd || undefined };
+    const res = await this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer);
+    applyChanges(this.FS, res.changed, this.sync);
     return { code: res.code, stdout: res.stdout, stderr: res.stderr };
   }
 
@@ -66,12 +71,18 @@ export class PageClient {
     const refs = [];
     for (const path of paths) {
       const st = fileStamp(this.FS, path);
-      if (this.sync.sent.get(path) !== st) {
+      const ext = this.sync.external.get(path);
+      if (ext && (ext.st === null || ext.st === st)) {
+        refs.push([path, ext.key]);
+        continue;
+      }
+      const held = this.sync.sent.get(path);
+      if (!held || held.st !== st) {
         const data = this.FS.readFile(path);
         self.postMessage({ type: "share", path, stamp: st, data }, [data.buffer]);
-        this.sync.sent.set(path, st);
+        this.sync.sent.set(path, { st, key: st });
       }
-      refs.push([path, st]);
+      refs.push([path, this.sync.sent.get(path).key]);
     }
     return refs;
   }

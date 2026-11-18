@@ -1,4 +1,6 @@
 // Long-read assembly with Flye.
+import { parseAssemblyInfo } from "../lib/assembly.js";
+
 export const flye = {
   id: "flye",
   name: "Long-read assembly",
@@ -42,17 +44,22 @@ _u.which = lambda program: program
     { name: "flye.log", label: "Full log" },
   ],
 
-  /** Environment for the WebAssembly tools. */
+  /** Contig records for the results screen. */
+  async contigs(outputs) {
+    return outputs["assembly_info.txt"] ? parseAssemblyInfo(await outputs["assembly_info.txt"].text()) : null;
+  },
+
+  /** Environment for the WebAssembly tools (values: form controls by id). */
   buildEnv(values) {
-    return values.lowMemory ? { FLYE_HASH_KMER_COUNTER: "1" } : {};
+    return values["low-memory"] ? { FLYE_HASH_KMER_COUNTER: "1" } : {};
   },
 
   /** Flye command-line arguments (without -o) from form values and mounted inputs. */
   buildArgs(values, inputPaths) {
-    const args = [values.readType, ...inputPaths, "-t", String(values.threads)];
-    if (values.genomeSize) args.push("-g", values.genomeSize);
+    const args = [values["read-type"], ...inputPaths, "-t", String(values.threads)];
+    if (values["genome-size"]) args.push("-g", values["genome-size"]);
     if (values.meta) args.push("--meta");
-    if (values.iterations !== "" && values.iterations != null) args.push("-i", String(values.iterations));
+    if (values.iterations !== "") args.push("-i", String(values.iterations));
     return args;
   },
 };

@@ -38,7 +38,7 @@ async function job(m) {
     // driver's existence checks pass; tool runs refer to the page's copy.
     client.sync.external.clear();
     for (const [path, stamp] of m.externals) {
-      client.sync.external.set(path, stamp);
+      client.sync.external.set(path, { st: null, key: stamp });
       mkdirTree(FS, path.slice(0, path.lastIndexOf("/")) || "/");
       FS.writeFile(path, new Uint8Array(0));
     }

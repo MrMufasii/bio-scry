@@ -59,3 +59,26 @@ export function formatBp(n) {
   if (n >= 1e3) return [(n / 1e3).toFixed(n >= 1e5 ? 0 : 1), "kb"];
   return [String(n), "bp"];
 }
+
+/** Contig records from SPAdes' contigs.fasta (>NODE_1_length_268327_cov_41.2). */
+export function parseSpadesContigs(text) {
+  const rows = [];
+  for (const line of text.split("\n")) {
+    if (!line.startsWith(">")) {
+      if (rows.length) rows[rows.length - 1].seqLen += line.trim().length;
+      continue;
+    }
+    const id = line.slice(1).trim();
+    const m = /^NODE_(\d+)_length_(\d+)_cov_([\d.]+)/.exec(id);
+    rows.push({
+      name: m ? "NODE_" + m[1] : id.split(/\s/)[0],
+      length: m ? Number(m[2]) : 0,
+      coverage: m ? Number(m[3]) : 0,
+      circular: false,
+      repeat: false,
+      seqLen: 0,
+    });
+  }
+  for (const r of rows) if (!r.length) r.length = r.seqLen;
+  return rows.sort((a, b) => b.length - a.length);
+}

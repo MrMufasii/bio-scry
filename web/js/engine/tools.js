@@ -34,12 +34,14 @@ function dirname(path) {
   const i = path.lastIndexOf("/");
   return i <= 0 ? "/" : path.slice(0, i);
 }
-function walk(FS, dir, out) {
+function walk(FS, dir, out, dirs) {
   for (const entry of FS.readdir(dir)) {
     if (entry === "." || entry === "..") continue;
     const p = (dir === "/" ? "" : dir) + "/" + entry;
-    if (isDir(FS, p)) walk(FS, p, out);
-    else out.push(p);
+    if (isDir(FS, p)) {
+      dirs?.add(p);
+      walk(FS, p, out, dirs);
+    } else out.push(p);
   }
   return out;
 }
@@ -56,14 +58,20 @@ function isSkippable(path) {
 
 /**
  * Remembers which file versions the page already holds, so each version of a
- * file crosses from the driver to the page once (a BAM is read by many samtools
- * calls). `external` lists files that exist only on the page: helper workers
- * see them as empty placeholders and always refer to the page's copy.
+ * file crosses between driver and page once (a BAM is read by many samtools
+ * calls; SPAdes' corrected reads by every assembly round).
+ *
+ * `sent`: path -> { st, key }: while the driver's copy still has stamp `st`, the
+ *   page holds the same bytes under `key`.
+ * `external`: path -> { st, key }: files that exist only on the page (large tool
+ *   outputs, or a coordinator's BAM in helper workers). The driver has an empty
+ *   placeholder (stamp `st`, or any stamp when `st` is null) and tool runs use
+ *   the page's copy. If the driver rewrites the placeholder it becomes its own file.
  */
 export class FileSync {
   constructor() {
-    this.sent = new Map(); // path -> stamp the page holds
-    this.external = new Map(); // path -> stamp (page-only files)
+    this.sent = new Map();
+    this.external = new Map();
   }
 }
 
@@ -71,13 +79,21 @@ export class FileSync {
  * Gather the files a tool invocation needs from the driver's filesystem: every
  * absolute path in args that is a file (with the other files in its directory)
  * or a directory (recursively), plus the directories of output paths that do
- * not exist yet. Files the page already holds are sent as references.
+ * not exist yet, plus everything under `roots` (for drivers such as SPAdes whose
+ * tools find their files through config files). Files the page already holds
+ * are sent as references.
  * @param {FileSync} [sync]
+ * @param {string[]} [roots]
  * @returns {{files: [string, Uint8Array, string][], refs: [string, string][], dirs: string[]}}
  */
-export function collectFiles(hostFS, args, sync) {
+export function collectFiles(hostFS, args, sync, roots = []) {
   const paths = new Set();
   const dirs = new Set();
+  for (const r of roots) {
+    if (!isDir(hostFS, r)) continue;
+    dirs.add(r);
+    for (const f of walk(hostFS, r, [], dirs)) paths.add(f); // empty directories too
+  }
   for (const a of args) {
     if (!a.startsWith("/") || isSkippable(a)) continue;
     if (isDir(hostFS, a)) {
@@ -99,17 +115,21 @@ export function collectFiles(hostFS, args, sync) {
   const files = [];
   const refs = [];
   for (const p of paths) {
+    const st = stamp(hostFS, p);
     const ext = sync?.external.get(p);
     if (ext) {
-      refs.push([p, ext]);
-      continue;
+      if (ext.st === null || ext.st === st) {
+        refs.push([p, ext.key]);
+        continue;
+      }
+      sync.external.delete(p); // the driver replaced the placeholder
     }
-    const st = stamp(hostFS, p);
-    if (sync && sync.sent.get(p) === st) {
-      refs.push([p, st]);
+    const held = sync?.sent.get(p);
+    if (held && held.st === st) {
+      refs.push([p, held.key]);
     } else {
       files.push([p, hostFS.readFile(p), st]);
-      sync?.sent.set(p, st);
+      sync?.sent.set(p, { st, key: st });
     }
   }
   return { files, refs, dirs: [...dirs] };
@@ -120,11 +140,26 @@ export function fileStamp(FS, path) {
   return stamp(FS, path);
 }
 
-/** Write a tool's new or modified files back into the driver's filesystem. */
-export function applyChanges(hostFS, changed) {
-  for (const [path, data] of changed) {
+/**
+ * Write a tool's new or modified files back into the driver's filesystem.
+ * Entries are [path, data, key?]: with a key the page keeps the bytes too (so
+ * they need not be sent back); data null means the file stays on the page only
+ * and the driver gets an empty placeholder.
+ * @param {FileSync} [sync]
+ */
+export function applyChanges(hostFS, changed, sync) {
+  for (const [path, data, key] of changed) {
     mkdirTree(hostFS, dirname(path));
-    hostFS.writeFile(path, data);
+    hostFS.writeFile(path, data || new Uint8Array(0));
+    if (!sync || !key) continue;
+    const st = stamp(hostFS, path);
+    if (data) {
+      sync.sent.set(path, { st, key });
+      sync.external.delete(path);
+    } else {
+      sync.external.set(path, { st, key });
+      sync.sent.delete(path);
+    }
   }
 }
 
@@ -157,6 +192,11 @@ export function load(name) {
 // Driver files the page holds, by path: { stamp, data }. Filled from tool
 // bundles (see FileSync / collectFiles) and by shareFile(); cleared per run.
 const fileCache = new Map();
+let outputSeq = 0;
+
+// Tool outputs at least this large stay on the page when the driver asks to keep
+// outputs (SPAdes' corrected reads: read by later tools, never by Python).
+export const LARGE_OUTPUT = 32 << 20;
 
 /** Make a file available to tool runs by reference (path + stamp). */
 export function shareFile(path, stamp, data) {
@@ -211,11 +251,15 @@ class ByteSink {
  * @param {File[]} inputs placed at /input/<name>
  * @param {(line: string) => void} [onStderrLine] live stderr (progress)
  * @param {Record<string, string>} [env] environment variables for the tool
- * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array][]}>}
+ * @param {{cwd?: string, liveStdout?: boolean, keepOutputs?: boolean}} [opts]
+ *   cwd: working directory; liveStdout: also pass stdout lines to onStderrLine
+ *   (for tools that log to stdout); keepOutputs: the page keeps a copy of every
+ *   output (see FileSync) and returns large ones by reference only
+ * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array|null, string?][]}>}
  */
-export async function run(name, args, stdin, bundle, inputs, onStderrLine, env) {
+export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, opts = {}) {
   const { factory, compiled } = await load(name);
-  const out = new ByteSink(null);
+  const out = new ByteSink(opts.liveStdout ? onStderrLine : null);
   const err = new ByteSink(onStderrLine);
   let si = 0;
   let resolveExit;
@@ -273,6 +317,11 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env) 
     place(path, cached.data);
   }
 
+  if (opts.cwd) {
+    mkdirTree(FS, opts.cwd);
+    FS.chdir(opts.cwd);
+  }
+
   let code;
   try {
     mod.callMain(args);
@@ -283,12 +332,22 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env) 
   }
 
   const changed = [];
+  const seen = new Set(); // bundle dirs can nest
   for (const d of bundle?.dirs || []) {
     if (!isDir(FS, d)) continue;
     for (const f of walk(FS, d, [])) {
-      if (isSkippable(f)) continue;
+      if (isSkippable(f) || seen.has(f)) continue;
+      seen.add(f);
       const was = before.get(f);
-      if (was === undefined || stamp(FS, f) !== was) changed.push([f, FS.readFile(f)]);
+      if (was !== undefined && stamp(FS, f) === was) continue;
+      const data = FS.readFile(f);
+      if (!opts.keepOutputs) {
+        changed.push([f, data]);
+        continue;
+      }
+      const key = "page:" + (++outputSeq);
+      fileCache.set(f, { stamp: key, data });
+      changed.push([f, data.length >= LARGE_OUTPUT ? null : data.slice(), key]);
     }
   }
   return { code, stdout: out.bytes(), stderr: err.bytes(), changed };
@@ -304,8 +363,9 @@ export function serveTools(worker, { inputs, onLine }) {
     const m = e.data;
     if (!m || m.type !== "tool") return;
     try {
-      const result = await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env);
-      const transfer = [result.stdout.buffer, result.stderr.buffer, ...result.changed.map(([, d]) => d.buffer)];
+      const result = await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts);
+      const transfer = [result.stdout.buffer, result.stderr.buffer,
+        ...result.changed.filter(([, d]) => d).map(([, d]) => d.buffer)];
       worker.postMessage({ type: "tool-result", id: m.id, result }, transfer);
     } catch (err) {
       worker.postMessage({ type: "tool-result", id: m.id, error: String((err && err.stack) || err) });

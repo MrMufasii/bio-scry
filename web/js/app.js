@@ -1,5 +1,5 @@
 import { checkCapabilities } from "./lib/compat.js";
-import { parseAssemblyInfo, summarize, formatBp } from "./lib/assembly.js";
+import { summarize, formatBp } from "./lib/assembly.js";
 import { WORKFLOWS } from "./workflows/index.js";
 import { register as registerTool, serveTools, clearFileCache } from "./engine/tools.js";
 import { servePython } from "./engine/pool.js";
@@ -54,7 +54,7 @@ function openWorkflow(wf) {
 
 // --- form -----------------------------------------------------------------------------
 function setupForm(wf, root) {
-  const form = $("#flye-form", root);
+  const form = $("form", root);
   const fileInput = $("#reads", root);
   const drop = $("#drop", root);
   const picked = $("#picked", root);
@@ -89,8 +89,9 @@ function setupForm(wf, root) {
   $("#use-example", root).addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.textContent = "Loading example…";
-    const blob = await fetch(wf.example.url).then((r) => r.blob());
-    setFiles([new File([blob], wf.example.name)]);
+    const examples = wf.example.files || [wf.example];
+    setFiles(await Promise.all(examples.map(async (x) =>
+      new File([await fetch(x.url).then((r) => r.blob())], x.name))));
     for (const [id, v] of Object.entries(wf.example.settings)) $("#" + id, root).value = v;
     btn.textContent = "Example loaded";
   });
@@ -98,14 +99,13 @@ function setupForm(wf, root) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!form.reportValidity() || !files.length) return;
-    const values = {
-      readType: $("#read-type", root).value,
-      genomeSize: $("#genome-size", root).value.trim(),
-      threads: Number($("#threads", root).value) || 1,
-      meta: $("#meta", root).checked,
-      lowMemory: $("#low-memory", root).checked,
-      iterations: $("#iterations", root).value,
-    };
+    // Every named control except the file picker, by id (checkboxes as booleans).
+    const values = {};
+    for (const el of form.querySelectorAll("input[id], select[id]")) {
+      if (el.type === "file") continue;
+      values[el.id] = el.type === "checkbox" ? el.checked : el.value.trim();
+    }
+    values.threads = Number(values.threads) || 1;
     run(wf, root, files, values);
   });
   refresh();
@@ -182,10 +182,11 @@ function run(wf, root, files, values) {
   for (const [name, base] of Object.entries(wf.tools)) registerTool(name, base);
   const worker = new Worker(wf.worker, { type: "module" });
   serveTools(worker, { inputs: files, onLine: appendLog });
-  const pool = servePython(worker, {
-    inputs: files, onLine: appendLog,
-    packages: wf.python.packages, setup: wf.python.helperSetup,
-  });
+  // Helper Pythons for parallel Python stages (Flye), started on demand.
+  const pool = wf.python?.helperSetup
+    ? servePython(worker, { inputs: files, onLine: appendLog,
+      packages: wf.python.packages, setup: wf.python.helperSetup })
+    : { terminate() {} };
   running = { worker, timer };
   const inputPaths = files.map((f) => "/input/" + f.name);
 
@@ -202,10 +203,11 @@ function run(wf, root, files, values) {
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === "log") appendLog(m.text);
-    else if (m.type === "stage") setStage(m.name);
+    else if (m.type === "stage") setStage(wf.stageFor ? wf.stageFor(m.name) : m.name);
     else if (m.type === "done") {
       finish();
-      const ok = m.code === 0 && m.outputs["assembly.fasta"];
+      const primary = wf.outputs.find((o) => o.primary).name;
+      const ok = m.code === 0 && m.outputs[primary];
       [...gel.children].forEach((l) => {
         l.classList.remove("active");
         if (ok) l.classList.add("done");
@@ -251,7 +253,8 @@ async function showResults(wf, root, outputs, ok) {
   results.hidden = false;
   const verdict = $("#verdict", root);
 
-  if (!ok || !outputs["assembly_info.txt"]) {
+  const contigs = ok ? await wf.contigs(outputs) : null;
+  if (!contigs || !contigs.length) {
     verdict.textContent = "No assembly was produced. Check the log for details.";
     verdict.className = "verdict partial";
     $("#stats", root).replaceChildren();
@@ -260,12 +263,15 @@ async function showResults(wf, root, outputs, ok) {
     return;
   }
 
-  const contigs = parseAssemblyInfo(await outputs["assembly_info.txt"].text());
   const s = summarize(contigs);
+  // Short-read assemblers do not report circularity.
+  const shapes = wf.circularity !== false;
   verdict.className = "verdict";
-  verdict.textContent = s.count === 1 && s.circular === 1
-    ? "One circular contig: likely a complete chromosome."
-    : `${s.count} contig${s.count === 1 ? "" : "s"}, ${s.circular} circular.`;
+  verdict.textContent = !shapes
+    ? `${s.count} contig${s.count === 1 ? "" : "s"}; half the assembly is in contigs of ${formatBp(s.n50).join(" ")} or longer.`
+    : s.count === 1 && s.circular === 1
+      ? "One circular contig: likely a complete chromosome."
+      : `${s.count} contig${s.count === 1 ? "" : "s"}, ${s.circular} circular.`;
 
   const stat = (label, [v, unit]) => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
   $("#stats", root).innerHTML = [
@@ -273,27 +279,40 @@ async function showResults(wf, root, outputs, ok) {
     stat("Contigs", [s.count, ""]),
     stat("N50", formatBp(s.n50)),
     stat("Largest", formatBp(s.largest)),
-    stat("Circular", [s.circular, ""]),
-    stat("Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
+    shapes ? stat("Circular", [s.circular, ""]) : "",
+    stat(wf.coverageLabel || "Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
   ].join("");
 
   const table = $("#contig-table", root);
   table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th><th class="num">Coverage</th>
-    <th>Shape</th><th class="hide-sm">Repeat</th></tr></thead>`;
+    ${shapes ? '<th>Shape</th><th class="hide-sm">Repeat</th>' : ""}</tr></thead>`;
   const tbody = document.createElement("tbody");
-  for (const c of contigs) {
+  const SHOWN = 500; // a fragmented short-read assembly can have thousands of contigs
+  for (const c of contigs.slice(0, SHOWN)) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td><td></td><td class="hide-sm"></td>`;
+    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td>` +
+      (shapes ? `<td></td><td class="hide-sm"></td>` : "");
     const td = tr.children;
     td[0].textContent = c.name;
     td[1].textContent = c.length.toLocaleString();
-    td[2].textContent = c.coverage + "×";
-    td[3].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
-    td[4].textContent = c.repeat ? "yes" : "";
+    td[2].textContent = (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×";
+    if (shapes) {
+      td[3].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
+      td[4].textContent = c.repeat ? "yes" : "";
+    }
+    tbody.append(tr);
+  }
+  if (contigs.length > SHOWN) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="${shapes ? 5 : 3}" class="more"></td>`;
+    tr.firstChild.textContent = `…and ${(contigs.length - SHOWN).toLocaleString()} shorter contigs (all are in the download)`;
     tbody.append(tr);
   }
   table.append(tbody);
   drawContigMap($("#contig-map", root), contigs);
+  $("#contig-map", root).closest("figure").querySelector("figcaption").textContent = shapes
+    ? "Contigs to scale. Rings are circular (complete) sequences; bars are linear."
+    : "The 40 longest contigs, to scale.";
 }
 
 /** Circular contigs as rings (circumference ∝ length), linear contigs as bars. */
@@ -372,22 +391,27 @@ openWorkflow(WORKFLOWS[0]);
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
   // Render a results screen from sample outputs.
   globalThis.benchtopDebug = {
-    showResults: (outputs) => showResults(WORKFLOWS[0], $("#workflow"), outputs, true),
+    showResults: (outputs, id = "flye") =>
+      showResults(WORKFLOWS.find((w) => w.id === id), $("#workflow"), outputs, true),
   };
-  // ?autorun=<url>&type=--nano-hq&threads=8 : load reads from a URL and run, then
-  // store timings in localStorage("autorun-result"). For timing in a tab that no
-  // automation debugger is attached to (an attached debugger slows WebAssembly ~4x).
+  // ?wf=spades&autorun=<url>[,<url>]&type=--nano-hq&mode=--isolate&threads=8 : load
+  // reads from URLs and run, then store timings in localStorage("autorun-result").
+  // For timing in a tab that no automation debugger is attached to (an attached
+  // debugger slows WebAssembly ~4x).
   const q = new URLSearchParams(location.search);
+  if (q.get("wf")) openWorkflow(WORKFLOWS.find((w) => w.id === q.get("wf")));
   if (q.get("autorun")) {
     (async () => {
-      const url = q.get("autorun");
-      const blob = await fetch(url).then((r) => r.blob());
       const dt = new DataTransfer();
-      dt.items.add(new File([blob], url.split("/").pop()));
+      for (const url of q.get("autorun").split(",")) {
+        const blob = await fetch(url).then((r) => r.blob());
+        dt.items.add(new File([blob], url.split("/").pop()));
+      }
       const input = $("#reads");
       input.files = dt.files;
       input.dispatchEvent(new Event("change"));
       if (q.get("type")) $("#read-type").value = q.get("type");
+      if (q.has("mode")) $("#mode").value = q.get("mode"); // empty: standard SPAdes
       if (q.get("threads")) $("#threads").value = q.get("threads");
       const t0 = Date.now();
       $("#run").click();
@@ -395,7 +419,7 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
         if ($("#run").textContent === "Assembling…") return;
         clearInterval(timer);
         const lines = $("#log").textContent.split("\n")
-          .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting/.test(l));
+          .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));
         const info = $("#contig-table")?.innerText || "";
         try {
           localStorage.setItem("autorun-result", JSON.stringify({

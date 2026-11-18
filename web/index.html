@@ -120,5 +120,80 @@
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
+
+  <template id="tpl-spades">
+    <section class="wf-head">
+      <p class="eyebrow">Short-read assembly</p>
+      <h2>Assemble a genome with SPAdes</h2>
+      <p class="lede">Turns Illumina paired-end reads into contigs and scaffolds. Bacterial isolates run well here; a typical 100–200&nbsp;MB read set takes a few minutes.</p>
+    </section>
+
+    <form id="spades-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Reads</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fa,.fasta.gz,.fa.gz" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop both read files (R1 and R2)</strong> or click to choose<br><small>Pairs are matched by name: <code>_R1</code>/<code>_R2</code> or <code>_1</code>/<code>_2</code></small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+        <button type="button" class="link" id="use-example">Use example: SPAdes' <em>E. coli</em> 1 kb test pair (tiny)</button>
+      </div>
+
+      <div class="field">
+        <label class="label" for="mode">Mode</label>
+        <select id="mode">
+          <option value="--isolate">Bacterial isolate, good coverage (recommended)</option>
+          <option value="">Standard SPAdes (with read error correction)</option>
+          <option value="--plasmid">Plasmids only (plasmidSPAdes)</option>
+          <option value="--meta">Metagenome (metaSPAdes, one read pair)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="label" for="kmers">k-mer sizes <small>(optional; default chosen from read length)</small></label>
+        <input id="kmers" placeholder="e.g. 21,33,55,77" pattern="^\s*$|^\s*\d+(\s*,\s*\d+)*\s*$">
+        <label class="label" for="memory">Memory limit (GB)</label>
+        <input id="memory" type="number" min="2" max="16" value="12">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Assemble</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Assembly</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <figure class="contig-map">
+        <svg id="contig-map" role="img" aria-label="Contigs drawn to scale"></svg>
+        <figcaption>Contigs to scale. Rings are circular (complete) sequences; bars are linear.</figcaption>
+      </figure>
+      <table class="contigs" id="contig-table"></table>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
 </body>
 </html>
