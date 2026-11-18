@@ -19,7 +19,7 @@ over directly to WebAssembly.
 | Tool | In the browser | Accuracy vs native | Universal native |
 |---|---|---|---|
 | **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ same accuracy on real nanopore data | planned |
-| **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | runs under Node; web app next | ✅ byte-identical to native on real Illumina data | planned |
+| **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | ✅ full pipeline runs in the web app | ✅ same contigs as native on real Illumina data | planned |
 | Bakta, QC, typing, Snippy-style variants, phylogeny | planned | | |
 
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
@@ -95,8 +95,11 @@ SPAdes default mode (error correction + assembly), 8 threads, same machine:
 |---|---|---|---|---|---|
 | Native | 164 | 4,573,578 | 112,498 | 99.7026% | 105 s |
 | WebAssembly under Node | 164 | 4,573,578 | 112,498 | 99.7026% | 171 s |
+| WebAssembly in Chrome (normal tab, web app) | 164 | 4,573,578 | 112,498 | same contigs | 2 min 3 s |
 
-`contigs.fasta` and `scaffolds.fasta` are byte-identical to native.
+`contigs.fasta` and `scaffolds.fasta` from the Node run are byte-identical to native. In Chrome,
+all 164 contigs match native in length and coverage. On SPAdes' 1 kb test set the browser
+output is byte-identical to native in both isolate and standard mode.
 
 **OpenMP lock bug.** Emscripten's OpenMP runtime (libomp) has broken default locks:
 under contention `#pragma omp critical` lets two threads in at once and then deadlocks.
@@ -181,9 +184,10 @@ npm run dev                           # http://localhost:8080
 ```
 page (main thread)                         module worker
 ──────────────────                         ─────────────
-UI, results                                Pyodide running Flye's unmodified Python
-tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRunTool()
-  minimap2 / samtools as fresh               (JSPI run_sync waits without blocking)
+UI, results                                Pyodide running the assembler's unmodified
+tools.js: runs flye-modules /   ◀─ tool ─    Python driver (Flye, or SPAdes' spades.py)
+  spades-core / … as fresh                 biobridge: subprocess → bioRunTool()
+                                             (JSPI run_sync waits without blocking)
   WebAssembly instances; their    ─ files ▶ changed files written back
   pthreads are Web Workers
 ```
@@ -192,6 +196,11 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
   nested workers (a worker starting workers) are not reliable in every browser.
 - Each tool call sends only the files named in its arguments (and their sibling files);
   the user's reads are read once and shared with every tool instance without copying.
+  SPAdes' tools find their files through config files, so for SPAdes the whole output
+  directory is synced instead; only files that changed cross between worker and page.
+  The page keeps tool outputs, and large ones (corrected reads, hundreds of MB) stay
+  there: Python gets an empty placeholder, since only the next tool reads them.
+- `python script.py` commands (SPAdes' helper scripts) run inside the same Pyodide.
 - Flye's parallel Python stages (consensus, bubbles) are split by region across helper
   Pyodide workers that the page starts (`pool.js`); other `multiprocessing` use runs
   in-process. The C++ tools use real threads.
@@ -220,8 +229,8 @@ tools.js: runs flye-modules /   ◀─ tool ─  biobridge: subprocess → bioRu
 3. ✅ Speed: real E. coli assembly in 1 min 50 s in a normal Chrome tab (native 68 s).
    Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
 4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
-5. Assembly and polishing: SPAdes (✅ WebAssembly build, byte-identical to native; web app
-   integration next), Raven, Polypolish,
+5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta
+   modes; `--careful` needs the mismatch corrector, not built yet), Raven, Polypolish,
    pypolca, dnaapler.
 6. Annotation and typing: Bakta-lite, then full Bakta; AMRFinderPlus, mlst, MOB-suite, Kleborate.
 7. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
