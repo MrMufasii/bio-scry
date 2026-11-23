@@ -1,0 +1,11 @@
+--- a/c++/src/corelib/ncbi_system.cpp	2026-11-18 11:29:07
++++ b/c++/src/corelib/ncbi_system.cpp	2026-11-18 11:29:07
+@@ -1455,7 +1455,7 @@
+ {
+     // Compiles with SSE 4.2 support -- verify that CPU allow it
+ 
+-    #if defined(NCBI_SSE)  &&  NCBI_SSE >= 42
++    #if defined(NCBI_SSE)  &&  NCBI_SSE >= 42  &&  !defined(__EMSCRIPTEN__)  /* SIMD is checked at load */
+         
+         if (getenv("NCBI_RUN_UNDER_VALGRIND")) {
+             // Skip if runs under Valgrind memory checker, 

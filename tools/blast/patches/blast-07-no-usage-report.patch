@@ -1,0 +1,16 @@
+--- a/c++/src/algo/blast/api/blast_usage_report.cpp	2026-11-23 02:14:37
++++ b/c++/src/algo/blast/api/blast_usage_report.cpp	2026-11-23 02:14:37
+@@ -194,6 +194,13 @@
+ 
+ void CBlastUsageReport::x_CheckBlastUsageEnv()
+ {
++#ifdef __EMSCRIPTEN__
++	// WebAssembly (the browser app): never report usage over the network. This
++	// also avoids Emscripten's getaddrinfo, which fails in 64-bit builds.
++	SetEnabled(false);
++	CUsageReportAPI::SetEnabled(false);
++	return;
++#endif
+ 	char * blast_usage_env = getenv("BLAST_USAGE_REPORT");
+ 	if(blast_usage_env != NULL){
+ 		bool enable = NStr::StringToBool(blast_usage_env);

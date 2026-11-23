@@ -7,9 +7,9 @@
 // storage: mounted read-only here at /db (read from disk on demand, e.g.
 // SQLite lookups), and handed to tools by the page (see tools.js DATA_ROOT).
 //
-// tRNAscan-SE (Perl) runs on the page in the WebAssembly Perl. Not yet in the
-// browser: BLAST+ (oriC/oriT) and AMRFinderPlus (AMR genes); runs use
-// --skip-ori and an AMRFinderPlus placeholder that reports no hits.
+// tRNAscan-SE (Perl) runs on the page in the WebAssembly Perl; AMRFinderPlus's
+// amrfinder (WebAssembly, JSPI) runs blastp/hmmsearch/its helpers through the
+// page's shell; blastn finds oriC/oriT.
 //
 // Messages in:  { type: "run", files: File[], args: string[], dbName }
 //               replies: { type: "tool-result", id, result | error }
@@ -22,7 +22,7 @@ import * as datastore from "./datastore.js";
 
 const PACKAGES = [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }];
 const PYODIDE_PACKAGES = ["pyrodigal", "biopython", "matplotlib", "pandas", "numpy", "pyyaml", "requests"];
-const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond", "tRNAscan-SE"];
+const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond", "tRNAscan-SE", "blastn", "amrfinder"];
 const OUT_DIR = "/work/out";
 
 let client = null;
@@ -99,7 +99,6 @@ sys.path[:0] = ["/opt", "/opt/bakta"]
 os.chdir("/work")
 import biobridge
 biobridge.register_tools(*tool_names)
-biobridge.register_scripts(amrfinder="/opt/bakta/stubs/amrfinder")
 biobridge.install()
 
 # pyhmmer asks psutil for the CPU count; Pyodide has no psutil.

@@ -19,6 +19,9 @@ case "$(basename "$0")" in emxx-exec|em++-exec) compiler="${EMCC_EXEC_CXX:-em++}
 if [ "$link" = 1 ] && [ -n "${HOST_MINIPERL:-}" ] && [ "$(basename "$out")" = miniperl ]; then
   printf '#!/bin/sh\nexec %s "$@"\n' "$HOST_MINIPERL" > "$out"; chmod +x "$out"; exit 0
 fi
+# The NCBI toolkit runs the C preprocessor over its project list (projects.pseudo.c)
+# to choose what to build: a forced -include in EMCC_CFLAGS would land in that list.
+for a in "$@"; do case "$a" in *projects.pseudo.c) EMCC_CFLAGS=-msimd128 exec "$compiler" "$@" ;; esac; done
 if [ "$link" = 0 ]; then exec "$compiler" "$@"; fi
 case "$out" in *.o|*.a|*.js|*.wasm|*.so|*.dylib) exec "$compiler" "$@" ;; esac
 args=()
@@ -30,8 +33,10 @@ done
 [ "$out" = "a.out" ] && ! printf '%s\n' "$@" | grep -qx -- -o && args+=(-o a.out.js)
 "$compiler" "${args[@]}" -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1 \
   -sSTACK_SIZE=4MB ${EMCC_EXEC_LDFLAGS:-}
+# absolute path to the .js: builds may hard-link or copy the script elsewhere
+js="$(cd "$(dirname "$out")" && pwd)/$(basename "$out").js"
 cat > "$out" <<SH
 #!/bin/sh
-exec node --stack-size=8000 "\$(dirname "\$0")/$(basename "$out").js" "\$@"
+exec node --stack-size=8000 "$js" "\$@"
 SH
 chmod +x "$out"

@@ -20,8 +20,9 @@ over directly to WebAssembly.
 |---|---|---|---|
 | **Flye 2.9.6** (+ minimap2 2.24, samtools 1.9) | ✅ full pipeline runs in the web app | ✅ same accuracy on real nanopore data | planned |
 | **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | ✅ full pipeline runs in the web app | ✅ same contigs as native on real Illumina data | planned |
-| **Bakta 1.12.0** (light DB v6.0; pyrodigal, pyhmmer, Infernal, DIAMOND, Aragorn, PILER-CR) | ✅ runs in the web app; tRNAs, AMR genes and oriC/oriT not yet | ✅ identical to native on E. coli K-12 (all 4,664 features) | planned |
-| QC, typing, Snippy-style variants, phylogeny | planned | | |
+| **Bakta 1.12.0** (light DB v6.0; pyrodigal, pyhmmer, Infernal, DIAMOND, Aragorn, PILER-CR, tRNAscan-SE 2.0.12, BLAST+ 2.17.0, AMRFinderPlus 4.2.7) | ✅ full annotation runs in the web app (nothing skipped) | ✅ identical to native on E. coli K-12 (all 4,753 features) | planned |
+| **Snippy 4.6.0** (bwa 0.7.18, samtools/bcftools/htslib 1.25, freebayes 1.3.10, vt, seqtk; Perl 5.40.2) | ✅ runs in the web app | ✅ identical to native (all 292 variants) | planned |
+| QC, typing, phylogeny | planned | | |
 
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
@@ -111,17 +112,24 @@ to libomp's ticket lock (`tools/spades/shim/kmp-lock-default.c`; override with
 
 ### Annotation: Bakta on E. coli K-12 MG1655 (4.6 Mb)
 
-Bakta 1.12.0 with its light database v6.0, `--skip-trna --skip-ori` and the
-AMRFinderPlus placeholder on both sides (those three are not ported yet):
+Bakta 1.12.0, full annotation with its light database v6.0 and the current
+AMRFinderPlus database (2026-10-29.1; the light database's copy is too old for
+AMRFinderPlus 4.2):
 
-| Run | Protein genes | rRNA | ncRNA | CRISPR | Output vs native |
-|---|---|---|---|---|---|
-| Native (macOS, 8 threads) | 4,296 | 22 | 232 | 2 | reference |
-| Native Bakta, WebAssembly tools under Node | 4,296 | 22 | 232 | 2 | TSV, FAA, FFN, GFF3 identical |
-| Web app (Pyodide + WebAssembly) | 4,296 | 22 | 232 | 2 | all 4,664 features identical |
+| Run | Protein genes | tRNA | rRNA | ncRNA | CRISPR | oriC | AMR hits | Output vs native |
+|---|---|---|---|---|---|---|---|---|
+| Native (macOS, 8 threads) | 4,295 | 88 | 22 | 232 | 2 | 2 | 11 | reference |
+| Web app (Pyodide + WebAssembly) | 4,295 | 88 | 22 | 232 | 2 | 2 | 11 | all 4,753 features identical |
 
-Timing, 8 threads: native 75 s; web app in a normal Chrome tab 2 min 31 s (after the
-one-time database install).
+Timing, 8 threads: native 2 min 13 s; web app 2 min 51 s (in-app browser pane, after
+the one-time database install).
+
+The extra tools were validated one by one under Node against native builds:
+tRNAscan-SE (89 tRNAs before Bakta's filtering, identical), blastn (oriC/oriT
+searches identical), AMRFinderPlus with WebAssembly blastp and hmmsearch (identical
+report, 11 hits). blastp differs from Homebrew's native ARM build in one alignment
+out of 10,905: an equally good alignment with one gap shifted by one position, which
+does not change AMRFinderPlus's results.
 
 The database (3.99 GB unpacked) lives in the browser's own storage (OPFS). It is
 installed once, either from a `db-light` folder the user already downloaded or from a
@@ -142,6 +150,33 @@ lookups and HMM searches in Python, and DIAMOND/Infernal databases on the page.
   wrong bytes (repeat length 0, identity 0.0) and Bakta could not parse the output.
 - **CPU feature checks** (`cpuid` assembly) in Easel and DIAMOND, and pyhmmer's
   platform module, which had no case for Emscripten.
+
+**Programs that start programs.** tRNAscan-SE and Snippy are Perl, and AMRFinderPlus
+runs BLAST+ and HMMER through `system()`. Perl 5.40.2 is built as WebAssembly
+(`tools/perl`), and `system`, backticks and pipe opens in Perl, and `system()` in
+C/C++ (`tools/common/spawn-emscripten.c`), go to the page's process host: a small
+shell (`web/js/engine/shell.js`: pipes, redirections, `&&`/`||`, globs and common
+builtins) that runs each command as a fresh WebAssembly instance, waiting with JSPI.
+
+**Bugs found while porting BLAST+, AMRFinderPlus and Snippy's tools** (patches in
+`tools/*/patches`):
+
+- **NCBI C++ Toolkit (BLAST+):** with Emscripten's `PROXY_TO_PTHREAD`, static
+  constructors run on the JavaScript main thread and `main()` on a worker, so the
+  toolkit decided the "main thread" had changed and logged an error while holding
+  the lock the logger needs: every program deadlocked at startup. Also: `int64_t` is
+  `long long` in 64-bit WebAssembly but the headers assumed `long` (duplicate
+  overloads), x86 CRC32 and `cpuid` instructions, System V IPC and DNS functions
+  used by the network load-balancer, and BLAST's usage report to NCBI, which is
+  switched off in WebAssembly builds (it also hit an Emscripten `getaddrinfo` bug).
+- **AMRFinderPlus:** read `/proc/cpuinfo` for the CPU count, and asserted a 64-bit
+  `long` (so the driver is a 64-bit build).
+- **bwa** called its worker through a function pointer of the wrong type, which
+  WebAssembly traps on (`kt_for`).
+- **vt** stored genome positions in 32-bit types; **samtools 1.21** wrote a `ms` tag
+  that broke Snippy's duplicate marking (fixed by 1.25).
+- Node's stdin decoded input as UTF-8 and pretended to be seekable, corrupting BAM
+  streams in pipes (validation builds: `tools/common/node-stdin.js`).
 
 ### Performance fixes found on real data
 
@@ -214,6 +249,15 @@ TARGET=web tools/spades/build-wasm.sh
 TARGET=web tools/bakta/build-tools.sh # aragorn, pilercr, cmscan, diamond
 tools/bakta/build-pyodide-wheels.sh   # pyhmmer for Pyodide + pure-Python wheels
 tools/bakta/test-node.sh 8            # native Bakta with WebAssembly tools vs native
+TARGET=web tools/perl/build.sh        # Perl + process bridge (needs the native build first)
+TARGET=web tools/trnascan/build.sh
+TARGET=web tools/snippy/build-tools.sh
+tools/blast/build.sh                  # BLAST+ (Node build, ~1 h), then:
+tools/blast/test-node.sh <genome.fna> <proteins.faa> <bakta db> <amrfinder db>
+TARGET=web tools/blast/build.sh       # relink blastn/blastp for the browser
+tools/amrfinder/make-db.sh            # current AMRFinderPlus database
+TARGET=node tools/amrfinder/build.sh && tools/amrfinder/test-node.sh <proteins.faa>
+TARGET=web tools/amrfinder/build.sh
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
 ```
@@ -271,11 +315,11 @@ tools.js: runs flye-modules /   ◀─ tool ─    Python driver (Flye, or SPAde
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta
    modes; `--careful` needs the mismatch corrector, not built yet), Raven, Polypolish,
    pypolca, dnaapler.
-6. Annotation and typing: ✅ Bakta with the light database (identical to native).
-   Next: tRNAscan-SE (Perl), BLAST+ (oriC/oriT) and AMRFinderPlus for the remaining
-   Bakta features; then mlst, MOB-suite, Kleborate. Full database later.
-7. Variants: Snippy-style pipeline (bwa/minimap2, samtools/bcftools, freebayes,
-   `bcftools csq`, core alignment).
+6. Annotation and typing: ✅ Bakta with the light database, every feature type
+   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). Next: mlst, MOB-suite,
+   Kleborate. Full database later.
+7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
+   Next: snpEff annotation (Java), minimap2 for long reads, snippy-core alignment.
 8. Phylogeny: snp-dists, FastTree, IQ-TREE 2, Gubbins, Panaroo.
 9. Viewers: igv.js, Open Vector Editor, tree viewer, combined report.
 10. Universal native builds (Cosmopolitan) and website hand-off to them.
@@ -286,7 +330,10 @@ Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
 
 Each tool keeps its upstream licence. Flye is BSD-3-Clause; minimap2 is MIT; samtools
 and htslib are MIT/BSD; SPAdes is GPL-2.0; Bakta is GPL-3.0; HMMER, Infernal and Easel
-are BSD; DIAMOND is GPL-3.0; pyhmmer is MIT; pyrodigal is GPL-3.0 (see each project).
+are BSD; DIAMOND is GPL-3.0; pyhmmer is MIT; pyrodigal is GPL-3.0; tRNAscan-SE is
+GPL-3.0; BLAST+ and AMRFinderPlus are public domain (US government works); Perl is
+GPL/Artistic; Snippy is GPL-2.0; bwa is GPL-3.0; freebayes and vt are MIT; SQLite is
+public domain (see each project).
 Bakta's database has its own terms (Zenodo record 10.5281/zenodo.14916843) and its
 component databases' licences apply to any mirror. Translated or ported code is a derivative work and keeps the
 original licence and attribution.

@@ -30,9 +30,12 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/trnascan/trnascan.zip" ] || { echo "build first: TARGET=web tools/trnascan/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/snippy/freebayes.wasm" ] || { echo "build first: TARGET=web tools/snippy/build-tools.sh (all tools)" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,pyodide,examples}
+[ -f "$BUILD_ROOT/dist-web/blast/blastp.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/amrfinder/amrfinder.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh" >&2; exit 1; }
+
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
-    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy"
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -79,7 +82,21 @@ cp "$SPADES_NATIVE"/share/spades/test_dataset/ecoli_1K_{1,2}.fq.gz "$VENDOR/exam
 
 # Bakta: WebAssembly tools, its Python package (+ the AMRFinderPlus placeholder),
 # and the Pyodide wheels Pyodide does not ship.
-cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,cmsearch,diamond}.{js,wasm} "$VENDOR/bakta/"
+cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,cmsearch,hmmsearch,diamond}.{js,wasm} "$VENDOR/bakta/"
+# BLAST+ (blastn: oriC/oriT; blastp: AMRFinderPlus) and AMRFinderPlus
+cp "$BUILD_ROOT"/dist-web/blast/{blastn,blastp}.{js,wasm} "$VENDOR/blast/"
+cp "$BUILD_ROOT"/dist-web/amrfinder/*.{js,wasm} "$VENDOR/amrfinder/"
+# amrfinder checks its programs exist in its own directory: placeholders there
+python3 - "$VENDOR/amrfinder/amrfinder-bin.zip" <<'EOF'
+import sys, zipfile
+progs = ["blastp", "blastn", "blastx", "tblastn", "hmmsearch", "amr_report", "fasta_check", "fasta_extract",
+         "fasta2parts", "gff_check", "dna_mutation", "disruption2genesymbol", "amrfinder", "amrfinder_update"]
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for p in progs:
+        info = zipfile.ZipInfo(p)
+        info.external_attr = 0o100755 << 16
+        z.writestr(info, b"")
+EOF
 python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" <<'EOF'
 import os, sys, zipfile
 src, stubs, dst = sys.argv[1:4]
@@ -98,6 +115,11 @@ cp "$WHEELS"/*.whl "$VENDOR/bakta/wheels/"
 cp "$BAKTA_SRC/test/data/GCF_000008865.2.fna.gz" "$VENDOR/examples/"
 # Local dev only: the database as a download mirror (tools/bakta/make-db-mirror.sh --link).
 [ -d "$BUILD_ROOT/bakta-db/mirror-dev" ] && ln -sfn "$BUILD_ROOT/bakta-db/mirror-dev" "$VENDOR/bakta-db-light"
+AMRDB="$BUILD_ROOT/amrfinder-db/2026-10-29.1"
+if [ -f "$AMRDB/AMRProt.fa.psq" ]; then
+    "$REPO/tools/bakta/make-db-mirror.sh" "$AMRDB" "$BUILD_ROOT/amrfinder-db/mirror-dev" --link > /dev/null
+    ln -sfn "$BUILD_ROOT/amrfinder-db/mirror-dev" "$VENDOR/amrfinderplus-db"
+fi
 
 # Perl (WebAssembly, runs tRNAscan-SE and Snippy) and its modules
 cp "$PERL_WEB"/{perl.js,perl.wasm,perl-lib.zip} "$VENDOR/perl/"

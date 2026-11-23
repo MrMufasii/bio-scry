@@ -11,6 +11,8 @@
 #include <emscripten.h>
 
 EM_ASYNC_JS(int, bio_system_js, (const char *cmd, const char *cwdPath), {
+    // 64-bit builds (MEMORY64) pass pointers as BigInt
+    cmd = Number(cmd); cwdPath = Number(cwdPath);
     const spawn = Module.bioSpawn || globalThis.bioDefaultSpawn;
     if (!spawn) {
         err("no process host (Module.bioSpawn) for: " + UTF8ToString(cmd));

@@ -17,7 +17,11 @@ mkdir -p "$OUT"
 python3 - "$SRC" "$OUT" "$MODE" <<'EOF'
 import gzip, json, os, shutil, sys
 src, out, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-version = json.load(open(os.path.join(src, "version.json")))
+vfile = os.path.join(src, "version.json")
+if os.path.exists(vfile):  # Bakta's database
+    v = json.load(open(vfile)); version = f"{v['major']}.{v['minor']} {v['type']}"
+else:                      # e.g. an AMRFinderPlus database: its directory name
+    version = os.path.basename(os.path.normpath(src))
 files = []
 for root, dirs, names in os.walk(src):
     dirs[:] = sorted(d for d in dirs if not d.startswith("."))
@@ -38,8 +42,7 @@ for root, dirs, names in os.walk(src):
                 shutil.copyfileobj(fi, fo, 1 << 20)
             entry["gzip"] = True
         files.append(entry)
-manifest = {"name": "bakta-db-light", "version": f"{version['major']}.{version['minor']} {version['type']}",
-            "files": files}
+manifest = {"name": os.path.basename(os.path.normpath(src)), "version": version, "files": files}
 json.dump(manifest, open(os.path.join(out, "manifest.json"), "w"), indent=1)
 print(f"{len(files)} files, {sum(f['size'] for f in files)/1e9:.2f} GB -> {out}")
 EOF

@@ -37,31 +37,68 @@ if [ ! -d "$SRC/c++" ]; then
 fi
 
 # 64-bit memory, threads, SIMD (SSE via WebAssembly SIMD; BitMagic's own WASM mode)
-export EMCC_CFLAGS="-sMEMORY64=1 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
-  -I$SHIM -sUSE_ZLIB=1 -sUSE_BZIP2=1 -DBMWASMSIMDOPT -include $SHIM/blast-prelude.h"
-export EMCC_EXEC_LDFLAGS="-sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
+# The forced prelude is left out while configure runs: it includes system headers
+# first, which breaks configure's function checks ("char strdup();" conflicts).
+BASE_CFLAGS="-sMEMORY64=1 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
+  -I$SHIM -sUSE_ZLIB=1 -sUSE_BZIP2=1 -DBMWASMSIMDOPT"
+export EMCC_CFLAGS="$BASE_CFLAGS"
+# System V IPC stubs (see sysv-ipc-stubs.c), linked into every program
+emcc -O2 -sMEMORY64=1 -pthread -c "$HERE/sysv-ipc-stubs.c" -o "$SHIM/blast-sysv-ipc.o"
+export EMCC_EXEC_LDFLAGS="$SHIM/blast-sysv-ipc.o -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
   -sPTHREAD_POOL_SIZE_STRICT=0 -sDEFAULT_PTHREAD_STACK_SIZE=4MB --pre-js $SHIM/node-stdin.js"
 
-if [ ! -f "$W/build/Makefile.mk" ]; then
+# SQLite (BLAST's taxonomy lookups; the toolkit skips every BLAST program without
+# it). Emscripten's own port is not built for shared memory, so build it here.
+SQL="$BUILD_ROOT/wasm-sqlite"
+if [ ! -f "$SQL/lib/libsqlite3.a" ]; then
+    [ -f "$DL/sqlite-amalgamation-3460100.zip" ] || curl -fsSL -o "$DL/sqlite-amalgamation-3460100.zip" \
+        https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
+    rm -rf "$SQL"; mkdir -p "$SQL/src" "$SQL/lib" "$SQL/include"
+    unzip -q -o "$DL/sqlite-amalgamation-3460100.zip" -d "$SQL/src"
+    a="$SQL/src/sqlite-amalgamation-3460100"
+    emcc -O2 -sMEMORY64=1 -pthread -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -c "$a/sqlite3.c" -o "$SQL/sqlite3.o"
+    emar cr "$SQL/lib/libsqlite3.a" "$SQL/sqlite3.o"
+    cp "$a/sqlite3.h" "$a/sqlite3ext.h" "$SQL/include/"
+fi
+
+if [ ! -f "$W/build/Makefile.mk" ] || ! grep -q "configured v2" "$W.configure.log" 2>/dev/null; then
     say "configure"
     rm -rf "$W"; mkdir -p "$W"
     (cd "$SRC/c++" && ./configure CC="$BUILD_ROOT/bin/emcc-exec" CXX="$BUILD_ROOT/bin/emxx-exec" \
         AR="emar cr" RANLIB=emranlib --host=x86_64-pc-linux-gnu --with-build-root="$W" \
         --with-projects=scripts/projects/blast/project.lst --without-debug --with-mt --with-static \
-        --without-dll --without-vdb --without-ngs --without-gnutls --without-openssl --without-sqlite3 \
+        --without-dll --without-vdb --without-ngs --without-gnutls --without-openssl --with-sqlite3="$SQL" \
         --without-lzo --without-zstd --without-pcre2 --without-libuv --without-krb5 --without-gcrypt \
         --without-nettle --without-gmp --without-boost --without-sse42 --without-ccache --without-distcc \
         --without-backward-cpp --without-libdw --without-python --without-perl \
-        > "$W.configure.log" 2>&1) || die "configure failed ($W.configure.log)"
+        > "$W.configure.log" 2>&1 && echo "configured v2 (sqlite: $SQL, no prelude)" >> "$W.configure.log") || die "configure failed ($W.configure.log)"
 fi
 
+export EMCC_CFLAGS="$BASE_CFLAGS -include $SHIM/blast-prelude.h"
 if [ "$TARGET" = node ]; then
     say "build (this takes a while)"
     (cd "$W/build" && make -j "$JOBS" -k all_p > "$W.make.log" 2>&1) || true
     for t in blastn blastp; do
-        [ -f "$W/bin/$t.js" ] || { grep -E "error:" "$W.make.log" | head -20; die "$t was not built"; }
-        sed -e "s/new URL(\"$t\",/new URL(\"$t.js\",/g" "$W/bin/$t.js" > "$OUT/$t.js"
-        cp "$W/bin/$t.wasm" "$OUT/$t.wasm"
+        [ -f "$W/build/app/blast/$t.js" ] || { grep -E "error:" "$W.make.log" | head -20; die "$t was not built"; }
+        sed -e "s/new URL(\"$t\",/new URL(\"$t.js\",/g" "$W/build/app/blast/$t.js" > "$OUT/$t.js"
+        cp "$W/build/app/blast/$t.wasm" "$OUT/$t.wasm"
+    done
+else
+    # Relink the Node build's objects as ES modules for the page's tool runner:
+    # the toolkit's own link command for each program, with em++ and web flags.
+    [ -f "$W.make.log" ] || die "build TARGET=node first"
+    for t in blastn blastp; do
+        line="$(grep -E "emxx-exec .* -o $t\$" "$W.make.log" | tail -1)"
+        [ -n "$line" ] || die "no link command for $t in $W.make.log"
+        dir="$W/build/app/blast"
+        say "relink $t"
+        # shellcheck disable=SC2086
+        args="${line#*emxx-exec}"; args="${args% -o $t}"
+        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+            -sINITIAL_MEMORY=256MB -sSTACK_SIZE=4MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 \
+            -sPTHREAD_POOL_SIZE_STRICT=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web,worker -sMODULARIZE=1 \
+            -sEXPORT_ES6=1 -sINVOKE_RUN=0 -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1 \
+            -o "$OUT/$t.js")
     done
 fi
 say "done -> $OUT"

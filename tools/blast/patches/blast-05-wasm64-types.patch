@@ -1,0 +1,35 @@
+diff -ru a/c++/include/corelib/ncbitype.h b/c++/include/corelib/ncbitype.h
+--- a/c++/include/corelib/ncbitype.h	2026-11-18 10:58:34
++++ b/c++/include/corelib/ncbitype.h	2026-11-18 10:58:34
+@@ -105,7 +105,7 @@
+ typedef uint64_t Uint8; /**< 8-byte (64-bit) unsigned integer */
+ /* We still need to know (u)int64_t's ultimate type when defining functions
+  * or operators with one variant per distinct integral type. :-/ */
+-#  if SIZEOF_LONG == 8  &&  !defined(NCBI_OS_DARWIN)
++#  if SIZEOF_LONG == 8  &&  !defined(NCBI_OS_DARWIN)  &&  !defined(__EMSCRIPTEN__)
+ #    define NCBI_INT8_IS_LONG      1
+ #  elif SIZEOF_LONG_LONG == 8
+ #    define NCBI_INT8_IS_LONG_LONG 1
+diff -ru a/c++/include/objtools/readers/co_generator.hpp b/c++/include/objtools/readers/co_generator.hpp
+--- a/c++/include/objtools/readers/co_generator.hpp	2026-11-18 10:58:34
++++ b/c++/include/objtools/readers/co_generator.hpp	2026-11-18 10:58:34
+@@ -1,6 +1,7 @@
+ #ifndef OBJTOOLS_READERS___CO_GENERATOR__HPP
+ #define OBJTOOLS_READERS___CO_GENERATOR__HPP
+ 
++#include <exception>
+ #include <corelib/ncbistl.hpp>
+ #include <coroutine>
+ 
+diff -ru a/c++/src/app/blast/blast_app_util.cpp b/c++/src/app/blast/blast_app_util.cpp
+--- a/c++/src/app/blast/blast_app_util.cpp	2026-11-18 10:58:34
++++ b/c++/src/app/blast/blast_app_util.cpp	2026-11-18 10:58:34
+@@ -930,7 +930,7 @@
+ 
+ void QueryBatchCleanup()
+ {
+-#if defined(NCBI_OS_LINUX) && HAVE_MALLOC_H
++#if defined(NCBI_OS_LINUX) && HAVE_MALLOC_H && !defined(__EMSCRIPTEN__)
+ 	malloc_trim(0);
+ #endif
+     return;

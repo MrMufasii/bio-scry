@@ -57,6 +57,22 @@ export const bakta = {
     "trnascan-1.4": "vendor/trnascan/trnascan-1.4",
     "covels-SE": "vendor/trnascan/covels-SE",
     "coves-SE": "vendor/trnascan/coves-SE",
+    // oriC/oriT (blastn) and AMR genes: AMRFinderPlus runs blastp, hmmsearch and
+    // its helpers; its directory holds placeholders for its existence checks
+    blastn: "vendor/blast/blastn",
+    blastp: "vendor/blast/blastp",
+    hmmsearch: "vendor/bakta/hmmsearch",
+    amrfinder: {
+      base: "vendor/amrfinder/amrfinder", spawn: true,
+      preload: [{ url: "vendor/amrfinder/amrfinder-bin.zip", mount: "/opt/amrfinder" }],
+    },
+    amr_report: "vendor/amrfinder/amr_report",
+    fasta_check: "vendor/amrfinder/fasta_check",
+    fasta_extract: "vendor/amrfinder/fasta_extract",
+    fasta2parts: "vendor/amrfinder/fasta2parts",
+    gff_check: "vendor/amrfinder/gff_check",
+    dna_mutation: "vendor/amrfinder/dna_mutation",
+    disruption2genesymbol: "vendor/amrfinder/disruption2genesymbol",
   },
   python: {
     packages: [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }],
@@ -69,6 +85,15 @@ export const bakta = {
     version: "6.0 light",
     bytes: 3994877552,
     mirror: globalThis.BENCHTOP_CONFIG?.baktaDbMirror || "vendor/bakta-db-light",
+    // The light DB v6.0 carries AMRFinderPlus database 2024-12-18.1; AMRFinderPlus
+    // 4.2.7 needs 2025-09-22.2 or newer (Bakta's docs: run amrfinder_update). A
+    // current one, indexed (tools/amrfinder/make-db.sh), replaces it here.
+    extras: [{
+      name: "amrfinderplus-db-2026-10-29.1",
+      label: "AMRFinderPlus database 2026-10-29.1",
+      mount: "amrfinderplus-db/latest",
+      mirror: globalThis.BENCHTOP_CONFIG?.amrDbMirror || "vendor/amrfinderplus-db",
+    }],
     check(paths) {
       for (const need of ["bakta.db", "version.json", "pscc.dmnd", "rRNA.i1m"]) {
         if (!paths.includes(need)) {
@@ -120,8 +145,7 @@ export const bakta = {
   buildArgs(values, inputPaths) {
     const genome = inputPaths.find((p) => FASTA_RE.test(p)) || inputPaths[0];
     const base = genome.split("/").pop().replace(FASTA_RE, "").replace(/[^A-Za-z0-9_.-]/g, "_") || "genome";
-    // BLAST+ (oriC/oriT) is not in the browser build yet.
-    const args = ["--db", "/db", "--skip-ori", "--tmp-dir", "/work/tmp",
+    const args = ["--db", "/db", "--tmp-dir", "/work/tmp",
       "-o", "/work/out", "--prefix", base, "-t", String(values.threads)];
     if (values.genus) args.push("--genus", values.genus);
     if (values.species) args.push("--species", values.species);

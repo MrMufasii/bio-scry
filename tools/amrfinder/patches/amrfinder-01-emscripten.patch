@@ -1,6 +1,17 @@
---- a/common.cpp
-+++ b/common.cpp
-@@ -3966,6 +3966,18 @@
+--- a/common.cpp	2026-11-23 02:42:06
++++ b/common.cpp	2026-11-23 02:42:06
+@@ -151,6 +151,10 @@
+ //fprintf(stderr,"you have %i cpu cores", count);
+   ASSERT (count >= 0);
+   return (size_t) count;
++#elif defined (__EMSCRIPTEN__)
++  // WebAssembly: no /proc; the runtime knows (navigator.hardwareConcurrency)
++  const size_t n = thread::hardware_concurrency ();
++  return n ? n : 1;
+ #else
+   LineInput f ("/proc/cpuinfo");
+   size_t n = 0;
+@@ -3966,6 +3970,18 @@
    ASSERT (! programArgs. empty ());
  
    // execDir, programName
@@ -19,7 +30,7 @@
  	execDir = getProgramDirName ();
  	if (execDir. empty ())
  		execDir = which (programArgs. front ());
-@@ -3976,6 +3988,7 @@
+@@ -3976,6 +3992,7 @@
      programName = rfindSplit (s, fileSlash);
      execDir = getDirName (path2canonical (execDir + programName));
    }
@@ -27,7 +38,7 @@
  
    string execDir_ (execDir);
    trimSuffix (execDir_, "/");
-@@ -4314,6 +4327,11 @@
+@@ -4314,6 +4331,11 @@
      	threads_max = str2<size_t> (getArg ("threads"));
      	if (! threads_max)
      		throw runtime_error ("Number of threads cannot be 0");

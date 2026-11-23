@@ -1,0 +1,21 @@
+--- a/c++/src/corelib/ncbithr.cpp	2026-11-18 04:49:12
++++ b/c++/src/corelib/ncbithr.cpp	2026-11-18 04:49:12
+@@ -486,7 +486,18 @@
+     CFastMutexGuard guard(s_MainThreadIdMutex);
+ #endif
+     if ( sm_MainThreadIdInitialized ) {
++#if defined(__EMSCRIPTEN__)
++        // PROXY_TO_PTHREAD: static constructors ran on the JavaScript main
++        // thread, main() runs on a pthread. The application's thread is the
++        // main one (ERR_POST here would relock s_MainThreadIdMutex: deadlock).
+         if (sx_ThreadId != sx_MainThreadId) {
++            if ( !sx_ThreadId ) sx_ThreadId = sx_MainThreadId;
++            else sx_MainThreadId = sx_ThreadId;
++            sx_ThreadPtr = 0;
++        }
++        return;
++#endif
++        if (sx_ThreadId != sx_MainThreadId) {
+             ERR_POST("Can not change main thread ID");
+         }
+         return;
