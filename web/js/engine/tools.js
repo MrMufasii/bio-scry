@@ -1,12 +1,15 @@
 // Run command-line tools compiled to WebAssembly (Emscripten, MODULARIZE + ES6)
 // as if they were processes.
 //
-// Split in two halves so that tools run on the page's main thread (where
-// Emscripten can start its pthread Web Workers in every browser) while the
-// driver (e.g. Flye's Python in Pyodide) runs in a worker:
+// Split in two halves: the driver (e.g. Flye's Python in Pyodide) runs in a
+// worker, and its tool runs are requests to the page, which hands them to the
+// tool host worker (tool-host.js), where run() executes:
 //
-//   driver worker:  collectFiles(hostFS, args) -> request ->  main thread: run()
+//   driver worker:  collectFiles(hostFS, args) -> request ->  page -> tool host: run()
 //                   applyChanges(hostFS, changed) <- reply <-
+//
+// On the page this module's API forwards to the host (run, load, register, ...),
+// so callers on the page use it as if the tools ran there.
 //
 // Every run gets a fresh module instance (Emscripten programs are not re-entrant
 // after exit); compiled WebAssembly is cached, so instantiation is cheap.
@@ -168,7 +171,63 @@ export function applyChanges(hostFS, changed, sync) {
   }
 }
 
-// --- main-thread side ---------------------------------------------------------------------
+// --- page side: forward to the tool host worker ------------------------------------------
+
+const ON_PAGE = typeof document !== "undefined";
+let host = null;
+const hostCalls = new Map(); // id -> { resolve, reject, onLine }
+let hostSeq = 0;
+const inputIds = new Map(); // File -> id (each File crosses to the host once)
+
+function toolHost() {
+  if (host) return host;
+  host = new Worker(new URL("./tool-host.js", import.meta.url), { type: "module", name: "tool-host" });
+  host.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "timing") { reportTiming(m.text); return; }
+    const call = hostCalls.get(m.id);
+    if (!call) return;
+    if (m.type === "line") { call.onLine?.(m.text); return; }
+    hostCalls.delete(m.id);
+    if (m.error) call.reject(new Error(m.error));
+    else call.resolve(m.result);
+  };
+  host.onerror = (e) => {
+    for (const call of hostCalls.values()) call.reject(new Error("tool host failed: " + (e.message || e)));
+    hostCalls.clear();
+  };
+  return host;
+}
+
+function hostCall(msg, transfer = [], onLine = null) {
+  const id = ++hostSeq;
+  return new Promise((resolve, reject) => {
+    hostCalls.set(id, { resolve, reject, onLine });
+    toolHost().postMessage({ ...msg, id }, transfer);
+  });
+}
+
+/** Run on the host. transfer: buffers of stdin/bundle the caller gives up (no copy). */
+function runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts, transfer = []) {
+  const ids = [];
+  for (const file of inputs || []) {
+    if (!inputIds.has(file)) {
+      inputIds.set(file, inputIds.size + 1);
+      toolHost().postMessage({ type: "input", id: inputIds.get(file), file });
+    }
+    ids.push(inputIds.get(file));
+  }
+  return hostCall({ type: "run", name, args: Array.from(args, String), stdin, bundle, inputs: ids,
+    env, opts, live: !!onStderrLine }, transfer, onStderrLine);
+}
+
+function reportTiming(text) {
+  if (!ON_PAGE) { self.postMessage({ type: "timing", text }); return; }
+  console.debug("[timing] " + text);
+  (globalThis.bioTimings ||= []).push(text);
+}
+
+// --- tool host side ---------------------------------------------------------------------
 
 const defs = new Map(); // name -> { script, wasm, preload?, spawn? } | { runner, path }
 const loaded = new Map(); // name -> Promise<{ factory, compiled }>
@@ -181,12 +240,16 @@ const loaded = new Map(); // name -> Promise<{ factory, compiled }>
  */
 export function register(name, base, opts = {}) {
   const href = new URL(base, globalThis.location.href).href;
-  defs.set(name, { script: href + ".js", wasm: href + ".wasm", preload: opts.preload || [], spawn: !!opts.spawn });
+  // absolute URLs: the host worker resolves them against its own location
+  const preload = (opts.preload || []).map((p) => ({ ...p, url: new URL(p.url, globalThis.location.href).href }));
+  defs.set(name, { script: href + ".js", wasm: href + ".wasm", preload, spawn: !!opts.spawn });
+  if (ON_PAGE) toolHost().postMessage({ type: "register", name, base: href, opts: { ...opts, preload } });
 }
 
 /** Register a script command: `name args` runs `runner path args` (e.g. a Perl script). */
 export function registerScript(name, runner, path) {
   defs.set(name, { runner, path });
+  if (ON_PAGE) toolHost().postMessage({ type: "script", name, runner, path });
 }
 
 export function isRegistered(name) {
@@ -211,6 +274,7 @@ function loadPackage({ url, mount }) {
 }
 
 export function load(name) {
+  if (ON_PAGE) return hostCall({ type: "load", name });
   if (!loaded.has(name)) {
     const def = defs.get(name);
     if (!def) return Promise.reject(new Error("Unknown tool: " + name));
@@ -237,10 +301,15 @@ export const LARGE_OUTPUT = 32 << 20;
 
 /** Make a file available to tool runs by reference (path + stamp). */
 export function shareFile(path, stamp, data) {
+  if (ON_PAGE) {
+    toolHost().postMessage({ type: "share", path, stamp, data }, data.buffer instanceof ArrayBuffer ? [data.buffer] : []);
+    return;
+  }
   fileCache.set(path, { stamp, data });
 }
 
 export function clearFileCache() {
+  if (ON_PAGE) { toolHost().postMessage({ type: "clear" }); return; }
   fileCache.clear();
   dataFiles = new Map(); // lets the browser drop reference data read for this run
 }
@@ -249,6 +318,7 @@ export function clearFileCache() {
 // storage: disk-backed until read). Set per run with setDataFiles().
 let dataFiles = new Map();
 export function setDataFiles(files) {
+  if (ON_PAGE) { toolHost().postMessage({ type: "data", files: files || new Map() }); return; }
   dataFiles = files || new Map();
 }
 
@@ -379,6 +449,7 @@ function fastStdio(FS, fd, sinks) {
  * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array|null, string?][]}>}
  */
 export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, opts = {}) {
+  if (ON_PAGE) return runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
   const def = defs.get(name);
   if (def?.runner) { // a script: run its interpreter with the script path first
     return run(def.runner, [def.path, ...args], stdin, bundle, inputs, onStderrLine, env, opts);
@@ -526,8 +597,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   // Per-tool timing for performance work: setup (instantiate + files in), run, files out.
   const timing = `${name} ${args.slice(0, 3).join(" ")} | setup ${t(t0, tReady)} s, ` +
     `run ${t(tReady, tDone)} s, outputs ${t(tDone, performance.now())} s`;
-  console.debug("[timing] " + timing);
-  (globalThis.bioTimings ||= []).push(timing);
+  reportTiming(timing);
   return { code, stdout: out.bytes(), stderr: err.bytes(), combined: both.bytes(), changed };
 }
 
@@ -604,7 +674,12 @@ export function serveTools(worker, { inputs, onLine }) {
     const m = e.data;
     if (!m || m.type !== "tool") return;
     try {
-      const result = await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts);
+      // the request's buffers are the page's now: hand them on without a copy
+      const owned = new Set([...(m.bundle?.files || []).map(([, d]) => d?.buffer), m.stdin?.buffer]
+        .filter((b) => b instanceof ArrayBuffer)); // (shared memory cannot be transferred)
+      const result = ON_PAGE
+        ? await runOnHost(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts, [...owned])
+        : await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts);
       const transfer = [result.stdout.buffer, result.stderr.buffer, result.combined.buffer,
         ...result.changed.filter(([, d]) => d).map(([, d]) => d.buffer)];
       worker.postMessage({ type: "tool-result", id: m.id, result }, transfer);

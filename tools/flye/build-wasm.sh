@@ -52,6 +52,13 @@ if [ ! -e "$SRC/.ported" ]; then
     touch "$SRC/.ported"
 fi
 cd "$SRC"
+# WebAssembly only: index alignments single-threaded. Flye's samtools 1.9 thread
+# pool is slower than one thread here and erratic (2-60 s instead of 1 s for a
+# 124 MB BAM in the browser); the index is the same.
+sed -i.orig 's/\[SAMTOOLS_BIN, "index", "-c", "-@", "4", out_file\]/[SAMTOOLS_BIN, "index", "-c", out_file]/' \
+    flye/polishing/alignment.py && rm -f flye/polishing/alignment.py.orig
+grep -q '\[SAMTOOLS_BIN, "index", "-c", out_file\]' flye/polishing/alignment.py ||
+    { echo "flye/polishing/alignment.py: index call not found" >&2; exit 1; }
 
 # --- 2. common flags -------------------------------------------------------------
 # -msimd128 + -msse4.1: Emscripten maps SSE intrinsics onto 128-bit WebAssembly SIMD.
@@ -70,7 +77,11 @@ OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
 # -O3 at link time too: without it Emscripten links at its debug default (runtime
 # assertions, which include a user-agent-string browser version check, and no
 # wasm-opt pass over the whole program).
-LINK="-O3 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+# Large stdio buffers (tools/common/stdio-buffers.c): each read/write of a tool
+# thread is a synchronous round trip to the page's main thread.
+# shellcheck source=../common/stdio-lib.sh
+. "$HERE/../common/stdio-lib.sh" "$BUILD_ROOT/wasm-shim"
+LINK="-O3 $STDIO_LINK -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
       -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
 if [ "$TARGET" = node ]; then

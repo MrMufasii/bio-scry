@@ -71,7 +71,10 @@ if [ "$OPENMP" = 1 ]; then
     LOCKFIX="$SHIM/kmp-lock-default.o"
     emcc -O2 -pthread -sMEMORY64=1 -c "$SHIM/kmp-lock-default.c" -o "$LOCKFIX"
 fi
-LINK="-O3 $OMP $LOCKFIX -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
+# Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
+# shellcheck source=../common/stdio-lib.sh
+. "$HERE/../common/stdio-lib.sh" "$SHIM"
+LINK="-O3 $STDIO_LINK $OMP $LOCKFIX -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
       -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB \
       -sSTACK_SIZE=16MB -sDEFAULT_PTHREAD_STACK_SIZE=8MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"

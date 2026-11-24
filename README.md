@@ -24,6 +24,20 @@ over directly to WebAssembly.
 | **Snippy 4.6.0** (bwa 0.7.18, samtools/bcftools/htslib 1.25, freebayes 1.3.10, vt, seqtk; Perl 5.40.2) | ✅ runs in the web app | ✅ identical to native (all 292 variants) | planned |
 | QC, typing, phylogeny | planned | | |
 
+**Speed** (E. coli K-12, 8 threads, M-series Mac; browser = a normal Chrome tab, after the
+one-time downloads):
+
+| Workflow | Native | Browser | Browser / native |
+|---|---|---|---|
+| Snippy (650k MiSeq pairs vs MG1655) | 37 s | **37 s** | 1.0× |
+| SPAdes (same reads) | 1 min 45 s | **1 min 57 s** | 1.1× |
+| Bakta (full annotation, light DB) | ~1 min 40 s | **2 min 0 s** | 1.2× |
+| Flye (46,733 nanopore reads, 128 Mb) | 1 min 8 s | **1 min 44 s** | 1.5× |
+
+The C++ stages run at about native speed; what remains is mostly Python running in
+Pyodide (Flye's consensus and bubble stages, parts of Bakta), which is about twice as
+slow as native CPython. See *Performance fixes* below for what closed the rest.
+
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
 46,733 MinION reads, 128 Mb, about 28× coverage, `--nano-hq`, 8 threads, M-series Mac.
@@ -35,7 +49,7 @@ Accuracy is identity to the MG1655 reference (NC_000913.3) over primary alignmen
 | Native macOS Flye, run 1 | 4,622,750 bp, 99.6376% | 99.6388% (4,638,182 / 4,654,994) | 68 s |
 | Native macOS Flye, run 2 | 4,622,749 bp, 99.6376% | 99.6388% (4,638,181 / 4,654,993) | 68 s |
 | WebAssembly under Node | | 99.6386% (4,638,168) | 93 s |
-| **Browser: normal Chrome tab** | 4,622,747 bp | (same 4 contigs) | **1 min 50 s** |
+| **Browser: normal Chrome tab** | 4,622,747 bp | (same 4 contigs) | **1 min 44 s** |
 | Browser under automation, final version | 4,622,738 bp, 99.6373% | 99.6386% (4,638,168) | 6 min 45 s |
 | Browser under automation, first version | 4,622,746 bp, 99.6376% | 99.6389% (4,638,179) | 22 min 31 s |
 
@@ -66,10 +80,10 @@ Where the time goes in a normal Chrome tab:
 | Stage | Chrome | Native |
 |---|---|---|
 | Assembly (C++) | 21 s | 18 s |
-| Consensus: alignment + Python (7 regions, 7 helper Pythons: 17 s) | 28 s | 13 s |
-| Repeat graph + contigs (C++) | 8 s | 6 s |
-| Polishing: alignment + bubbles (14 regions, 8 helpers: 20 s) + C++ polisher (22 s) | 52 s | 30 s |
-| **Total** | **1 min 50 s** | **68 s** |
+| Consensus: alignment (4 s) + Python (7 regions, 7 helper Pythons: 18 s) | 27 s | 13 s |
+| Repeat graph + contigs (C++) | 7 s | 6 s |
+| Polishing: alignment (4 s) + bubbles (14 regions, 8 helpers: 21 s) + C++ polisher (16 s) | 48 s | 30 s |
+| **Total** | **1 min 44 s** | **68 s** |
 
 **Parallel Python.** Natively Flye runs its Python consensus and bubble stages in 8
 processes. In the browser each region now goes to a separate helper Pyodide worker
@@ -97,7 +111,7 @@ SPAdes default mode (error correction + assembly), 8 threads, same machine:
 |---|---|---|---|---|---|
 | Native | 164 | 4,573,578 | 112,498 | 99.7026% | 105 s |
 | WebAssembly under Node | 164 | 4,573,578 | 112,498 | 99.7026% | 171 s |
-| WebAssembly in Chrome (normal tab, web app) | 164 | 4,573,578 | 112,498 | same contigs | 2 min 3 s |
+| WebAssembly in Chrome (normal tab, web app) | 164 | 4,573,578 | 112,498 | same contigs | 1 min 57 s |
 
 `contigs.fasta` and `scaffolds.fasta` from the Node run are byte-identical to native. In Chrome,
 all 164 contigs match native in length and coverage. On SPAdes' 1 kb test set the browser
@@ -121,8 +135,9 @@ AMRFinderPlus 4.2):
 | Native (macOS, 8 threads) | 4,295 | 88 | 22 | 232 | 2 | 2 | 11 | reference |
 | Web app (Pyodide + WebAssembly) | 4,295 | 88 | 22 | 232 | 2 | 2 | 11 | all 4,753 features identical |
 
-Timing, 8 threads: native 2 min 13 s; web app 2 min 51 s (in-app browser pane, after
-the one-time database install).
+Timing, 8 threads: native about 1 min 40 s (1 min 27 s to 2 min 13 s over runs); web
+app 2 min 0 s in a normal Chrome tab, after the one-time database install (2 min 51 s
+before the fixes below). The web app's feature table has the same SHA-256 as native's.
 
 The extra tools were validated one by one under Node against native builds:
 tRNAscan-SE (89 tRNAs before Bakta's filtering, identical), blastn (oriC/oriT
@@ -154,9 +169,10 @@ lookups and HMM searches in Python, and DIAMOND/Infernal databases on the page.
 **Programs that start programs.** tRNAscan-SE and Snippy are Perl, and AMRFinderPlus
 runs BLAST+ and HMMER through `system()`. Perl 5.40.2 is built as WebAssembly
 (`tools/perl`), and `system`, backticks and pipe opens in Perl, and `system()` in
-C/C++ (`tools/common/spawn-emscripten.c`), go to the page's process host: a small
-shell (`web/js/engine/shell.js`: pipes, redirections, `&&`/`||`, globs and common
-builtins) that runs each command as a fresh WebAssembly instance, waiting with JSPI.
+C/C++ (`tools/common/spawn-emscripten.c`), go to the process host: a small shell
+(`web/js/engine/shell.js`: pipes, redirections, `&&`/`||`, background jobs, globs and
+common builtins) that runs each command as a fresh WebAssembly instance, waiting with
+JSPI.
 
 **Bugs found while porting BLAST+, AMRFinderPlus and Snippy's tools** (patches in
 `tools/*/patches`):
@@ -179,6 +195,34 @@ builtins) that runs each command as a fresh WebAssembly instance, waiting with J
   streams in pipes (validation builds: `tools/common/node-stdin.js`).
 
 ### Performance fixes found on real data
+
+Found by timing every tool a workflow runs, in the browser and natively (timing runs
+record per-tool times, timestamped log lines and result checksums in
+`localStorage["autorun-result"]`; `web/bench-io.html` times file I/O alone).
+
+- **File I/O round trips.** With `PROXY_TO_PTHREAD` every `read()`/`write()` of a
+  tool's threads is a synchronous round trip to the thread hosting the tool, and
+  stdio's buffers are 1 KB (a line, if stdout looks like a terminal). samtools depth
+  (100 MB of lines) took 112 s instead of 0.9 s; bwa wrote its SAM output in 200,000
+  writes. Now every tool links `tools/common/stdio-buffers.c`: 1 MB stdin/stdout
+  buffers, 256 KB for files opened with `fopen`, and a 1 MB `st_blksize` (htslib sizes
+  its buffers by it; Emscripten always says 4 KB). The page reads stdin and takes
+  stdout/stderr a block at a time instead of one byte per call. samtools depth: 1.4 s.
+- **Tools in their own worker.** Those round trips used to go to the page's main
+  thread, where they waited behind rendering, garbage collection, other workers'
+  messages and Chrome's lower priority for background tabs. The tools now run in a
+  dedicated worker (`web/js/engine/tool-host.js`); the page forwards to it.
+- **Parallel shell jobs.** The page's shell runs `cmd &` jobs concurrently (`wait`
+  joins them). Snippy's freebayes regions run `ncpus` at a time, as GNU parallel does
+  natively (40 s to 8 s). AMRFinderPlus, built without threads, starts its chunked
+  hmmsearch/tblastn runs as such jobs, and reads the browser's core count (Emscripten
+  reports 1 in builds without threads): 36 s to 12 s, report identical.
+- **Python process pools.** Bakta's `ProcessPoolExecutor` calls (the sORF overlap
+  filter) run in helper Pythons started with the run, as native Bakta uses 8
+  processes: 28 s to 4.7 s.
+- **Flye's samtools 1.9 index** is slower and erratic with threads in WebAssembly
+  (2–60 s for a 124 MB BAM, 1 s single-threaded); the browser build indexes
+  single-threaded. samtools 1.25 (Snippy) is fine with threads.
 
 - **Allocator.** Emscripten's default `malloc` (dlmalloc) uses one global lock. With 8
   threads allocating small strings and vectors, Flye's polisher ran **7× slower than
@@ -265,28 +309,28 @@ npm run dev                           # http://localhost:8080
 ## How the browser version works
 
 ```
-page (main thread)                         module worker
-──────────────────                         ─────────────
-UI, results                                Pyodide running the assembler's unmodified
-tools.js: runs flye-modules /   ◀─ tool ─    Python driver (Flye, or SPAdes' spades.py)
-  spades-core / … as fresh                 biobridge: subprocess → bioRunTool()
-                                             (JSPI run_sync waits without blocking)
-  WebAssembly instances; their    ─ files ▶ changed files written back
-  pthreads are Web Workers
+page (main thread)          module worker (driver)             tool host worker
+──────────────────          ──────────────────────             ────────────────
+UI, results                 Pyodide running the unmodified     tools.js run(): flye-modules,
+forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-core, … as fresh
+  and replies          ───▶ Bakta); biobridge: subprocess →    WebAssembly instances; their
+                            bioRunTool() (JSPI run_sync)       pthreads are nested Web Workers
 ```
 
-- Tools run on the page's main thread because Emscripten threads are Web Workers, and
-  nested workers (a worker starting workers) are not reliable in every browser.
+- Tools run in their own worker, not on the page: their threads' file calls are
+  round trips to the thread hosting them, which must not wait behind the page.
+  (Every browser with 64-bit WebAssembly and JSPI also supports nested workers.)
 - Each tool call sends only the files named in its arguments (and their sibling files);
   the user's reads are read once and shared with every tool instance without copying.
   SPAdes' tools find their files through config files, so for SPAdes the whole output
   directory is synced instead; only files that changed cross between worker and page.
-  The page keeps tool outputs, and large ones (corrected reads, hundreds of MB) stay
+  The tool host keeps tool outputs, and large ones (corrected reads, hundreds of MB) stay
   there: Python gets an empty placeholder, since only the next tool reads them.
 - `python script.py` commands (SPAdes' helper scripts) run inside the same Pyodide.
 - Flye's parallel Python stages (consensus, bubbles) are split by region across helper
-  Pyodide workers that the page starts (`pool.js`); other `multiprocessing` use runs
-  in-process. The C++ tools use real threads.
+  Pyodide workers that the page starts (`pool.js`), and Bakta's `ProcessPoolExecutor`
+  calls go to the same helpers (pickled, one job per call); other `multiprocessing`
+  use runs in-process. The C++ tools use real threads.
 
 ## Technical decisions
 
@@ -309,7 +353,8 @@ tools.js: runs flye-modules /   ◀─ tool ─    Python driver (Flye, or SPAde
 
 1. ✅ Flye in the browser: drop in FASTQ, get `assembly.fasta`, stats and a contig map.
 2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
-3. ✅ Speed: real E. coli assembly in 1 min 50 s in a normal Chrome tab (native 68 s).
+3. ✅ Speed: Snippy as fast as native, SPAdes 1.1× and Bakta 1.2× of native, Flye 1.5×
+   (real E. coli data, normal Chrome tab).
    Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
 4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta

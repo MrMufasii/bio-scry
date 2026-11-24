@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>File I/O Benchmark</title>
+  <style>
+    :root { --bg: #f3efe6; --ink: #1d1b16; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #17150f; --ink: #f1ebdd; } }
+    body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--ink);
+      font: 15px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <h1>File I/O benchmark</h1>
+  <p>Development diagnostic: a tool thread's file reads are round trips to the thread that
+    hosts the tool. Times samtools index on a BAM (vendor/test-data/pol.bam), single-threaded
+    and with -@ 4, twice each; stores the result in localStorage["bench-io"].</p>
+  <pre id="out">running…</pre>
+  <script type="module">
+    import * as T from "./js/engine/tools.js";
+    const out = document.getElementById("out");
+    const lines = [];
+    const say = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
+    try {
+      T.register("st-bench", "vendor/flye/flye-samtools");
+      const bam = new File([await fetch("vendor/test-data/pol.bam").then((r) => r.blob())], "pol.bam");
+      await T.load("st-bench");
+      for (const extra of [[], ["-@", "4"], [], ["-@", "4"]]) {
+        const t0 = performance.now();
+        const r = await T.run("st-bench", ["index", "-c", ...extra, "/input/pol.bam"], null, { files: [], dirs: [] }, [bam]);
+        say(`index -c ${extra.join(" ")}: ${((performance.now() - t0) / 1000).toFixed(2)} s (exit ${r.code})`);
+      }
+    } catch (e) {
+      say("failed: " + e);
+    }
+    try { localStorage.setItem("bench-io", lines.join("\n")); } catch { /* storage unavailable */ }
+  </script>
+</body>
+</html>

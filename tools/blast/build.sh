@@ -88,9 +88,8 @@ else
     # the toolkit's own link command for each program, with em++ and web flags.
     [ -f "$W.make.log" ] || die "build TARGET=node first"
     # Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
-    emcc -O2 -pthread -sMEMORY64=1 -c "$HERE/../common/stdio-buffers.c" -o "$SHIM/blast-stdio.o"
-    rm -f "$SHIM/libblaststdio.a"; emar rcs "$SHIM/libblaststdio.a" "$SHIM/blast-stdio.o"
-    STDIO_LINK="$SHIM/libblaststdio.a -Wl,-u,bio_stdio_buffers,--wrap=fopen,--wrap=fdopen,--wrap=fclose"
+    # shellcheck source=../common/stdio-lib.sh
+    . "$HERE/../common/stdio-lib.sh" "$SHIM"
     for t in blastn blastp; do
         line="$(grep -E "emxx-exec .* -o $t\$" "$W.make.log" | tail -1)"
         [ -n "$line" ] || die "no link command for $t in $W.make.log"

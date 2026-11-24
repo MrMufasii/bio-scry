@@ -1,7 +1,7 @@
 /*
  * Linked into every WebAssembly tool, as an archive (some Makefiles repeat the
  * link flags), with -Wl,-u,bio_stdio_buffers,--wrap=fopen,--wrap=fdopen,
- * --wrap=fclose; see toolchain.sh.
+ * --wrap=fclose,--wrap=fstat; see stdio-lib.sh.
  *
  * With PROXY_TO_PTHREAD every read() and write() is a synchronous round trip from
  * the tool's thread to the page's main thread (about 0.1-1 ms in a browser tab),
@@ -10,13 +10,16 @@
  * slower than native; bwa mem wrote its SAM output in 200,000 writes.
  *
  * Here stdin and stdout get 1 MB buffers and every file opened with fopen/fdopen
- * 256 KB. stdout is never a terminal in this setting (the page or a pipe reads
+ * 256 KB. fstat() reports a 1 MB block size for regular files (Emscripten always
+ * says 4 KB): htslib sizes its file buffers by it (samtools index read a 124 MB
+ * BAM in 7,764 round trips). stdout is never a terminal in this setting (the page or a pipe reads
  * it), so full buffering is what a native program does in the same place; output
  * bytes are unchanged. stderr stays unbuffered (progress messages).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <sys/stat.h>
 
 #define FILE_BUF (256 << 10)
 #define SLOTS 256
@@ -68,5 +71,13 @@ int __wrap_fclose(FILE *f) {
         break;
     }
     pthread_mutex_unlock(&lock);
+    return r;
+}
+
+int __real_fstat(int fd, struct stat *st);
+
+int __wrap_fstat(int fd, struct stat *st) {
+    int r = __real_fstat(fd, st);
+    if (r == 0 && S_ISREG(st->st_mode)) st->st_blksize = 1 << 20;
     return r;
 }
