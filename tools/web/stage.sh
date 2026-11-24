@@ -33,10 +33,11 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/blast/blastp.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/amrfinder/amrfinder.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/phylo/FastTree.wasm" ] || { echo "build first: TARGET=web tools/phylo/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,pyodide,examples}
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
-    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo"
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -165,6 +166,8 @@ EOF
 
 # Phylogeny: snp-sites, snp-dists, FastTree (snippy-core is in snippy.zip)
 cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDOR/phylo/"
+# Read QC: fastp, Filtlong, readstats
+cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
 
 P="$REPO/node_modules/pyodide"
 cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$VENDOR/pyodide/"

@@ -6,10 +6,11 @@ import { spades } from "./spades.js";
 import { bakta } from "./bakta.js";
 import { snippy } from "./snippy.js";
 import { phylo } from "./phylo.js";
+import { qc } from "./qc.js";
 
 export const WORKFLOWS = [
+  qc,
   flye,
-  { id: "qc", name: "Read QC", sub: "fastp · Filtlong · chopper", planned: true },
   spades,
   bakta,
   { id: "typing", name: "Typing", sub: "mlst · MOB-suite · Kleborate", planned: true },

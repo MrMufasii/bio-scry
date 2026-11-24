@@ -375,7 +375,7 @@ async function showResults(wf, root, outputs, ok) {
   const results = $("#results", root);
   const downloads = $("#downloads", root);
   downloads.replaceChildren();
-  for (const out of wf.outputs) {
+  for (const out of wf.listOutputs ? wf.listOutputs(outputs) : wf.outputs) {
     const name = outputName(out, outputs);
     if (!name) continue;
     const blob = outputs[name];

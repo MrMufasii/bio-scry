@@ -362,3 +362,15 @@ svg.tree .scale-label { font: 500 11px var(--sans); fill: var(--ink-3); }
 .dist-matrix thead th { font-family: var(--mono); text-transform: none; letter-spacing: 0; }
 .dist-matrix td { background: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 38%), transparent); font-family: var(--sans); }
 .dist-matrix td:first-child { font-family: var(--sans); }
+
+/* --- charts (read QC) ---------------------------------------------------------------- */
+svg.chart .grid { stroke: var(--rule); stroke-width: 1; }
+svg.chart .tick { font: 500 11px var(--sans); fill: var(--ink-3); }
+svg.chart .axis { font: 600 11.5px var(--sans); fill: var(--ink-2); }
+svg.chart .line { fill: none; stroke-width: 2; }
+svg.chart .line.s0 { stroke: var(--ink-3); stroke-dasharray: 4 3; }
+svg.chart .line.s1 { stroke: var(--accent); }
+svg.chart .area.s0 { fill: color-mix(in srgb, var(--ink-3) 25%, transparent); stroke: var(--ink-3); }
+svg.chart .area.s1 { fill: color-mix(in srgb, var(--accent) 35%, transparent); stroke: var(--accent); }
+svg.chart rect.s0 { fill: var(--ink-3); }
+svg.chart rect.s1 { fill: var(--accent); }
