@@ -1,0 +1,13 @@
+--- a/bin/mlst
++++ b/bin/mlst
+@@ -367,7 +367,9 @@
+   # find the signature with the fewest missing/approximate alleles
+   my @sig = ( [ ($scheme || '-'), '-', join("/", ('-') x $allele_cnt), 0 ] );  # sentinel
+ 
+-  for my $name (keys %res) {
++  # sorted: equal-scoring schemes then come out in the same order every run
++  # (hash order is randomised per run); the tie is still reported below
++  for my $name (sort keys %res) {
+     my $sig = $scheme{$name}->signature_of($res{$name});
+     my $ST = $scheme{$name}->sequence_type($sig);
+ 

@@ -374,3 +374,9 @@ svg.chart .area.s0 { fill: color-mix(in srgb, var(--ink-3) 25%, transparent); st
 svg.chart .area.s1 { fill: color-mix(in srgb, var(--accent) 35%, transparent); stroke: var(--accent); }
 svg.chart rect.s0 { fill: var(--ink-3); }
 svg.chart rect.s1 { fill: var(--accent); }
+
+/* --- typing ------------------------------------------------------------------------- */
+.mlst td.st { font: 600 17px var(--serif); }
+.mlst td.allele { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.mlst td.allele.inexact { color: var(--warn); }
+.mlst small.tie { color: var(--warn); }

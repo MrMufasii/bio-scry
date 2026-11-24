@@ -7,13 +7,15 @@ import { bakta } from "./bakta.js";
 import { snippy } from "./snippy.js";
 import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
+import { typing } from "./typing.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
   spades,
   bakta,
-  { id: "typing", name: "Typing", sub: "mlst · MOB-suite · Kleborate", planned: true },
+  typing,
+  { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
   snippy,
   phylo,
 ];
