@@ -358,5 +358,73 @@
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
+  <template id="tpl-phylo">
+    <section class="wf-head">
+      <p class="eyebrow">Core-genome tree</p>
+      <h2>Build a SNP tree of your isolates</h2>
+      <p class="lede">Maps every sample to one reference with Snippy, builds the core SNP alignment (snippy-core), counts the SNPs between each pair (snp-dists) and draws a maximum-likelihood tree (FastTree). Everything runs in this browser; nothing is uploaded.</p>
+      <p class="note">Samples can be assemblies (one FASTA per isolate) or reads (FASTQ; pairs are matched by name, e.g. <code>S1_R1.fastq.gz</code> and <code>S1_R2.fastq.gz</code>). Each file name becomes the sample's name in the tree.</p>
+    </section>
+
+    <form id="phylo-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Reference and samples</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fna,.fa,.fas,.fasta.gz,.fna.gz,.fa.gz,.gbk,.gb,.gbff" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop the reference genome and every sample</strong> or click to choose<br><small>assemblies as FASTA, reads as FASTQ (gzipped or not)</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+      </div>
+
+      <div class="field">
+        <label class="label" for="ref-pick">Reference genome</label>
+        <select id="ref-pick" disabled><option value="">Add files first</option></select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="label" for="mincov">Minimum depth to call a variant</label>
+        <input id="mincov" type="number" min="1" max="1000" value="10">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Build the tree</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Tree</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <figure class="tree-figure">
+        <svg id="tree" role="img" aria-label="Phylogenetic tree"></svg>
+        <figcaption>Maximum-likelihood tree of the core SNPs, rooted at its midpoint. Numbers on branches are FastTree's local support values (shown from 0.70).</figcaption>
+      </figure>
+      <h4 class="sub-head">SNPs between each pair</h4>
+      <div class="table-wrap"><table class="contigs dist-matrix" id="dist-table"></table></div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
 </body>
 </html>

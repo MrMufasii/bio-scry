@@ -1,0 +1,57 @@
+--- a/main.c	2026-11-24 23:24:10
++++ b/main.c	2026-11-24 23:24:10
+@@ -178,14 +178,23 @@
+     if (moltenheader) {
+       printf("sequence_1%csequence_2%cdistance\n", sep, sep);
+     }
+-#pragma omp parallel for
++    // distances in parallel, printed in order afterwards (printing from the
++    // threads interleaves rows)
++    size_t *dm = malloc((size_t)N * N * sizeof(size_t));
++#pragma omp parallel for schedule(dynamic)
+     for (int j = 0; j < N; j++) {
+       int start = lower ? j : 0;
+       for (int i=start; i < N; i++) {
+-        size_t d = distance(seq[j], seq[i], L, maxdiff);
+-        printf("%s%c%s%c%zu\n", name[j], sep, name[i], sep, d);
++        dm[(size_t)j*N+i] = distance(seq[j], seq[i], L, maxdiff);
+       }
+     }
++    for (int j = 0; j < N; j++) {
++      int start = lower ? j : 0;
++      for (int i=start; i < N; i++) {
++        printf("%s%c%s%c%zu\n", name[j], sep, name[i], sep, dm[(size_t)j*N+i]);
++      }
++    }
++    free(dm);
+   }
+   else {
+     // regular TSV matrix output
+@@ -200,17 +209,23 @@
+ 
+     // Output the distance matrix to stdout
+     // (does full matrix, wasted computation i know)
+-#pragma omp parallel for
++    size_t *dm = malloc((size_t)N * N * sizeof(size_t));
++#pragma omp parallel for schedule(dynamic)
+     for (int j = 0; j < N; j++) {
++      int end = lower ? j+1 : N;
++      for (int i=0; i < end; i++) {
++        dm[(size_t)j*N+i] = distance(seq[j], seq[i], L, maxdiff);
++      }
++    }
++    for (int j = 0; j < N; j++) {
+       printf("%s", name[j]);
+       int end = lower ? j+1 : N;
+       for (int i=0; i < end; i++) {
+-        // d[i] = distance(seq[j], seq[i], L, maxdiff);
+-        size_t d = distance(seq[j], seq[i], L, maxdiff);
+-        printf("%c%zu", sep, d);
++        printf("%c%zu", sep, dm[(size_t)j*N+i]);
+       }
+       printf("\n");
+     }
++    free(dm);
+   }
+   free(d);
+ 

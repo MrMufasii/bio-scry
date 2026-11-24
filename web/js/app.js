@@ -74,6 +74,7 @@ function setupForm(wf, root) {
       s.textContent = `${f.name} · ${formatBp(f.size).join(" ").replace("bp", "B").replace("kb", "kB").replace("Mb", "MB")}`;
       return s;
     }));
+    wf.onFiles?.(files, root);
     refresh();
   }
   let dataReady = !wf.data;

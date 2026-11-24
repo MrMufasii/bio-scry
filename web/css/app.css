@@ -343,3 +343,22 @@ input:invalid { border-color: var(--bad); }
 .features td.product { min-width: 18ch; }
 .features td.hypo { color: var(--ink-3); }
 .features td.seq { font-family: var(--mono); max-width: 14ch; overflow-wrap: anywhere; }
+
+/* --- phylogeny ---------------------------------------------------------------------- */
+.tree-figure { margin: 0 0 22px; }
+.tree-figure svg { width: 100%; height: auto; display: block; background: var(--card); border: 1px solid var(--rule); border-radius: 10px; }
+.tree-figure figcaption { font-size: 13px; color: var(--ink-3); margin-top: 6px; }
+svg.tree .branch { stroke: var(--ink-2); stroke-width: 1.6; stroke-linecap: round; }
+svg.tree .tip { fill: var(--ink); }
+svg.tree .tip.ref { fill: var(--accent); }
+svg.tree .tip-label { font: 500 12.5px var(--mono); fill: var(--ink); }
+svg.tree .tip-label.ref { fill: var(--accent); }
+svg.tree .support { font: 500 10px var(--sans); fill: var(--ink-3); }
+svg.tree .scale { stroke: var(--ink-2); stroke-width: 1.6; }
+svg.tree .scale-label { font: 500 11px var(--sans); fill: var(--ink-3); }
+.sub-head { font: 600 15px var(--serif); margin: 0 0 10px; }
+.dist-matrix th, .dist-matrix td { padding: 6px 8px; white-space: nowrap; }
+.dist-matrix tbody th { font: 500 12.5px var(--mono); color: var(--ink); text-transform: none; letter-spacing: 0; text-align: left; }
+.dist-matrix thead th { font-family: var(--mono); text-transform: none; letter-spacing: 0; }
+.dist-matrix td { background: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 38%), transparent); font-family: var(--sans); }
+.dist-matrix td:first-child { font-family: var(--sans); }

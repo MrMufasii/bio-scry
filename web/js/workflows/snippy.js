@@ -36,7 +36,7 @@ const SCRIPTS = {
   parallel: "/opt/snippy/helpers/unavailable",
 };
 
-const tools = {
+export const tools = {
   perl: {
     base: "vendor/perl/perl", spawn: true,
     preload: [PERL_LIB, { url: "vendor/snippy/snippy.zip", mount: "/opt/snippy" },
