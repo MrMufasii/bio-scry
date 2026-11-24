@@ -71,6 +71,9 @@ _u.which = lambda program: program
 sys.argv = list(flye_argv)
 from flye.main import main
 biobridge.enable_parallel(python_workers)
+# C versions of the consensus and bubble loops (same results; see tools/flye/accel)
+import flye_fast
+print("flye_accel:", "on" if flye_fast.install() else "not available")
 try:
     rc = main()
 except SystemExit as e:

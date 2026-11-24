@@ -21,6 +21,8 @@ sys.path[:0] = ["/opt/flye"]
 biobridge.register_tools("flye-modules", "flye-minimap2", "flye-samtools")
 import flye.utils.utils as _u
 _u.which = lambda program: program
+import flye_fast
+flye_fast.install()
 `,
   },
   example: {

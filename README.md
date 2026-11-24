@@ -35,8 +35,11 @@ one-time downloads):
 | Flye (46,733 nanopore reads, 128 Mb) | 1 min 8 s | **1 min 44 s** | 1.5× |
 
 The C++ stages run at about native speed; what remains is mostly Python running in
-Pyodide (Flye's consensus and bubble stages, parts of Bakta), which is about twice as
-slow as native CPython. See *Performance fixes* below for what closed the rest.
+Pyodide (parts of Bakta), which is about twice as slow as native CPython. Flye's
+Python consensus and bubble stages now run their per-base loops in C (see *C loops
+for Flye's Python stages* below), which took them from 18 s and 21 s to 4.5 s and
+12 s; the Flye total above was measured before that change and is still to be
+re-timed on an idle machine. See *Performance fixes* below for what closed the rest.
 
 ### Real data: E. coli K-12 nanopore (ENA ERR14686362)
 
@@ -93,6 +96,27 @@ real data with jobs completing in reverse order (`tools/flye/test_parallel_merge
 and byte-identical to native Flye end to end single-threaded.
 Each samtools call no longer copies the alignment file either: the page keeps one copy
 of each file version and tool calls refer to it.
+
+**C loops for Flye's Python stages.** Each stage waits for its slowest region (the
+last 1.6 Mb of the chromosome), and Python in Pyodide is about twice as slow as
+native. `tools/flye/accel` is a small C extension, built with Pyodide's toolchain
+(`tools/flye/build-accel.sh`), for the per-base loops: CIGAR parsing, gap shifting,
+the bubble profile, partition and branches, and the consensus profile and its
+flattening. `flye_fast.py` swaps them in at run time; Flye's source is unchanged.
+Each C function computes exactly what the Python does, and returns None (so Flye's own
+Python runs) on anything unusual. Tested on real data (ERR14686362), every region
+of both stages, on both the draft assembly and the polishing contigs: byte-identical
+results natively and inside Pyodide, including the fallback paths
+(`tools/flye/accel/check-native.sh`, `check_equiv.py`).
+
+| Slowest region | Python (native) | C (native) | Python (Pyodide) | C (Pyodide) |
+|---|---|---|---|---|
+| Bubbles | 11.9 s | 1.6 s | 22.3 s | 3.2 s |
+| Consensus | 7.8 s | 0.5 s | 18.7 s | 0.8 s |
+
+In Chrome the consensus stage went from 18 s to 4.5 s and the bubble stage from
+21 s to 12 s. Those two numbers come from a run on a heavily loaded machine; on the
+same run Flye's C++ stages were about 5× slower than usual.
 
 ### Small test: Flye's bundled E. coli 500 kb set (PacBio CLR)
 

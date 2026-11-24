@@ -40,9 +40,12 @@ mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
 # Flye's Python package (driver, configs); tests and the optional Trestle module stay out.
-python3 - "$DIST" "$VENDOR/flye/flye-py.zip" <<'EOF'
+# At the zip root: flye_accel (C versions of the consensus and bubble loops, built
+# by tools/flye/build-accel.sh) and flye_fast.py, which swaps them in.
+python3 - "$DIST" "$VENDOR/flye/flye-py.zip" "$BUILD_ROOT/dist-web/flye-accel" \
+    "$REPO/tools/flye/accel/flye_fast.py" <<'EOF'
 import os, sys, zipfile
-src, dst = sys.argv[1], sys.argv[2]
+src, dst, accel, fast = sys.argv[1:5]
 with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
     for root, dirs, files in os.walk(os.path.join(src, "flye")):
         dirs[:] = [d for d in dirs if d not in ("tests", "__pycache__")]
@@ -51,6 +54,9 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
                 continue
             full = os.path.join(root, f)
             z.write(full, os.path.relpath(full, src))
+    for f in sorted(os.listdir(accel)):
+        z.write(os.path.join(accel, f), f)
+    z.write(fast, "flye_fast.py")
 EOF
 
 cp "$SPADES_DIST"/spades-{hammer,core}.{js,wasm} "$VENDOR/spades/"
