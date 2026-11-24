@@ -8,7 +8,7 @@
 // Messages out: { type: "ready" } | { type: "log", text }
 //               | { type: "job-result", jobId, result } | { type: "job-result", jobId, error }
 //               | { type: "tool", ... }
-import { createPython, PageClient } from "./pyenv.js";
+import { createPython, PageClient, ROOT } from "./pyenv.js";
 import { mkdirTree } from "./tools.js";
 
 let pyodide = null;
@@ -22,6 +22,7 @@ async function init(m) {
   client = new PageClient(pyodide.FS, () => {}); // helpers don't echo each tool call
   client.env = m.env || {};
   self.bioRunTool = (name, args, stdin) => client.runTool(name, args, stdin);
+  self.bioRoot = ROOT; // for setup code that fetches files of the site
   await pyodide.runPythonAsync(`
 import sys
 sys.path[:0] = ["/opt"]

@@ -1,17 +1,82 @@
---- a/common.cpp	2026-11-23 02:42:06
-+++ b/common.cpp	2026-11-23 02:42:06
-@@ -151,6 +151,10 @@
+--- a/amrfinder.cpp	2026-01-26 18:05:38
++++ b/amrfinder.cpp	2026-11-24 05:05:18
+@@ -1229,6 +1229,17 @@
+         		  exec (fullProg ("fasta2parts") + prot1 + " " + to_string (threads_max) + " " + tmp + "/hmm_chunk" + qcS + " -log " + logFName, logFName);
+         		  createDirectory (tmp + "/hmmsearch_dir");
+         		  createDirectory (tmp + "/dom_dir");
++            #ifdef __EMSCRIPTEN__
++              // WebAssembly: no threads here; the host's shell runs "cmd & ... wait" jobs concurrently
++              string par;
++        		  DirItemGenerator dig (0, tmp + "/hmm_chunk", false);
++        		  string item;
++        		  while (dig. next (item))
++          			par += fullProg ("hmmsearch") 
++      			              + "  --tblout "    + tmp + "/hmmsearch_dir/" + item + "  --noali"
++      			              + "  --domtblout " + tmp + "/dom_dir/"       + item + "  --cut_tc  -Z 10000  --cpu 0  " + tmp + "/db/AMR.LIB" + " " + tmp + "/hmm_chunk/" + item + " > /dev/null 2> /dev/null &  ";
++              exec (par + "wait", logFName);
++            #else
+               Threads th (threads_max - 1, true);  
+         		  DirItemGenerator dig (0, tmp + "/hmm_chunk", false);
+         		  string item;
+@@ -1237,6 +1248,7 @@
+       			              + "  --tblout "    + tmp + "/hmmsearch_dir/" + item + "  --noali"
+       			              + "  --domtblout " + tmp + "/dom_dir/"       + item + "  --cut_tc  -Z 10000  --cpu 0  " + tmp + "/db/AMR.LIB" + " " + tmp + "/hmm_chunk/" + item + " > /dev/null 2> /dev/null"
+       			             );
++            #endif
+         		  hmmChunks = true;
+         	  }
+         	  else
+@@ -1287,12 +1299,22 @@
+           		  exec (fullProg ("fasta2parts") + " " + shellQuote (db + "/AMRProt.fa") + " " + to_string (threads_max) + " " + tmp + "/AMRProt_chunk" + qcS + " -log " + logFName, logFName);
+           		  createDirectory (tmp + "/tblastn_dir");
+           		  createDirectory (tmp + "/tblastn_dir.err");
++              #ifdef __EMSCRIPTEN__
++                string par;  // as for hmmsearch above
++          		  DirItemGenerator dig (0, tmp + "/AMRProt_chunk", false);
++          		  string item;
++          		  while (dig. next (item))
++            			par += fullProg ("tblastn") + "  -subject " + dna_flat + "  -query " + tmp + "/AMRProt_chunk/" + item + "  "
++              			        + tblastn_par + Seq_sp::Hsp::format_par (true) + "  -out " + tmp + "/tblastn_dir/" + item + " > /dev/null 2> " + tmp + "/tblastn_dir.err/" + item + " &  ";
++                exec (par + "wait", logFName);
++              #else
+                 Threads th (threads_max - 1, true);  
+           		  DirItemGenerator dig (0, tmp + "/AMRProt_chunk", false);
+           		  string item;
+           		  while (dig. next (item))
+             			th. exec (fullProg ("tblastn") + "  -subject " + dna_flat + "  -query " + tmp + "/AMRProt_chunk/" + item + "  "
+               			        + tblastn_par + Seq_sp::Hsp::format_par (true) + "  -out " + tmp + "/tblastn_dir/" + item + " > /dev/null 2> " + tmp + "/tblastn_dir.err/" + item);
++              #endif
+           		  tblastnChunks = true;
+           	  }
+           	  else
+--- a/common.cpp	2026-01-26 18:05:38
++++ b/common.cpp	2026-11-24 05:05:18
+@@ -35,6 +35,9 @@
+ #undef NDEBUG
+ 
+ #include "common.hpp"
++#ifdef __EMSCRIPTEN__
++  #include <emscripten/em_asm.h>
++#endif
+ 
+ #include <sstream>
+ #include <cstring>
+@@ -151,6 +154,14 @@
  //fprintf(stderr,"you have %i cpu cores", count);
    ASSERT (count >= 0);
    return (size_t) count;
 +#elif defined (__EMSCRIPTEN__)
-+  // WebAssembly: no /proc; the runtime knows (navigator.hardwareConcurrency)
-+  const size_t n = thread::hardware_concurrency ();
-+  return n ? n : 1;
++  // WebAssembly: no /proc; the browser's count (navigator.hardwareConcurrency),
++  // also in builds without threads (the programs it starts have their own)
++  // (emscripten_num_logical_cores () is 1 in builds without threads)
++  const int n = EM_ASM_INT ({
++    return (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 1;
++  });
++  return n > 0 ? (size_t) n : 1;
  #else
    LineInput f ("/proc/cpuinfo");
    size_t n = 0;
-@@ -3966,6 +3970,18 @@
+@@ -3966,6 +3977,18 @@
    ASSERT (! programArgs. empty ());
  
    // execDir, programName
@@ -30,7 +95,7 @@
  	execDir = getProgramDirName ();
  	if (execDir. empty ())
  		execDir = which (programArgs. front ());
-@@ -3976,6 +3992,7 @@
+@@ -3976,6 +3999,7 @@
      programName = rfindSplit (s, fileSlash);
      execDir = getDirName (path2canonical (execDir + programName));
    }
@@ -38,15 +103,3 @@
  
    string execDir_ (execDir);
    trimSuffix (execDir_, "/");
-@@ -4314,6 +4331,11 @@
-     	threads_max = str2<size_t> (getArg ("threads"));
-     	if (! threads_max)
-     		throw runtime_error ("Number of threads cannot be 0");
-+    #ifdef __EMSCRIPTEN__
-+      // WebAssembly: this program runs on one thread (it waits for the programs it
-+      // starts through the host); those programs use their own threads.
-+      threads_max = 1;
-+    #endif
-     	if (threads_max > 1 && Chronometer::enabled)
-     		throw runtime_error ("Cannot profile with threads");
-     }

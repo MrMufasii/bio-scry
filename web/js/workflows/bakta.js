@@ -76,6 +76,20 @@ export const bakta = {
   },
   python: {
     packages: [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }],
+    // Helper Pythons run Bakta's process pools (sORF overlap filter): they need
+    // what bakta.features.s_orf imports (Biopython, pyhmmer).
+    helperSetup: `
+sys.path[:0] = ["/opt/bakta"]
+import types
+psutil = types.ModuleType("psutil")  # pyhmmer asks it for the CPU count (as in bakta-worker.js)
+psutil.cpu_count = lambda logical=True: 1
+sys.modules["psutil"] = psutil
+import js, pyodide_js
+from pyodide.http import pyfetch
+_root = str(js.bioRoot)
+_wheels = await (await pyfetch(_root + "vendor/bakta/wheels.json")).json()
+await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w for w in _wheels if w.startswith("pyhmmer")])
+`,
   },
   // Bakta's light database v6.0 (Zenodo 10.5281/zenodo.14916843), kept in the
   // browser's storage. Installed from the unpacked db-light folder, or from a

@@ -87,6 +87,10 @@ else
     # Relink the Node build's objects as ES modules for the page's tool runner:
     # the toolkit's own link command for each program, with em++ and web flags.
     [ -f "$W.make.log" ] || die "build TARGET=node first"
+    # Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
+    emcc -O2 -pthread -sMEMORY64=1 -c "$HERE/../common/stdio-buffers.c" -o "$SHIM/blast-stdio.o"
+    rm -f "$SHIM/libblaststdio.a"; emar rcs "$SHIM/libblaststdio.a" "$SHIM/blast-stdio.o"
+    STDIO_LINK="$SHIM/libblaststdio.a -Wl,-u,bio_stdio_buffers,--wrap=fopen,--wrap=fdopen,--wrap=fclose"
     for t in blastn blastp; do
         line="$(grep -E "emxx-exec .* -o $t\$" "$W.make.log" | tail -1)"
         [ -n "$line" ] || die "no link command for $t in $W.make.log"
@@ -94,7 +98,7 @@ else
         say "relink $t"
         # shellcheck disable=SC2086
         args="${line#*emxx-exec}"; args="${args% -o $t}"
-        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" $STDIO_LINK -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
             -sINITIAL_MEMORY=256MB -sSTACK_SIZE=4MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 \
             -sPTHREAD_POOL_SIZE_STRICT=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web,worker -sMODULARIZE=1 \
             -sEXPORT_ES6=1 -sINVOKE_RUN=0 -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1 \

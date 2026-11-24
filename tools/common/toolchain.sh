@@ -38,7 +38,14 @@ else
     SHIM="$BUILD_ROOT/wasm-shim"
     mkdir -p "$SHIM/sys"; cp "$COMMON/"*.h "$SHIM/"; cp "$COMMON/sys/"*.h "$SHIM/sys/"
     OPT="-O2 -msimd128 -msse4.1 -pthread -sMEMORY64=1 $EH -I$SHIM"
-    LINK="-O3 -pthread -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 \
+    # 1 MB stdout buffer in every tool (see stdio-buffers.c)
+    STDIO_A="$SHIM/libbiostdio.a"
+    if [ ! "$STDIO_A" -nt "$COMMON/stdio-buffers.c" ]; then
+        emcc -O2 -pthread -sMEMORY64=1 -c "$COMMON/stdio-buffers.c" -o "$SHIM/stdio-buffers.o"
+        rm -f "$STDIO_A"; emar rcs "$STDIO_A" "$SHIM/stdio-buffers.o"
+    fi
+    STDIO_LINK="$STDIO_A -Wl,-u,bio_stdio_buffers,--wrap=fopen,--wrap=fdopen,--wrap=fclose"
+    LINK="-O3 $STDIO_LINK -pthread -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 \
           -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB \
           -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 \
           -sPTHREAD_POOL_SIZE_STRICT=0 -sUSE_ZLIB=1"

@@ -80,6 +80,9 @@ export function servePython(coordinator, { inputs, onLine, packages, setup }) {
     const m = e.data;
     if (m.type === "share") {
       shareFile(m.path, m.stamp, m.data);
+    } else if (m.type === "pmap-warm") {
+      // start helpers ahead of the first parallel stage (they load Pyodide meanwhile)
+      while (helpers.length < m.workers) spawn(m.env);
     } else if (m.type === "pmap") {
       try {
         const result = await pmap(m);

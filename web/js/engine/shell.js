@@ -3,6 +3,7 @@
 //
 // Supports what bioinformatics drivers use: quoting ('...', "...", \), $VAR and
 // ${VAR}, globs (* ? [..] in a path's last part), pipelines (|), lists (; && ||),
+// background jobs (& and wait, run concurrently),
 // redirections (< > >> 2> 2>> 2>&1 >&2 &>), and VAR=value prefixes. Commands
 // are built-ins (echo, cd, which, mkdir, rm, cp, mv, ln, cat, gzip/zcat, head,
 // touch, date, hostname, true/false, ...) working on the caller's filesystem,
@@ -73,7 +74,7 @@ function tokenize(line, env) {
   return toks;
 }
 
-// --- parser: list of { pipeline: [cmd], next: ";" | "&&" | "||" } -----------------------
+// --- parser: list of { pipeline: [cmd], next: ";" | "&&" | "||" | "&" } -----------------------
 function parse(toks) {
   const list = [];
   let pipeline = [];
@@ -101,7 +102,7 @@ function parse(toks) {
       endCmd();
     } else { // ; && || &
       endCmd();
-      if (pipeline.length) list.push({ pipeline, next: v === "&" ? ";" : v });
+      if (pipeline.length) list.push({ pipeline, next: v });
       pipeline = [];
     }
   }
@@ -422,19 +423,47 @@ export async function runShell(cmdline, ctx) {
   const stderr = [];
   let code = 0;
   let skip = false;
+  // Background jobs (cmd &): run concurrently, each a separate tool instance, as
+  // the processes of a real shell are; "wait" (and the end of the line) awaits them.
+  const jobs = [];
+  const runPipeline = async (pipeline) => {
+    let data = ctx.stdin || null;
+    let rc = 0;
+    const err = [];
+    for (let i = 0; i < pipeline.length; i++) {
+      const r = await runCommand(pipeline[i], data, state, ctx);
+      if (r.stderr.length) err.push(r.stderr);
+      data = r.stdout;
+      rc = r.code;
+    }
+    return { code: rc, stdout: data, stderr: err };
+  };
+  const collect = (r) => {
+    stderr.push(...r.stderr);
+    if (r.stdout && r.stdout.length) stdout.push(r.stdout);
+  };
+  const waitAll = async () => {
+    for (const r of await Promise.all(jobs.splice(0))) collect(r);
+  };
   for (const { pipeline, next } of list) {
+    const isWait = pipeline.length === 1 && pipeline[0].argv.length === 1 &&
+      pipeline[0].argv[0].value === "wait";
     if (!skip) {
-      let data = ctx.stdin || null;
-      for (let i = 0; i < pipeline.length; i++) {
-        const r = await runCommand(pipeline[i], data, state, ctx);
-        if (r.stderr.length) stderr.push(r.stderr);
-        data = r.stdout;
+      if (isWait) {
+        await waitAll();
+        code = 0;
+      } else if (next === "&") {
+        jobs.push(runPipeline(pipeline));
+        code = 0;
+      } else {
+        const r = await runPipeline(pipeline);
+        collect(r);
         code = r.code;
       }
-      if (data && data.length) stdout.push(data);
     }
     // && runs the next only on success, || only on failure
     skip = (next === "&&" && code !== 0) || (next === "||" && code === 0);
   }
+  await waitAll();
   return { code, stdout: concat(stdout), stderr: concat(stderr) };
 }

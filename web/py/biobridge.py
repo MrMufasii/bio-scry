@@ -421,6 +421,81 @@ class _InlineExecutor:
         return False
 
 
+class _PoolFuture:
+    """Future of a call batched by _PoolExecutor: waiting for it runs the batch."""
+
+    def __init__(self, executor):
+        import concurrent.futures as cf
+        self._executor = executor
+        self._f = cf.Future()
+
+    def result(self, timeout=None):
+        if not self._f.done():
+            self._executor._flush()
+        return self._f.result()
+
+    def exception(self, timeout=None):
+        if not self._f.done():
+            self._executor._flush()
+        return self._f.exception()
+
+    def done(self):
+        return self._f.done()
+
+    def add_done_callback(self, fn):
+        self._f.add_done_callback(lambda _f: fn(self))
+
+
+class _PoolExecutor(_InlineExecutor):
+    """concurrent.futures ProcessPoolExecutor: calls submitted together run in
+    the helper Pythons (one job per call, in parallel) once a result is needed
+    or the pool is closed; each call's function and arguments are pickled, as a
+    process pool does. Without helpers, or for a single call, they run here."""
+
+    def __init__(self, max_workers=None, *a, **k):
+        self._pending = []
+
+    def submit(self, fn, *args, **kwargs):
+        if _parallel_workers <= 1:
+            return _InlineExecutor.submit(self, fn, *args, **kwargs)
+        f = _PoolFuture(self)
+        self._pending.append((f, fn, args, kwargs))
+        return f
+
+    def map(self, fn, *iterables, timeout=None, chunksize=1):
+        futures = [self.submit(fn, *args) for args in zip(*iterables)]
+        return [f.result() for f in futures]
+
+    def _flush(self):
+        pending, self._pending = self._pending, []
+        if not pending:
+            return
+        if len(pending) == 1:
+            f, fn, args, kwargs = pending[0]
+            try:
+                f._f.set_result(fn(*args, **kwargs))
+            except BaseException as e:
+                f._f.set_exception(e)
+            return
+        ctx = _pickle.dumps([(fn, args, kwargs) for _, fn, args, kwargs in pending],
+                            protocol=_pickle.HIGHEST_PROTOCOL)
+        res = run_sync(js.bioParallelMap(_CALL_JOB, "", to_js(memoryview(ctx)),
+                                         len(pending), to_js([]), _parallel_workers))
+        for (f, *_), r in zip(pending, res):
+            ok, value = _pickle.loads(bytes(r.to_py()))
+            if ok:
+                f._f.set_result(value)
+            else:
+                f._f.set_exception(value)
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        self._flush()
+
+    def __exit__(self, *exc):
+        self._flush()
+        return False
+
+
 def _make_multiprocessing():
     mp = types.ModuleType("multiprocessing")
     mp.Process = _Process
@@ -447,7 +522,7 @@ def install():
     sys.modules["multiprocessing"] = mp
     sys.modules["multiprocessing.pool"] = pool
     import concurrent.futures as _cf
-    _cf.ProcessPoolExecutor = _InlineExecutor
+    _cf.ProcessPoolExecutor = _PoolExecutor
     _cf.ThreadPoolExecutor = _InlineExecutor  # Python cannot start threads in Pyodide
     import signal
     _orig_signal = signal.signal
@@ -563,10 +638,26 @@ class _OneChunk:
 _ctx_cache = {}
 
 
+_CALL_JOB = "__call__"  # a job that is one pickled call (see _PoolExecutor)
+
+
 def run_job(module, func, ctx_bytes, call_id, job_index):
-    """Helper side: run one region of a parallel stage, return pickled results."""
+    """Helper side: run one job of a parallel stage, return pickled results."""
     import importlib
     import os
+
+    if module == _CALL_JOB:
+        if call_id not in _ctx_cache:
+            _ctx_cache.clear()
+            raw = ctx_bytes.to_bytes() if hasattr(ctx_bytes, "to_bytes") else bytes(ctx_bytes)
+            _ctx_cache[call_id] = _pickle.loads(raw)
+        fn, args, kwargs = _ctx_cache[call_id][job_index]
+        try:
+            out = (True, fn(*args, **kwargs))
+        except Exception as e:
+            out = (False, e)
+        return _pickle.dumps(out, protocol=_pickle.HIGHEST_PROTOCOL)
+
     import flye.config.py_cfg as py_cfg
 
     if call_id not in _ctx_cache:

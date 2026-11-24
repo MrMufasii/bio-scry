@@ -156,6 +156,8 @@ function run(wf, root, files, values) {
   let pending = "";
   let flushQueued = false;
   function appendLog(text) {
+    // timestamped copy for timing runs (autorun-result "log")
+    if (globalThis.bioTimings) (globalThis.bioLog ||= []).push(((performance.now() / 1000) | 0) + " " + text);
     pending += text + "\n";
     if (!flushQueued) {
       flushQueued = true;
@@ -559,6 +561,8 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
       // wait until the form is ready (database check or install)
       for (let i = 0; i < 3000 && $("#run").disabled; i++) await new Promise((r) => setTimeout(r, 200));
       const t0 = Date.now();
+      globalThis.bioTimings = [];
+      globalThis.bioLog = [];
       $("#run").click();
       const timer = setInterval(async () => {
         if (document.body.dataset.running) return;
@@ -566,10 +570,19 @@ if (["localhost", "127.0.0.1"].includes(location.hostname)) {
         const lines = $("#log").textContent.split("\n")
           .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));
         const info = $("#results table")?.innerText || "";
+        // checksum of each .tsv/.tab result without # lines, to compare with native
+        const digests = {};
+        for (const a of document.querySelectorAll("a[download]")) {
+          if (!/\.(tsv|tab)$/.test(a.download)) continue;
+          const rows = (await (await fetch(a.href)).text()).split("\n").filter((l) => l && !l.startsWith("#"));
+          const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rows.join("\n")));
+          digests[a.download] = { rows: rows.length, sha256: [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("") };
+        }
         try {
           localStorage.setItem("autorun-result", JSON.stringify({
             seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3").textContent,
-            stages: lines, contigs: info,
+            stages: lines, contigs: info, tools: globalThis.bioTimings || [], digests,
+            log: (globalThis.bioLog || []).filter((l) => !/^\d+ \$ /.test(l)).slice(0, 400),
           }));
         } catch { /* storage unavailable */ }
       }, 1000);

@@ -69,8 +69,9 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-async function runBakta({ files, args, data }) {
+async function runBakta({ files, args, data, pythonWorkers }) {
   log("Loading Python (Pyodide) and Bakta…");
+  if (pythonWorkers > 1) self.postMessage({ type: "pmap-warm", workers: pythonWorkers, env: {} });
   const pyodide = await createPython(PACKAGES, log);
   const wheels = await fetch(ROOT + "vendor/bakta/wheels.json").then((r) => r.json());
   await pyodide.loadPackage([...PYODIDE_PACKAGES, ...wheels.map((w) => ROOT + "vendor/bakta/wheels/" + w)],
@@ -90,9 +91,13 @@ async function runBakta({ files, args, data }) {
   FS.mkdirTree("/work/tmp");
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  // Process pools (the sORF overlap filter) run in helper Pythons on the page.
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers);
 
   pyodide.globals.set("bakta_args", pyodide.toPy(args));
   pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+  pyodide.globals.set("python_workers", pythonWorkers || 1);
   const code = await pyodide.runPythonAsync(`
 import os, sys, types
 sys.path[:0] = ["/opt", "/opt/bakta"]
@@ -100,6 +105,7 @@ os.chdir("/work")
 import biobridge
 biobridge.register_tools(*tool_names)
 biobridge.install()
+biobridge.enable_parallel(python_workers)
 
 # pyhmmer asks psutil for the CPU count; Pyodide has no psutil.
 psutil = types.ModuleType("psutil")

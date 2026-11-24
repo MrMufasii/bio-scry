@@ -298,9 +298,68 @@ class ByteSink {
       if (line) this.onLine(line);
     }
   }
+  // A block at once (the fast path: see fastStdio).
+  pushBytes(chunk) {
+    const n = chunk.length;
+    if (this.len + n > this.buf.length) {
+      let size = this.buf.length * 2;
+      while (size < this.len + n) size *= 2;
+      const next = new Uint8Array(size);
+      next.set(this.buf.subarray(0, this.len));
+      this.buf = next;
+    }
+    this.buf.set(chunk, this.len);
+    const start = this.len;
+    this.len += n;
+    if (!this.onLine) return;
+    for (let i = start; i < this.len; i++) {
+      const c = this.buf[i];
+      if (c !== 10 && c !== 13) continue;
+      const line = new TextDecoder().decode(this.buf.subarray(this.lineStart, i));
+      this.lineStart = i + 1;
+      if (line) this.onLine(line);
+    }
+  }
   bytes() {
     return this.buf.slice(0, this.len);
   }
+}
+
+/** The same for stdin: whole blocks instead of one byte per call. */
+function fastStdin(FS, state) {
+  const stream = FS.getStream(0);
+  if (!stream || !stream.stream_ops) return;
+  stream.stream_ops = {
+    ...stream.stream_ops,
+    read(_stream, buffer, offset, length) {
+      const { stdin, si, rest, advance } = state();
+      const n = Math.min(length, rest);
+      if (n <= 0) return 0;
+      new Uint8Array(buffer.buffer, buffer.byteOffset + offset, n).set(stdin.subarray(si, si + n));
+      advance(n);
+      return n;
+    },
+  };
+}
+
+/**
+ * Emscripten hands a tool's stdout and stderr to the page one byte per call (the
+ * Module.stdout/stderr hooks). Tools that print millions of lines (samtools depth:
+ * 100 MB) spent most of their time there. This replaces the write of fds 1 and 2
+ * with one that takes the whole block written.
+ */
+function fastStdio(FS, fd, sinks) {
+  const stream = FS.getStream(fd);
+  if (!stream || !stream.stream_ops) return;
+  stream.stream_ops = {
+    ...stream.stream_ops,
+    write(_stream, buffer, offset, length) {
+      // buffer is a view of the tool's (shared) memory: copy the block out
+      const chunk = new Uint8Array(buffer.buffer, buffer.byteOffset + offset, length).slice();
+      for (const s of sinks) s.pushBytes(chunk);
+      return length;
+    },
+  };
 }
 
 /**
@@ -324,6 +383,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   if (def?.runner) { // a script: run its interpreter with the script path first
     return run(def.runner, [def.path, ...args], stdin, bundle, inputs, onStderrLine, env, opts);
   }
+  const t0 = performance.now();
   const { factory, compiled } = await load(name);
   const preloaded = await Promise.all((def?.preload || []).map(loadPackage));
   const out = new ByteSink(opts.liveStdout ? onStderrLine : null);
@@ -363,6 +423,12 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     },
   });
   const FS = mod.FS;
+  fastStdio(FS, 1, [out, both]);
+  fastStdio(FS, 2, [err, both]);
+  fastStdin(FS, () => {
+    const rest = stdin ? stdin.length - si : 0;
+    return { stdin, si, rest, advance: (n) => { si += n; } };
+  });
   // Packages (read-only, shared by reference between instances).
   const fromPackages = new Set();
   for (const entries of preloaded) {
@@ -415,6 +481,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     FS.chdir(opts.cwd);
   }
 
+  const tReady = performance.now();
   let code;
   try {
     // JSPI builds (Perl) return a promise from main; a rejection is an exit or a crash
@@ -433,6 +500,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     else throw e;
   }
 
+  const tDone = performance.now();
   const changed = [];
   const seen = new Set(); // bundle dirs can nest
   for (const d of bundle?.dirs || []) {
@@ -454,6 +522,12 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
       changed.push([f, data.length >= LARGE_OUTPUT ? null : data.slice(), key]);
     }
   }
+  const t = (a, b) => ((b - a) / 1000).toFixed(2);
+  // Per-tool timing for performance work: setup (instantiate + files in), run, files out.
+  const timing = `${name} ${args.slice(0, 3).join(" ")} | setup ${t(t0, tReady)} s, ` +
+    `run ${t(tReady, tDone)} s, outputs ${t(tDone, performance.now())} s`;
+  console.debug("[timing] " + timing);
+  (globalThis.bioTimings ||= []).push(timing);
   return { code, stdout: out.bytes(), stderr: err.bytes(), combined: both.bytes(), changed };
 }
 

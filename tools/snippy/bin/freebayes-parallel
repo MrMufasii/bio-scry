@@ -3,8 +3,8 @@
 # parallel: runs "freebayes ARGS --region R" for each region in the regions
 # file, in file order (what `parallel -k` guarantees), and pipes the
 # concatenated output through vcffirstheader | vcfstreamsort -w 1000 | vcfuniq,
-# exactly like the original script. ncpus is accepted for compatibility; the
-# host may run regions concurrently.
+# exactly like the original script. Regions run ncpus at a time as background
+# jobs (cmd > file &, then wait), each into its own file, joined in order.
 use strict;
 use warnings;
 if (@ARGV < 3) {
@@ -17,9 +17,22 @@ chomp(my @regions = grep { /\S/ } <$rf>);
 close $rf;
 # GNU parallel passes the command line to the shell unquoted: keep that
 my $command = join(' ', 'freebayes', @args);
+$ncpus = 1 unless $ncpus =~ /^\d+$/ && $ncpus > 0;
+my $tmp = "freebayes-parallel.$$";
+mkdir $tmp or die "freebayes-parallel: cannot create $tmp: $!\n";
+my @parts = map { "$tmp/$_.vcf" } 0 .. $#regions;
+for (my $i = 0; $i < @regions; $i += $ncpus) {
+    my $last = $i + $ncpus - 1;
+    $last = $#regions if $last > $#regions;
+    system(join(' ', map { "$command --region $regions[$_] > $parts[$_] &" } $i .. $last) . ' wait');
+}
 open(my $out, '|-', 'vcffirstheader | vcfstreamsort -w 1000 | vcfuniq')
     or die "freebayes-parallel: cannot start the merge pipeline: $!\n";
-for my $r (@regions) {
-    print {$out} scalar qx{$command --region $r};
+for my $part (@parts) {
+    open(my $in, '<', $part) or die "freebayes-parallel: no output for a region ($part): $!\n";
+    print {$out} $_ while <$in>;
+    close $in;
+    unlink $part;
 }
 close $out;
+rmdir $tmp;
