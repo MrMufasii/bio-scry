@@ -22,7 +22,11 @@ over directly to WebAssembly.
 | **SPAdes 4.3.0-dev** (hammer + core, OpenMP) | ✅ full pipeline runs in the web app | ✅ same contigs as native on real Illumina data | planned |
 | **Bakta 1.12.0** (light DB v6.0; pyrodigal, pyhmmer, Infernal, DIAMOND, Aragorn, PILER-CR, tRNAscan-SE 2.0.12, BLAST+ 2.17.0, AMRFinderPlus 4.2.7) | ✅ full annotation runs in the web app (nothing skipped) | ✅ identical to native on E. coli K-12 (all 4,753 features) | planned |
 | **Snippy 4.6.0** (bwa 0.7.18, samtools/bcftools/htslib 1.25, freebayes 1.3.10, vt, seqtk; Perl 5.40.2) | ✅ runs in the web app | ✅ identical to native (all 292 variants) | planned |
-| QC, typing, phylogeny | planned | | |
+| **Read QC**: fastp 1.4.0, Filtlong 0.3.1 | ✅ runs in the web app | ✅ identical to native (cleaned reads, fastp report) | planned |
+| **Raven 1.8.3** (fast long-read assembly, Racon polishing) | ✅ runs in the web app | ✅ identical FASTA and GFA on real nanopore data | planned |
+| **mlst 2.35.0** (PubMLST, December 2025; BLAST+ 2.17.0) | ✅ runs in the web app | ✅ identical calls on 5 species | planned |
+| **Core-genome tree**: Snippy + snippy-core, snp-sites 2.5.1, snp-dists 1.2.0, FastTree 2.2.0 | ✅ runs in the web app | ✅ identical alignment, distances and tree | planned |
+| MOB-suite, Kleborate, IQ-TREE, Gubbins, Panaroo | planned | | |
 
 **Speed** (E. coli K-12, 8 threads, M-series Mac; browser = a normal Chrome tab, after the
 one-time downloads):
@@ -33,6 +37,12 @@ one-time downloads):
 | SPAdes (same reads) | 1 min 45 s | **1 min 57 s** | 1.1× |
 | Bakta (full annotation, light DB) | ~1 min 40 s | **2 min 0 s** | 1.2× |
 | Flye (46,733 nanopore reads, 128 Mb) | 1 min 8 s | **1 min 44 s** | 1.5× |
+| Raven (same reads) | 29 s | **30 s** | 1.0× |
+| fastp (MiSeq pairs) / Filtlong (nanopore reads) | 1.4 s / 2 s | **1.7 s / 3.2 s** | 1.2× / 1.6× |
+| mlst (5 genomes) | 6 s | **10 s** | 1.7× |
+| Core-genome tree (6 E. coli assemblies vs MG1655) | ~55 s | **1 min 26 s** ¹ | ~1.6× |
+
+¹ measured in the app's preview pane on a heavily loaded machine; to be re-timed.
 
 The C++ stages run at about native speed; what remains is mostly Python running in
 Pyodide (parts of Bakta), which is about twice as slow as native CPython. Flye's
@@ -218,6 +228,33 @@ JSPI.
 - Node's stdin decoded input as UTF-8 and pretended to be seekable, corrupting BAM
   streams in pipes (validation builds: `tools/common/node-stdin.js`).
 
+### QC, typing, Raven and phylogeny (added November 2026)
+
+Each tool is built twice from the same sources, natively and as WebAssembly, and the
+outputs are compared byte for byte (`tools/{qc,typing,raven,phylo}/test-node.sh`):
+
+- **fastp** on the MiSeq pairs: cleaned reads and the JSON report are identical.
+  ISA-L is built without its assembly kernels on both sides. `--detect_adapter_for_pe`
+  is an opt-in, because it adds about 25 s natively as well. Pairs are trimmed by
+  overlap without it.
+- **Filtlong** on the nanopore set (keep 90 %, ≥ 1 kb): identical output.
+- **Raven** on the nanopore set: identical FASTA and GFA (9 contigs, 4.70 Mb). spoa
+  runs its SSE4.1 engine through SIMDe on both sides. Native arm64 would otherwise use
+  the scalar engine.
+- **mlst** on MG1655, PAO1, LT2, NCTC 8325 and HS11286: identical calls. mlst picks
+  between equal-scoring schemes in Perl hash order, which changes from run to run.
+  HS11286 scores 100 as both *klebsiella* ST11 and *ecoli_achtman_4* ST14464. A
+  one-line patch sorts the schemes so the choice is reproducible, and the app shows
+  the tie.
+- **Core-genome tree** on six genomes simulated from MG1655 on a known tree:
+  snippy-core's alignments, snp-dists' matrix and FastTree's tree are identical, and
+  FastTree recovers the true topology. Two fixes were needed:
+  - snp-dists 1.2.0 printed rows from its OpenMP threads, which scrambled the matrix
+    with `-j` > 1, natively too. It is patched to print in order.
+  - FastTree and snp-dists are built with `-ffp-contract=off`. Native arm64 fused
+    multiply-adds, which WebAssembly can't, and that changed branch lengths in the
+    last digits.
+
 ### Performance fixes found on real data
 
 Found by timing every tool a workflow runs, in the browser and natively (timing runs
@@ -284,7 +321,8 @@ web/                          the web app (static files)
   js/engine/py-helper-worker.js a helper Python running single jobs
   js/engine/selftest-worker.js  diagnostics (nested workers, isolation)
   bench.html                    polisher speed benchmark (development)
-  js/workflows/                 workflow definitions (Flye now; others listed as planned)
+  js/workflows/                 workflow definitions (one file per workflow)
+  js/lib/tree.js                Newick parsing, midpoint rooting, phylogram (SVG)
   py/biobridge.py               subprocess/multiprocessing shims for Python drivers
   vendor/                       staged build outputs (git-ignored)
 tools/flye/
@@ -295,6 +333,10 @@ tools/flye/
   patches/flye-low-memory-kmer-counter.patch   runtime low-memory switch
   patches/flye-buffered-polisher-output.patch  no per-bubble flush in the polisher
   shim/                         POSIX header shims (execinfo.h, regex.h)
+tools/qc/                     fastp, Filtlong, readstats (ours: read stats for the QC screens)
+tools/raven/                  Raven + compat.h for Emscripten's libc++
+tools/phylo/                  snp-sites, snp-dists (ordered-output patch), FastTree
+tools/typing/                 mlst package for the browser (Perl modules, database subset)
 tools/web/
   stage.sh                      copy builds, Pyodide and example data into web/vendor
   serve.mjs                     local server with the required isolation headers
@@ -326,6 +368,11 @@ TARGET=web tools/blast/build.sh       # relink blastn/blastp for the browser
 tools/amrfinder/make-db.sh            # current AMRFinderPlus database
 TARGET=node tools/amrfinder/build.sh && tools/amrfinder/test-node.sh <proteins.faa>
 TARGET=web tools/amrfinder/build.sh
+TARGET=web tools/qc/build.sh          # fastp, Filtlong, readstats (TARGET=native|node to test)
+TARGET=web tools/raven/build.sh
+TARGET=web tools/phylo/build.sh       # snp-sites, snp-dists, FastTree
+tools/typing/build.sh                 # mlst package (Perl + PubMLST db) for the browser
+# each tools/<x>/test-node.sh compares the WebAssembly build with native
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
 ```
@@ -380,17 +427,19 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 3. ✅ Speed: Snippy as fast as native, SPAdes 1.1× and Bakta 1.2× of native, Flye 1.5×
    (real E. coli data, normal Chrome tab).
    Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
-4. Read QC: fastp, Filtlong, chopper, Porechop_ABI, sourmash.
+4. Read QC: ✅ fastp and Filtlong (identical to native). Next: chopper, Porechop_ABI, sourmash.
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta
-   modes; `--careful` needs the mismatch corrector, not built yet), Raven, Polypolish,
-   pypolca, dnaapler.
+   modes; `--careful` needs the mismatch corrector, not built yet), ✅ Raven.
+   Next: Polypolish, pypolca, dnaapler.
 6. Annotation and typing: ✅ Bakta with the light database, every feature type
-   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). Next: mlst, MOB-suite,
+   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). ✅ mlst. Next: MOB-suite,
    Kleborate. Full database later.
 7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
-   Next: snpEff annotation (Java), minimap2 for long reads, snippy-core alignment.
-8. Phylogeny: snp-dists, FastTree, IQ-TREE 2, Gubbins, Panaroo.
-9. Viewers: igv.js, Open Vector Editor, tree viewer, combined report.
+   ✅ snippy-core alignment (in the core-genome tree workflow).
+   Next: snpEff annotation (Java), minimap2 for long reads.
+8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.
+9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). Next: igv.js,
+   Open Vector Editor, combined report.
 10. Universal native builds (Cosmopolitan) and website hand-off to them.
 
 Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
@@ -402,7 +451,10 @@ and htslib are MIT/BSD; SPAdes is GPL-2.0; Bakta is GPL-3.0; HMMER, Infernal and
 are BSD; DIAMOND is GPL-3.0; pyhmmer is MIT; pyrodigal is GPL-3.0; tRNAscan-SE is
 GPL-3.0; BLAST+ and AMRFinderPlus are public domain (US government works); Perl is
 GPL/Artistic; Snippy is GPL-2.0; bwa is GPL-3.0; freebayes and vt are MIT; SQLite is
-public domain (see each project).
+public domain; fastp is MIT, ISA-L BSD-3, libdeflate MIT, Highway Apache-2.0/BSD-3;
+Filtlong is GPL-3.0; Raven, Racon and spoa are MIT; mlst is GPL-2.0 and its
+PubMLST data are under PubMLST's terms; snp-sites and snp-dists are GPL-3.0,
+FastTree is GPL-2.0 or later (see each project).
 Bakta's database has its own terms (Zenodo record 10.5281/zenodo.14916843) and its
 component databases' licences apply to any mirror. Translated or ported code is a derivative work and keeps the
 original licence and attribution.
