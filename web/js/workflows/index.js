@@ -8,10 +8,12 @@ import { snippy } from "./snippy.js";
 import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
 import { typing } from "./typing.js";
+import { raven } from "./raven.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
+  raven,
   spades,
   bakta,
   typing,

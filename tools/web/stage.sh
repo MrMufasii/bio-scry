@@ -35,10 +35,11 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/phylo/FastTree.wasm" ] || { echo "build first: TARGET=web tools/phylo/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/typing/mlst.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,pyodide,examples}
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
-    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing"
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing" "$VENDOR/raven"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -169,6 +170,8 @@ EOF
 cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDOR/phylo/"
 # Read QC: fastp, Filtlong, readstats
 cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
+# Raven
+cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
 # Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
 

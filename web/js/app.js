@@ -422,31 +422,33 @@ async function showResults(wf, root, outputs, ok) {
     stat("N50", formatBp(s.n50)),
     stat("Largest", formatBp(s.largest)),
     shapes ? stat("Circular", [s.circular, ""]) : "",
-    stat(wf.coverageLabel || "Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
+    wf.coverage === false ? "" : stat(wf.coverageLabel || "Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
   ].join("");
 
   const table = $("#contig-table", root);
-  table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th><th class="num">Coverage</th>
+  const cov = wf.coverage !== false;
+  table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th>${cov ? '<th class="num">Coverage</th>' : ""}
     ${shapes ? '<th>Shape</th><th class="hide-sm">Repeat</th>' : ""}</tr></thead>`;
   const tbody = document.createElement("tbody");
   const SHOWN = 500; // a fragmented short-read assembly can have thousands of contigs
   for (const c of contigs.slice(0, SHOWN)) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td></td><td class="num"></td><td class="num"></td>` +
+    tr.innerHTML = `<td></td><td class="num"></td>` + (cov ? `<td class="num"></td>` : "") +
       (shapes ? `<td></td><td class="hide-sm"></td>` : "");
-    const td = tr.children;
+    const td = [...tr.children];
     td[0].textContent = c.name;
     td[1].textContent = c.length.toLocaleString();
-    td[2].textContent = (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×";
+    if (cov) td[2].textContent = (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×";
+    const k = cov ? 3 : 2;
     if (shapes) {
-      td[3].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
-      td[4].textContent = c.repeat ? "yes" : "";
+      td[k].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
+      td[k + 1].textContent = c.repeat ? "yes" : "";
     }
     tbody.append(tr);
   }
   if (contigs.length > SHOWN) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="${shapes ? 5 : 3}" class="more"></td>`;
+    tr.innerHTML = `<td colspan="${(shapes ? 5 : 3) - (cov ? 0 : 1)}" class="more"></td>`;
     tr.firstChild.textContent = `…and ${(contigs.length - SHOWN).toLocaleString()} shorter contigs (all are in the download)`;
     tbody.append(tr);
   }
