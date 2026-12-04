@@ -430,16 +430,16 @@
     <section class="wf-head">
       <p class="eyebrow">Read QC</p>
       <h2>Check and clean your reads</h2>
-      <p class="lede">Short reads go through fastp (adapter and quality trimming, with its full report); long reads through Filtlong (drops short and low-quality reads, keeping the best). Statistics before and after are shown here. Nothing is uploaded.</p>
+      <p class="lede">Short reads go through fastp (adapter and quality trimming, with its full report); long reads through Filtlong or chopper (drops short and low-quality reads). The species check finds which GTDB species the reads (or an assembly) come from and flags a second species. Statistics before and after are shown here. Nothing is uploaded.</p>
     </section>
 
     <form id="qc-form" class="panel inputs" autocomplete="off">
       <div class="field reads">
         <span class="label">Reads</span>
         <label class="drop" id="drop">
-          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz" multiple>
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fa,.fna,.fasta.gz,.fa.gz,.fna.gz" multiple>
           <span class="drop-icon" aria-hidden="true">⇣</span>
-          <span class="drop-text"><strong>Drop one sample's reads</strong> or click to choose<br><small>FASTQ, gzipped or not: one file, or an R1/R2 pair</small></span>
+          <span class="drop-text"><strong>Drop one sample's reads</strong> or click to choose<br><small>FASTQ, gzipped or not: one file, or an R1/R2 pair. An assembly (FASTA) gets the species check only.</small></span>
         </label>
         <div class="picked" id="picked" hidden></div>
       </div>
@@ -452,6 +452,16 @@
           <option value="long">Long reads (Nanopore, PacBio): Filtlong</option>
         </select>
       </div>
+
+      <div class="field">
+        <label class="label" for="long-filter">Long-read filter</label>
+        <select id="long-filter">
+          <option value="filtlong">Filtlong: keep the best reads</option>
+          <option value="chopper">chopper: minimum quality and length</option>
+        </select>
+      </div>
+
+      <label class="check"><input type="checkbox" id="species" checked> Identify the species and check for contamination (k-mer search of GTDB genomes, as <code>sourmash gather</code>)</label>
 
       <div class="field">
         <label class="label" for="threads">Threads</label>
@@ -470,6 +480,10 @@
         <input id="keep-percent" type="number" min="1" max="100" value="90">
         <label class="label" for="target-bases">Long reads: keep at most this many megabases <small>(empty = no limit; e.g. 500 for ~100× of a 5 Mb genome)</small></label>
         <input id="target-bases" type="number" min="1" max="1000000">
+        <label class="label" for="min-q-long">Long reads, chopper: minimum mean read quality (Phred)</label>
+        <input id="min-q-long" type="number" min="0" max="60" step="any" value="10">
+        <label class="label" for="contam-pct">Species check: flag another genus above this share of the identified k-mers (%)</label>
+        <input id="contam-pct" type="number" min="0.1" max="50" step="any" value="5">
       </details>
 
       <div class="actions">
@@ -477,6 +491,23 @@
         <span class="hint" id="run-hint"></span>
       </div>
     </form>
+
+    <section class="panel data" id="species-db">
+      <div class="data-head">
+        <span class="label">Species check database</span>
+        <strong>GTDB R214 representative genomes</strong>
+      </div>
+      <p class="data-state" id="species-db-state">Checking…</p>
+      <progress id="species-db-progress" hidden></progress>
+      <div class="data-actions">
+        <button type="button" class="secondary" id="species-db-download" hidden>Download into this browser (191 MB)</button>
+        <label class="secondary file-button">Use a downloaded .fgdb file…
+          <input type="file" id="species-db-file" accept=".fgdb" hidden>
+        </label>
+        <button type="button" class="link" id="species-db-remove" hidden>Remove from this browser</button>
+      </div>
+      <p class="data-help">85,205 genomes (sourmash's <code>gtdb-rs214-reps.k31</code> database, k=31, one hash per 10,000 k-mers), converted with <code>tools/qc/make-gtdb-db.py</code>. Without it, QC runs without the species check.</p>
+    </section>
 
     <section class="panel progress" id="progress" hidden>
       <div class="progress-head">
@@ -496,6 +527,12 @@
         <p class="verdict" id="verdict"></p>
       </div>
       <dl class="stats" id="stats"></dl>
+      <div id="qc-species" hidden>
+        <h4>Species</h4>
+        <p class="verdict" id="qc-species-verdict"></p>
+        <div class="table-wrap"><table class="contigs" id="qc-species-table"></table></div>
+        <p class="data-help" id="qc-species-note"></p>
+      </div>
       <figure class="tree-figure">
         <svg id="qc-chart" role="img" aria-label="Read quality chart"></svg>
         <figcaption id="qc-chart-cap"></figcaption>

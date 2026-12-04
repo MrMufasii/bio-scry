@@ -86,6 +86,7 @@ function setupForm(wf, root) {
         : files.length ? "" : (wf.addHint || "Add reads to start");
   }
   if (wf.data) setupData(wf, root, (ready) => { dataReady = ready; refresh(); });
+  wf.setup?.(root); // workflow-specific controls (e.g. an optional database)
 
   fileInput.addEventListener("change", () => setFiles(fileInput.files));
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });

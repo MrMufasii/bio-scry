@@ -7,6 +7,12 @@
 #                    ISA-L 2.32.1 igzip, libdeflate 1.24, Highway 1.3.0)
 #   Filtlong 0.3.1   long-read filtering by length and quality
 #   readstats        read counts, lengths, GC and quality for the QC screens (ours)
+#   fracgather       species identification / contamination check: sourmash's sketch
+#                    and gather in C (ours; database from make-gtdb-db.py)
+#   chopper 0.15.0   long-read quality/length filter (Rust; minimap2 inside). WebAssembly
+#                    through Rust's wasm32-unknown-emscripten target, without threads
+#                    (stable Rust's prebuilt std has no atomics), so it runs -t 1,
+#                    which is chopper's sequential and order-preserving path.
 #
 # ISA-L is built without its assembly kernels (arch=noarch) on both sides, so the
 # native reference runs the same C code as the browser.
@@ -22,7 +28,7 @@ DL="$BUILD_ROOT/dl"
 SRC="$BUILD_ROOT/src/qc"
 WORK="$BUILD_ROOT/build-qc-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/qc"; else OUT="$BUILD_ROOT/dist-$TARGET/qc"; fi
-TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats)
+TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper)
 NAME=qc
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
@@ -106,6 +112,49 @@ build_readstats() {
     # shellcheck disable=SC2086
     $CC $OPT -O2 -Wall "$HERE/readstats.c" -o "$O/readstats$EXE" $LINK -lz
     install_bin "$O/readstats$EXE" readstats
+}
+
+build_fracgather() {
+    local O="$WORK/fracgather"; mkdir -p "$O"
+    # shellcheck disable=SC2086
+    $CC $OPT -O2 -Wall -ffp-contract=off "$HERE/fracgather.c" -o "$O/fracgather$EXE" $LINK -lz -lm
+    install_bin "$O/fracgather$EXE" fracgather
+}
+
+build_chopper() {
+    fetch https://github.com/wdecoster/chopper/archive/refs/tags/v0.15.0.tar.gz chopper-0.15.0.tar.gz
+    unpack chopper-0.15.0.tar.gz chopper
+    command -v cargo >/dev/null || die "cargo not found (Rust: https://rustup.rs)"
+    local O="$WORK/chopper"; mkdir -p "$O"
+    if [ "$TARGET" = native ]; then
+        (cd "$SRC/chopper" && CARGO_TARGET_DIR="$O" cargo build --release --locked -j "$JOBS") > "$O/build.log" 2>&1 \
+            || { tail -20 "$O/build.log"; die "chopper failed"; }
+        install_bin "$O/release/chopper" chopper
+        return
+    fi
+    rustup target list --installed | grep -qx wasm32-unknown-emscripten \
+        || die "missing Rust target: rustup target add wasm32-unknown-emscripten"
+    # minimap2-sys (chopper's contaminant filter) compiles minimap2's SSE alignment
+    # kernels only for x86_64 and arm; here they go through WebAssembly SIMD.
+    local mm2; mm2=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/minimap2-sys-0.1.30*/minimap2 2>/dev/null | head -1)
+    if [ -z "$mm2" ]; then
+        (cd "$SRC/chopper" && cargo fetch --locked) > "$O/fetch.log" 2>&1 || die "cargo fetch failed"
+        mm2=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/minimap2-sys-0.1.30*/minimap2 | head -1)
+    fi
+    for f in extz2 extd2 exts2; do emcc -O2 -msimd128 -msse4.1 -I"$mm2" -c "$mm2/ksw2_${f}_sse.c" -o "$O/ksw2_$f.o"; done
+    rm -f "$O/libksw2sse.a"; emar rcs "$O/libksw2sse.a" "$O"/ksw2_*.o
+    # 32-bit WebAssembly (Rust has no 64-bit Emscripten target), no pthreads.
+    local env="-sENVIRONMENT=node -sNODERAWFS=1"
+    [ "$TARGET" = web ] && env="-sENVIRONMENT=web,worker -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
+        -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1"
+    local rf="-C target-feature=+simd128 -C link-arg=$O/libksw2sse.a" a
+    for a in -O3 -sUSE_ZLIB=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=8MB -sEXIT_RUNTIME=1 $env; do
+        rf="$rf -C link-arg=$a"
+    done
+    (cd "$SRC/chopper" && CFLAGS_wasm32_unknown_emscripten="-O2 -msimd128 -msse4.1" RUSTFLAGS="$rf" \
+        CARGO_TARGET_DIR="$O" cargo build --release --locked -j "$JOBS" --target wasm32-unknown-emscripten) \
+        > "$O/build.log" 2>&1 || { tail -20 "$O/build.log"; die "chopper failed"; }
+    install_bin "$O/wasm32-unknown-emscripten/release/chopper.js" chopper
 }
 
 for t in "${TOOLS[@]}"; do
