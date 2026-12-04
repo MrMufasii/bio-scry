@@ -1,0 +1,21 @@
+--- a/src/main.rs	2026-12-04 10:42:13
++++ b/src/main.rs	2026-12-04 10:42:13
+@@ -219,10 +219,14 @@
+ fn main() -> Result<(), Box<dyn Error>> {
+     let args = Cli::parse();
+ 
+-    rayon::ThreadPoolBuilder::new()
+-        .num_threads(args.threads)
+-        .build_global()
+-        .expect("Error: Unable to build threadpool");
++    // One thread filters sequentially and needs no pool (WebAssembly builds
++    // without threads cannot start one).
++    if args.threads > 1 {
++        rayon::ThreadPoolBuilder::new()
++            .num_threads(args.threads)
++            .build_global()
++            .expect("Error: Unable to build threadpool");
++    }
+ 
+     let input = Input::detect(file_reader(args.input.as_ref())?)?;
+     filter(input, args);
