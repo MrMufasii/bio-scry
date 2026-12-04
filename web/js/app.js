@@ -605,7 +605,7 @@ globalThis.bioOpenWith = (id, files, settings = {}) => {
 };
 
 addEventListener("beforeunload", (e) => {
-  if (project.samples.length || currentStep()) e.preventDefault();
+  if (currentStep()) e.preventDefault(); // (finished work is kept; a run in progress is not)
 });
 
 show(true);
