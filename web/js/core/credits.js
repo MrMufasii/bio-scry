@@ -240,6 +240,41 @@ export const CREDITS = [
     cite: [REF.unicycler, { ...REF.miniasm, note: "minimap and miniasm, bundled in Unicycler." }],
   },
 
+  {
+    group: "Assembly",
+    name: "RagTag",
+    version: "2.1.0",
+    role: "Reference-guided assembly, from contigs: orders and orients a draft assembly along a reference (scaffold), optionally breaking misjoins first (correct).",
+    licence: "MIT",
+    source: "https://github.com/malonge/RagTag",
+    modified: false,
+    changes: "Unmodified; runs in Pyodide with a small pure-Python stand-in for pysam's FastaFile (tools/refasm/py/pysam).",
+    bundled: ["intervaltree 3.2.1 (Apache-2.0)", "sortedcontainers 2.4.0 (Apache-2.0)"],
+    cite: [{ text: "Alonge M, Lebeigle L, Kirsche M, et al. (2022). Automated assembly scaffolding using RagTag elevates a new tomato system for high-throughput genome editing. Genome Biology 23:258.", doi: "10.1186/s13059-022-02823-7" }],
+  },
+  {
+    group: "Assembly",
+    name: "minimap2 (reference-guided assembly)",
+    version: "2.30",
+    role: "Maps long reads, and draft contigs, to the reference genome.",
+    licence: "MIT",
+    source: "https://github.com/lh3/minimap2",
+    modified: false,
+    cite: [{ text: "Li H (2018). Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics 34(18):3094-3100.", doi: "10.1093/bioinformatics/bty191" },
+      { text: "Li H (2021). New strategies to improve minimap2 alignment accuracy. Bioinformatics 37(23):4572-4574.", doi: "10.1093/bioinformatics/btab705" }],
+  },
+  {
+    group: "Assembly",
+    name: "samtools consensus (reference-guided assembly)",
+    version: "1.25",
+    role: "Reference-guided assembly, from reads: sorts the mapped reads and writes the consensus genome; short reads are mapped with BWA (listed under variant calling).",
+    licence: "MIT",
+    source: "https://github.com/samtools/samtools",
+    modified: false,
+    cite: [{ text: "Danecek P, Bonfield JK, Liddle J, et al. (2021). Twelve years of SAMtools and BCFtools. GigaScience 10(2):giab008.", doi: "10.1093/gigascience/giab008" },
+      { text: "Bonfield JK, Marshall J, Danecek P, et al. (2021). HTSlib: C library for reading/writing high-throughput sequencing data. GigaScience 10(2):giab007.", doi: "10.1093/gigascience/giab007" }],
+  },
+
   // ---------------------------------------------------------------- Polishing
   {
     group: "Polishing",

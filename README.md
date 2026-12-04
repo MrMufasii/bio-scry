@@ -432,6 +432,26 @@ over 512 MB (usually reads) are not kept: the sample keeps its assembly and resu
 asks for the reads again before a read step can be re-run. Runs on the Tools pages are
 not kept. A running step has a Stop button; stopping it also stops its pipeline.
 
+### Reference-guided assembly
+
+`ref-asm` (Tools > Assembly) builds a genome along a reference in two ways, chosen from
+the files: a consensus from reads (minimap2 2.30 for long reads or bwa mem 0.7.18 for
+short reads, then samtools 1.25 `consensus`), or scaffolds from a draft assembly (RagTag
+2.1.0, unmodified, in Pyodide with a small pure-Python stand-in for pysam's `FastaFile`).
+
+- Consensus: positions below the minimum depth (10 for Illumina, 5 for long reads) are N;
+  indels are applied by default; mixed positions are N or IUPAC codes. Outputs: FASTA,
+  sorted BAM + index, per-sequence and depth tables, the differences as TSV and BED.
+- Scaffolds: contigs are ordered and oriented, never edited (unless "correct" is ticked);
+  unplaced contigs are kept. Outputs: FASTA, AGP, placement and unplaced tables.
+- A consensus follows the reference: sequence absent from it and large rearrangements
+  are not recovered.
+- Build: `TARGET=native|node|web tools/refasm/build.sh`, then `tools/refasm/setup.sh`.
+  `tools/refasm/test-node.sh` compares both modes on real E. coli and K. pneumoniae data,
+  native vs Node WebAssembly, byte for byte (BAMs as SAM without `@PG`).
+- It is a tool on its own for now: samples do not yet carry a reference genome, so it is
+  not one of a sample's assembly methods.
+
 ## How the browser version works
 
 ```
