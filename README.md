@@ -28,7 +28,15 @@ over directly to WebAssembly.
 | **Raven 1.8.3** (fast long-read assembly, Racon polishing) | ✅ runs in the web app | ✅ identical FASTA and GFA on real nanopore data | planned |
 | **mlst 2.35.0** (PubMLST, December 2025; BLAST+ 2.17.0) | ✅ runs in the web app | ✅ identical calls on 5 species | planned |
 | **Core-genome tree**: Snippy + snippy-core, snp-sites 2.5.1, snp-dists 1.2.0, FastTree 2.2.0 | ✅ runs in the web app | ✅ identical alignment, distances and tree | planned |
-| MOB-suite, Kleborate, IQ-TREE, Gubbins, Panaroo | planned | | |
+| **Unicycler 0.5.1** (hybrid assembly; SPAdes, Racon 1.5.0, BLAST+) | ✅ runs in the web app | ✅ identical to native (`tools/unicycler/test-node.sh`) | planned |
+| **Reference-guided assembly**: minimap2 2.30 or bwa + samtools `consensus`; RagTag 2.1.0 scaffolding | ✅ runs in the web app, as a tool and as a sample's assembly method | ✅ identical to native, both modes (`tools/refasm/test-node.sh`) | planned |
+| **Polishing**: Polypolish 0.7.1, pypolca 0.5.0 | ✅ runs in the web app | compared with native by `tools/polish/test-node.sh` | planned |
+| **More read QC**: chopper 0.15.0, Porechop_ABI 0.5.0 (C++ driver), species check (fracgather: sourmash's method in C, GTDB sketches) | ✅ runs in the web app | ✅ Porechop_ABI: identical reads; the rest compared by `tools/qc/test-node.sh` | planned |
+| **Assembly quality**: CheckM 1.2.10 (Prodigal 2.6.3, HMMER, pplacer), QUAST's metrics re-implemented | ✅ runs in the web app | compared with native by `tools/checkm/test-node.sh` | planned |
+| **AMR and virulence**: AMRFinderPlus 4.2.7 with StxTyper, ABRicate 1.4.0 (CARD, ResFinder, PlasmidFinder, VFDB, ecoli_vf) | ✅ runs in the web app | compared with native by `tools/amr/test-node.sh` | planned |
+| **Plasmids**: MOB-suite 3.1.9 (mob_recon, mob_typer), Mash 2.3 | ✅ runs in the web app | compared with native by `tools/mobsuite/test-node.sh` | planned |
+| **Genome browser**: igv.js 3.8.10 with Primer3 2.6.1, in-silico PCR, motif and feature search, ORFs, restriction sites (REBASE), GC tracks, BLAST | ✅ in the web app | ✅ Primer3: 71 cases identical to native (`tools/primer3/test-node.sh`) | n/a |
+| Kleborate, dnaapler, IQ-TREE, Gubbins, Panaroo | planned | | |
 
 **Speed** (E. coli K-12, 8 threads, M-series Mac; browser = a normal Chrome tab, after the
 one-time downloads):
@@ -439,6 +447,8 @@ gene: sequence and translation (table 11), primer design and in-silico PCR, feat
 / protein motif search, ORFs, restriction maps and digests, GC content and skew tracks,
 BLAST against the reference, bookmarks, SVG/PNG export. Results are tables that navigate,
 tracks in the browser, and TSV/BED/FASTA downloads.
+On a wide window the open tool docks to the right of the genome view, so the view stays
+in place while you work; on a narrow one it sits above it.
 
 - Primers are picked and scored by Primer3 2.6.1 compiled to 32-bit WebAssembly; 71
   Boulder-IO inputs give byte-identical output to the native build
@@ -468,8 +478,9 @@ short reads, then samtools 1.25 `consensus`), or scaffolds from a draft assembly
 - Build: `TARGET=native|node|web tools/refasm/build.sh`, then `tools/refasm/setup.sh`.
   `tools/refasm/test-node.sh` compares both modes on real E. coli and K. pneumoniae data,
   native vs Node WebAssembly, byte for byte (BAMs as SAM without `@PG`).
-- It is a tool on its own for now: samples do not yet carry a reference genome, so it is
-  not one of a sample's assembly methods.
+- It is also one of a sample's assembly methods: pick "Reference-guided" on the sample,
+  add the reference genome when asked, and the consensus becomes the sample's assembly
+  for annotation, typing and the later steps. The reference is saved with the project.
 
 ## How the browser version works
 
@@ -520,35 +531,74 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
 3. ✅ Speed: Snippy as fast as native, SPAdes 1.1× and Bakta 1.2× of native, Flye 1.5×
    (real E. coli data, normal Chrome tab).
-   Next: assembly-graph (GFA) viewer; Firefox/Safari without JSPI.
-4. Read QC: ✅ fastp and Filtlong (identical to native). Next: chopper, Porechop_ABI, sourmash.
+   Next: Firefox/Safari without JSPI.
+4. Read QC: ✅ fastp and Filtlong (identical to native), ✅ chopper, Porechop_ABI and a
+   species check (sourmash's gather method, re-implemented in C).
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta
-   modes; `--careful` needs the mismatch corrector, not built yet), ✅ Raven.
-   Next: Polypolish, pypolca, dnaapler.
+   modes; `--careful` needs the mismatch corrector, not built yet), ✅ Raven,
+   ✅ Unicycler (hybrid), ✅ reference-guided assembly (consensus and RagTag scaffolding),
+   ✅ Polypolish and pypolca, ✅ CheckM and QUAST-style metrics. Next: dnaapler.
 6. Annotation and typing: ✅ Bakta with the light database, every feature type
-   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). ✅ mlst. Next: MOB-suite,
-   Kleborate. Full database later.
+   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). ✅ mlst. ✅ AMRFinderPlus with
+   StxTyper and ABRicate. ✅ MOB-suite plasmid reconstruction and typing. Next: Kleborate. Full database later.
 7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
 8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.
-9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). Next: igv.js,
-   Open Vector Editor, combined report.
+9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). ✅ igv.js genome
+   browser with its tool panel (primer design, in-silico PCR, search, ORFs, restriction
+   sites, GC tracks, BLAST) and an assembly-graph view. Next: Open Vector Editor,
+   combined report.
 10. Universal native builds (Cosmopolitan) and website hand-off to them.
 
 Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
 
 ## Licences
 
-Each tool keeps its upstream licence. Flye is BSD-3-Clause; minimap2 is MIT; samtools
-and htslib are MIT/BSD; SPAdes is GPL-2.0; Bakta is GPL-3.0; HMMER, Infernal and Easel
-are BSD; DIAMOND is GPL-3.0; pyhmmer is MIT; pyrodigal is GPL-3.0; tRNAscan-SE is
-GPL-3.0; BLAST+ and AMRFinderPlus are public domain (US government works); Perl is
-GPL/Artistic; Snippy is GPL-2.0; bwa is GPL-3.0; freebayes and vt are MIT; SQLite is
-public domain; fastp is MIT, ISA-L BSD-3, libdeflate MIT, Highway Apache-2.0/BSD-3;
-Filtlong is GPL-3.0; Raven, Racon and spoa are MIT; mlst is GPL-2.0 and its
-PubMLST data are under PubMLST's terms; snp-sites and snp-dists are GPL-3.0,
-FastTree is GPL-2.0 or later (see each project).
-Bakta's database has its own terms (Zenodo record 10.5281/zenodo.14916843) and its
-component databases' licences apply to any mirror. The app's fonts, IBM Plex Sans and IBM Plex Mono, are under the SIL Open Font License 1.1 (web/fonts/LICENSE-IBM-Plex.txt). Translated or ported code is a derivative work and keeps the
-original licence and attribution.
+Each tool keeps its upstream licence. The complete list (every program, library,
+database and font, with version, licence, source link and citation) is in
+`web/js/core/credits.js` and is shown in the app under Help > Licences and references.
+In short:
+
+- **GPL-2.0-only**: SPAdes, Snippy, mlst, ABRicate. **GPL-2.0-or-later**: FastTree,
+  Primer3.
+- **GPL-3.0** (only or or-later, see the list): Bakta, Unicycler, Polypolish, Filtlong,
+  Porechop_ABI, Pyrodigal, tRNAscan-SE, ARAGORN, DIAMOND, CheckM, pplacer, Prodigal, BWA,
+  samclip, any2fasta, SNP-sites, snp-dists, GSL, ETE 3.
+- **MIT**: minimap2, SAMtools, BCFtools (MIT or GPL), Raven, Racon, spoa, RagTag, pypolca,
+  fastp, chopper, PyHMMER, freebayes, vcflib, vt, seqtk, igv.js, mimalloc, libdeflate,
+  SIMDe, Cap'n Proto. HTSlib is MIT and BSD-3-Clause.
+- **BSD-3-Clause**: Flye, HMMER, Infernal and Easel, Mash, ISA-L, NumPy, pandas, DendroPy.
+  **Apache-2.0**: MOB-suite, Highway (or BSD-3). **Zlib**: zlib, zlib-ng. Zstandard is
+  BSD-3-Clause or GPL-2.0.
+- **Public domain** (US government works): BLAST+, AMRFinderPlus, StxTyper; also SQLite
+  and PILER-CR.
+- **Runtimes**: Pyodide (MPL-2.0), CPython (PSF-2.0), Perl and BioPerl (Artistic or GPL),
+  OCaml (LGPL-2.1 with linking exception), Emscripten (MIT or NCSA), libomp (Apache-2.0
+  with LLVM exception).
+- freebayes and vt are MIT but link GPL-2.0-or-later parts (Rmath, libdisorder), so those
+  builds are distributed under the GPL.
+- No code is taken from QUAST, sourmash or Bandage; their methods are re-implemented and
+  they are cited.
+
+Because GPL programs are shipped, the source of every build is in this repository
+(`tools/*/build.sh` and patches) and must stay available wherever the app is hosted.
+
+**Data have their own terms**, and some limit use or redistribution:
+
+- Bakta database (light, Zenodo 10.5281/zenodo.14916843): CC BY 4.0; its component
+  databases' licences apply to any mirror (UniProt CC BY 4.0, Rfam CC0, NCBI data
+  unrestricted; Pfam, ISfinder and DoriC terms still to be confirmed).
+- **Non-commercial only**: CARD (commercial use needs a licence from McMaster
+  University) and VFDB (CC BY-NC 4.0), which also covers ecoli_vf's sequences.
+- PubMLST schemes: PubMLST's terms; data submitted after 31 December 2024 are
+  non-commercial and may not be redistributed in significant part.
+- GTDB sketches: CC BY-SA 4.0. ResFinder: Apache-2.0. MOB-suite and CheckM data:
+  CC BY 4.0. REBASE: open database, to be cited and kept open. PlasmidFinder states no
+  licence.
+- Entries still marked "to be confirmed" on the licences page need an answer from the
+  upstream project before a public release.
+
+The app's fonts, IBM Plex Sans and IBM Plex Mono, are under the SIL Open Font License 1.1
+(web/fonts/LICENSE-IBM-Plex.txt). Translated or ported code is a derivative work and
+keeps the original licence and attribution.
