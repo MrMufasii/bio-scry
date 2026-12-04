@@ -31,7 +31,7 @@ over directly to WebAssembly.
 | **Reference-guided assembly**: minimap2 2.30 or bwa + samtools `consensus`; RagTag 2.1.0 scaffolding | ✅ runs in the web app, as a tool and as a sample's assembly method | ✅ identical to native, both modes (`tools/refasm/test-node.sh`) | planned |
 | **Polishing**: Polypolish 0.7.1, pypolca 0.5.0 | ✅ runs in the web app | compared with native by `tools/polish/test-node.sh` | planned |
 | **More read QC**: chopper 0.15.0, Porechop_ABI 0.5.0 (C++ driver), species check (fracgather: sourmash's method in C, GTDB sketches) | ✅ runs in the web app | ✅ Porechop_ABI: identical reads; the rest compared by `tools/qc/test-node.sh` | planned |
-| **Assembly quality**: CheckM 1.2.10 (Prodigal 2.6.3, HMMER, pplacer), QUAST's metrics re-implemented | ✅ runs in the web app | compared with native by `tools/checkm/test-node.sh` | planned |
+| **Assembly quality**: CheckM 1.2.10 (Prodigal 2.6.3, HMMER, pplacer), QUAST's metrics ported to JavaScript | ✅ runs in the web app | compared with native by `tools/checkm/test-node.sh` | planned |
 | **AMR and virulence**: AMRFinderPlus 4.2.7 with StxTyper, ABRicate 1.4.0 (CARD, ResFinder, PlasmidFinder, VFDB, ecoli_vf) | ✅ runs in the web app | compared with native by `tools/amr/test-node.sh` | planned |
 | **Plasmids**: MOB-suite 3.1.9 (mob_recon, mob_typer), Mash 2.3 | ✅ runs in the web app | compared with native by `tools/mobsuite/test-node.sh` | planned |
 | **Genome browser**: igv.js 3.8.10 with Primer3 2.6.1, in-silico PCR, motif and feature search, ORFs, restriction sites (REBASE), GC tracks, BLAST | ✅ in the web app | ✅ Primer3: 71 cases identical to native (`tools/primer3/test-node.sh`) | n/a |
@@ -575,7 +575,9 @@ In short:
   with LLVM exception).
 - freebayes and vt are MIT but link GPL-2.0-or-later parts (Rmath, libdisorder), so those
   builds are distributed under the GPL.
-- No code is taken from QUAST, sourmash or Bandage; their methods are re-implemented and
+- The QUAST metrics (`web/js/lib/quast.js`) are a JavaScript port of QUAST's own code and
+  stay GPL-2.0-only. No code is taken from sourmash or Bandage; their methods are
+  re-implemented and
   they are cited.
 
 Because GPL programs are shipped, the source of every build is in this repository
@@ -585,7 +587,8 @@ Because GPL programs are shipped, the source of every build is in this repositor
 
 - Bakta database (light, Zenodo 10.5281/zenodo.14916843): CC BY 4.0; its component
   databases' licences apply to any mirror (UniProt CC BY 4.0, Rfam CC0, NCBI data
-  unrestricted; Pfam, ISfinder and DoriC terms still to be confirmed).
+  unrestricted, Pfam and AntiFam CC0; DoriC states no licence and ISfinder's terms could
+  not be read). KEGG-derived data are not in the light database.
 - **Non-commercial only**: CARD (commercial use needs a licence from McMaster
   University) and VFDB (CC BY-NC 4.0), which also covers ecoli_vf's sequences. The app
   is free, which fits these terms; it labels the three databases where they are chosen
@@ -595,8 +598,11 @@ Because GPL programs are shipped, the source of every build is in this repositor
 - GTDB sketches: CC BY-SA 4.0. ResFinder: Apache-2.0. MOB-suite and CheckM data:
   CC BY 4.0. REBASE: open database, to be cited and kept open. PlasmidFinder states no
   licence.
-- Entries still marked "to be confirmed" on the licences page need an answer from the
-  upstream project before a public release.
+- Three entries are still marked "to be confirmed" on the licences page: ISfinder's
+  terms (its site could not be reached), whether ecoli_vf's VFDB-derived sequences may be
+  used commercially, and the Emscripten version, which must be recorded for each release.
+- DoriC and PlasmidFinder state no licence at all, so permission to redistribute them is
+  not in writing; ask their maintainers before hosting the databases publicly.
 
 The app's fonts, IBM Plex Sans and IBM Plex Mono, are under the SIL Open Font License 1.1
 (web/fonts/LICENSE-IBM-Plex.txt). Translated or ported code is a derivative work and
