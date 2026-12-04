@@ -5,10 +5,12 @@
 // a FASTA index built in one streaming pass (formats.js faidx), a BAM/CRAM index
 // made with the WebAssembly samtools when one is missing, and multi-record
 // GenBank (Bakta's .gbff) turned into FASTA + GFF3. A GFA opens in the assembly
-// graph panel (gfa-graph.js).
+// graph panel (gfa-graph.js). The tools for the region in view (sequence, primers,
+// search, ORFs, restriction sites, GC tracks, BLAST, bookmarks) are browser-tools.js.
 import { kindOf, findIndex, isGzip, gunzip, faidx, genbankToFastaGff } from "./formats.js";
 import { drawGraph } from "./gfa-graph.js";
 import { register as registerTool, run as runTool } from "../engine/tools.js";
+import { browserTools } from "./browser-tools.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const IGV_URL = new URL("../../vendor/igv/igv.esm.min.js", import.meta.url).href;
@@ -45,6 +47,9 @@ export const genomeBrowser = {
   /** The igv.js browser, once a reference is loaded (for scripting: .search("dnaK")). */
   get igv() { return state.browser; },
 
+  /** The tool panel (browser-tools.js): .target(), .scan(op, args), .goTo(region), .bookmarks. */
+  tools: browserTools,
+
   /** Load files into the browser (from the file picker or another workflow's results). */
   open(files) {
     state.busy = state.busy.then(() => load(Array.from(files))).catch((e) => status(String(e.message || e), true));
@@ -62,6 +67,7 @@ function setup(root) {
   $("#gb-clear", root).addEventListener("click", () => {
     state.busy = state.busy.then(reset);
   });
+  browserTools.setup(root, () => state.browser, { register: registerTool, run: runTool });
 }
 
 async function reset() {
@@ -69,6 +75,7 @@ async function reset() {
   state.browser = null;
   state.genome = null;
   state.loaded = [];
+  browserTools.reset();
   $("#gb-igv", state.el).replaceChildren();
   $("#gb-graph-panel", state.el).hidden = true;
   $("#gb-stage", state.el).hidden = true;
@@ -194,6 +201,7 @@ async function loadReference(file, fromGenbank, all) {
     await state.browser.loadGenome(reference);
   }
   state.genome = { name, names: idx?.names || [] };
+  browserTools.setReference(fasta, name);
   state.loaded = state.loaded.filter((f) => f.kind === "gfa");
   const n = idx?.names?.length;
   state.loaded.push({ name, kind: "reference",
@@ -252,6 +260,7 @@ async function addTrack(file, all, label) {
     throw new Error("not a track format");
   }
   await state.browser.loadTrack(config);
+  if (kind === "gff" && config.format === "gff3") browserTools.addAnnotation(config.url);
   state.loaded.push({ name: label || file.name, kind, note: { vcf: "variants", gff: "features", bed: "intervals", wig: "signal" }[kind] });
 }
 

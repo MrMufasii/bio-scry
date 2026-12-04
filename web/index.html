@@ -809,7 +809,7 @@
     <section class="wf-head">
       <p class="eyebrow">Genome browser</p>
       <h2>Look at reads, variants and genes</h2>
-      <p class="lede">Open a reference with its alignments, variants and annotations, or an assembly graph. Files are read where they are, nothing is copied or uploaded; a missing FASTA or BAM index is made here.</p>
+      <p class="lede">Open a reference with its alignments, variants and annotations, or an assembly graph. Files are read where they are, nothing is copied or uploaded; a missing FASTA or BAM index is made here. With a reference open, the tools above the browser work on the region it shows, a region you type or a gene you click: sequence and translation, primers, searches, ORFs, restriction sites, GC tracks and BLAST.</p>
     </section>
 
     <div class="panel inputs gb-inputs">
@@ -837,6 +837,212 @@
         </div>
         <canvas class="gb-graph" id="gb-graph" aria-label="Assembly graph"></canvas>
         <p class="gb-graph-info" id="gb-graph-info"></p>
+      </section>
+      <section class="panel gb-tools" id="gb-tools" hidden>
+        <div class="gbt-bar">
+          <label class="gbt-region">
+            <span class="label">Region</span>
+            <input type="text" id="gbt-region" list="gbt-genes" spellcheck="false" autocomplete="off" placeholder="the view" aria-describedby="gbt-resolved">
+            <datalist id="gbt-genes"></datalist>
+          </label>
+          <button type="button" class="btn" id="gbt-go" title="Show this region or gene in the browser">Go</button>
+          <button type="button" class="btn quiet" id="gbt-use-view" title="Work on whatever the browser shows">Use view</button>
+          <span class="gbt-resolved" id="gbt-resolved"></span>
+          <span class="gbt-grow"></span>
+          <button type="button" class="btn quiet" id="gbt-bookmark" title="Remember the region for this session">Bookmark</button>
+          <button type="button" class="btn quiet" id="gbt-svg" title="Save the browser picture as SVG">SVG</button>
+          <button type="button" class="btn quiet" id="gbt-png" title="Save the browser picture as PNG">PNG</button>
+        </div>
+        <div class="gbt-tabs" id="gbt-tabs" role="tablist" aria-label="Tools for the region">
+          <button type="button" role="tab" data-tab="seq">Sequence</button>
+          <button type="button" role="tab" data-tab="primers">Primers</button>
+          <button type="button" role="tab" data-tab="find">Find</button>
+          <button type="button" role="tab" data-tab="orfs">ORFs</button>
+          <button type="button" role="tab" data-tab="enzymes">Restriction sites</button>
+          <button type="button" role="tab" data-tab="gc">GC tracks</button>
+          <button type="button" role="tab" data-tab="blast">BLAST</button>
+          <button type="button" role="tab" data-tab="marks">Bookmarks</button>
+          <button type="button" role="tab" data-tab="tracks">Tracks</button>
+        </div>
+
+        <div class="gbt-pane" data-pane="seq" hidden>
+          <div class="gbt-form">
+            <label class="field"><span class="label">Strand</span>
+              <select id="gbt-seq-strand">
+                <option value="auto">As annotated (forward if not a gene)</option>
+                <option value="+">Forward</option>
+                <option value="-">Reverse complement</option>
+              </select></label>
+            <label class="field"><span class="label">Translation (table 11)</span>
+              <select id="gbt-seq-frame">
+                <option value="cds">As a coding sequence, from its first base</option>
+                <option value="1">Frame 1</option>
+                <option value="2">Frame 2</option>
+                <option value="3">Frame 3</option>
+                <option value="six">All six frames</option>
+                <option value="none">None</option>
+              </select></label>
+            <div class="gbt-actions">
+              <button type="button" class="btn primary" id="gbt-seq-show">Show</button>
+              <button type="button" class="btn" id="gbt-seq-copy">Copy DNA</button>
+              <button type="button" class="btn" id="gbt-seq-fasta">Download FASTA</button>
+              <button type="button" class="btn" id="gbt-seq-copy-aa">Copy protein</button>
+              <button type="button" class="btn" id="gbt-seq-faa">Download protein</button>
+            </div>
+          </div>
+          <div class="gbt-out" id="gbt-seq-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="primers" hidden>
+          <div class="seg gbt-sub" id="gbt-primer-mode">
+            <button type="button" data-sub="design" aria-pressed="true">Design primers</button>
+            <button type="button" data-sub="check" aria-pressed="false">Check my primers</button>
+          </div>
+          <form class="gbt-form" id="gbt-design" autocomplete="off">
+            <label class="field wide2"><span class="label">Where the primers go</span>
+              <select id="gbt-p-mode">
+                <option value="auto">Automatic: around a typed or clicked region or gene, inside the view otherwise</option>
+                <option value="flank">Either side of the region (the product contains all of it)</option>
+                <option value="inside">Anywhere inside the region</option>
+              </select></label>
+            <label class="field"><span class="label">Product size (bp)</span>
+              <span class="gbt-range"><input type="number" id="gbt-p-prod-min" min="30" max="30000" value="100" aria-label="Smallest product"><i>to</i><input type="number" id="gbt-p-prod-max" min="40" max="30000" value="1000" aria-label="Largest product"></span></label>
+            <label class="field"><span class="label">Primer length (min, best, max)</span>
+              <span class="gbt-range"><input type="number" id="gbt-p-len-min" min="10" max="35" value="18" aria-label="Shortest primer"><input type="number" id="gbt-p-len-opt" min="10" max="36" value="20" aria-label="Best primer length"><input type="number" id="gbt-p-len-max" min="10" max="36" value="25" aria-label="Longest primer"></span></label>
+            <label class="field"><span class="label">Tm, °C (min, best, max)</span>
+              <span class="gbt-range"><input type="number" id="gbt-p-tm-min" step="0.5" value="57" aria-label="Lowest Tm"><input type="number" id="gbt-p-tm-opt" step="0.5" value="60" aria-label="Best Tm"><input type="number" id="gbt-p-tm-max" step="0.5" value="63" aria-label="Highest Tm"></span></label>
+            <label class="field"><span class="label">GC % (min, max)</span>
+              <span class="gbt-range"><input type="number" id="gbt-p-gc-min" min="0" max="100" value="30" aria-label="Lowest GC"><i>to</i><input type="number" id="gbt-p-gc-max" min="0" max="100" value="70" aria-label="Highest GC"></span></label>
+            <label class="field narrow"><span class="label">Pairs to return</span>
+              <input type="number" id="gbt-p-num" min="1" max="50" value="5"></label>
+            <details class="field advanced gbt-wide">
+              <summary>More settings</summary>
+              <div class="gbt-form">
+                <label class="field narrow"><span class="label">Largest Tm difference in a pair</span><input type="number" id="gbt-p-tm-diff" step="0.5" min="0" value="3"></label>
+                <label class="field narrow"><span class="label">G or C bases required at the 3' end</span><input type="number" id="gbt-p-clamp" min="0" max="5" value="0"></label>
+                <label class="field narrow"><span class="label">Longest run of one base</span><input type="number" id="gbt-p-polyx" min="2" max="10" value="4"></label>
+                <label class="field narrow"><span class="label">Salt: Na⁺/K⁺ (mM)</span><input type="number" id="gbt-p-mono" step="any" min="1" value="50"></label>
+                <label class="field narrow"><span class="label">Mg²⁺ (mM)</span><input type="number" id="gbt-p-div" step="any" min="0" value="1.5"></label>
+                <label class="field narrow"><span class="label">dNTPs (mM)</span><input type="number" id="gbt-p-dntp" step="any" min="0" value="0.6"></label>
+                <label class="field narrow"><span class="label">Primer concentration (nM)</span><input type="number" id="gbt-p-dna" step="any" min="1" value="50"></label>
+                <label class="check gbt-wide"><input type="checkbox" id="gbt-p-probe"> Also pick a hybridisation probe between the primers (qPCR)</label>
+              </div>
+            </details>
+            <div class="gbt-actions">
+              <button type="submit" class="btn primary" id="gbt-p-run">Design primers</button>
+              <span class="hint">Primer3 2.6.1 picks and scores the primers.</span>
+            </div>
+          </form>
+          <form class="gbt-form" id="gbt-check" autocomplete="off" hidden>
+            <label class="field wide2"><span class="label">Forward primer (5′ to 3′)</span><input type="text" id="gbt-c-fwd" class="mono" spellcheck="false"></label>
+            <label class="field wide2"><span class="label">Reverse primer (5′ to 3′)</span><input type="text" id="gbt-c-rev" class="mono" spellcheck="false"></label>
+            <label class="field narrow"><span class="label">Mismatches allowed</span><input type="number" id="gbt-c-mm" min="0" max="6" value="2"></label>
+            <label class="field narrow"><span class="label">Exact bases at the 3′ end</span><input type="number" id="gbt-c-3p" min="0" max="10" value="3"></label>
+            <label class="field narrow"><span class="label">Largest product (bp)</span><input type="number" id="gbt-c-max" min="50" max="100000" value="5000"></label>
+            <div class="gbt-actions">
+              <button type="submit" class="btn primary" id="gbt-c-run">Find where they bind</button>
+              <span class="hint">Searches every sequence of the reference, both strands.</span>
+            </div>
+          </form>
+          <div class="gbt-out" id="gbt-primers-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="find" hidden>
+          <form class="gbt-form" id="gbt-find" autocomplete="off">
+            <label class="field"><span class="label">Look for</span>
+              <select id="gbt-f-kind">
+                <option value="feature">A gene or feature (name, locus tag, product)</option>
+                <option value="dna">A DNA motif (IUPAC codes, both strands)</option>
+                <option value="protein">A protein motif (in the six translated frames)</option>
+              </select></label>
+            <label class="field wide2"><span class="label" id="gbt-f-label">Name or words</span><input type="text" id="gbt-f-query" spellcheck="false" placeholder="dnaK, recombinase, b0014"></label>
+            <label class="field narrow" id="gbt-f-mm-field" hidden><span class="label">Mismatches allowed</span><input type="number" id="gbt-f-mm" min="0" max="8" value="0"></label>
+            <label class="field" id="gbt-f-scope-field" hidden><span class="label">Search in</span>
+              <select id="gbt-f-scope"><option value="all">The whole reference</option><option value="region">The region above</option></select></label>
+            <div class="gbt-actions"><button type="submit" class="btn primary">Find</button></div>
+          </form>
+          <div class="gbt-out" id="gbt-find-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="orfs" hidden>
+          <form class="gbt-form" id="gbt-orfs" autocomplete="off">
+            <label class="field narrow"><span class="label">Shortest ORF (amino acids)</span><input type="number" id="gbt-o-min" min="10" max="10000" value="100"></label>
+            <div class="field"><span class="label">Start codons</span>
+              <span class="gbt-checks"><label class="check"><input type="checkbox" id="gbt-o-atg" checked> ATG</label><label class="check"><input type="checkbox" id="gbt-o-gtg" checked> GTG</label><label class="check"><input type="checkbox" id="gbt-o-ttg" checked> TTG</label></span></div>
+            <label class="field"><span class="label">Search in</span>
+              <select id="gbt-o-scope"><option value="region">The region above</option><option value="all">The whole reference</option></select></label>
+            <label class="check gbt-wide"><input type="checkbox" id="gbt-o-partial"> Also frames that run off the end of a sequence (genes cut by a contig edge)</label>
+            <div class="gbt-actions"><button type="submit" class="btn primary">Find ORFs</button><span class="hint">Translation table 11, both strands; the longest ORF for each stop codon.</span></div>
+          </form>
+          <div class="gbt-out" id="gbt-orfs-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="enzymes" hidden>
+          <form class="gbt-form" id="gbt-enz" autocomplete="off">
+            <label class="field"><span class="label">Enzymes</span>
+              <select id="gbt-e-set">
+                <option value="six">Sites of 6 bases or more</option>
+                <option value="all">All in the table</option>
+                <option value="iis">Type IIS (cut outside the site; Golden Gate)</option>
+                <option value="named">Only the ones I name</option>
+              </select></label>
+            <label class="field wide2" id="gbt-e-names-field" hidden><span class="label">Names, separated by commas or spaces</span><input type="text" id="gbt-e-names" spellcheck="false" placeholder="EcoRI, BamHI, HindIII"></label>
+            <label class="field"><span class="label">Show</span>
+              <select id="gbt-e-show">
+                <option value="cut">Every enzyme that cuts</option>
+                <option value="1">Single cutters</option>
+                <option value="2">Enzymes that cut twice</option>
+                <option value="few">Enzymes that cut 1 to 5 times</option>
+                <option value="0">Enzymes that do not cut</option>
+              </select></label>
+            <label class="field"><span class="label">Sequence</span>
+              <select id="gbt-e-scope"><option value="region">The region above</option><option value="contig">The whole sequence the region is on</option></select></label>
+            <label class="check gbt-wide"><input type="checkbox" id="gbt-e-circular"> The whole sequence is circular (a plasmid or a closed chromosome)</label>
+            <div class="gbt-actions"><button type="submit" class="btn primary">Map sites</button><button type="button" class="link" id="gbt-e-list">Show the enzyme table</button></div>
+          </form>
+          <div class="gbt-out" id="gbt-enz-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="gc" hidden>
+          <form class="gbt-form" id="gbt-gc" autocomplete="off">
+            <label class="field narrow"><span class="label">Window (bp)</span><input type="number" id="gbt-g-window" min="10" max="1000000" value="1000"></label>
+            <label class="field narrow"><span class="label">Step (bp)</span><input type="number" id="gbt-g-step" min="1" max="1000000" value="500"></label>
+            <div class="field"><span class="label">Tracks to add</span>
+              <span class="gbt-checks"><label class="check"><input type="checkbox" id="gbt-g-gc" checked> GC content</label><label class="check"><input type="checkbox" id="gbt-g-skew" checked> GC skew</label><label class="check"><input type="checkbox" id="gbt-g-cum" checked> Cumulative GC skew</label></span></div>
+            <div class="gbt-actions"><button type="submit" class="btn primary">Add tracks</button><span class="hint">GC skew is (G − C) / (G + C). On a complete chromosome the cumulative skew is lowest near the replication origin and highest near the terminus.</span></div>
+          </form>
+          <div class="gbt-out" id="gbt-gc-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="blast" hidden>
+          <form class="gbt-form" id="gbt-blast" autocomplete="off">
+            <label class="field gbt-wide"><span class="label">Sequence to look for (DNA or protein; plain or FASTA, one or several)</span>
+              <textarea id="gbt-b-query" class="gbt-text" rows="4" spellcheck="false"></textarea></label>
+            <label class="field"><span class="label">Search</span>
+              <select id="gbt-b-prog">
+                <option value="auto">Decide from the sequence</option>
+                <option value="blastn">DNA against the reference (blastn)</option>
+                <option value="tblastn">Protein against the translated reference (tblastn)</option>
+              </select></label>
+            <label class="field narrow"><span class="label">E-value cutoff</span><input type="text" id="gbt-b-evalue" value="1e-5" spellcheck="false"></label>
+            <div class="gbt-actions"><button type="submit" class="btn primary" id="gbt-b-run">BLAST against the reference</button><button type="button" class="link" id="gbt-b-region">Paste the region above</button></div>
+          </form>
+          <div class="gbt-out" id="gbt-blast-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="marks" hidden>
+          <form class="gbt-form" id="gbt-marks" autocomplete="off">
+            <label class="field wide2"><span class="label">Name for the region above</span><input type="text" id="gbt-m-name" placeholder="optional"></label>
+            <div class="gbt-actions"><button type="submit" class="btn primary">Add bookmark</button><span class="hint">Bookmarks are kept until the page is closed. Export them as BED to keep them.</span></div>
+          </form>
+          <div class="gbt-out" id="gbt-marks-out"></div>
+        </div>
+
+        <div class="gbt-pane" data-pane="tracks" hidden>
+          <div class="gbt-out" id="gbt-tracks-out"></div>
+        </div>
+
+        <p class="gbt-status hint" id="gbt-status" role="status" aria-live="polite"></p>
       </section>
       <section class="panel gb-igv-panel">
         <div id="gb-igv" class="gb-igv"></div>

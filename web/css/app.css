@@ -458,3 +458,56 @@ svg.chart rect.s1 { fill: var(--accent); }
 .quality td { white-space: nowrap; }
 .quality tr.flag td:nth-child(3), .quality tr.flag td:nth-child(4) { color: var(--warn); }
 
+
+/* --- genome browser tools ------------------------------------------------------------ */
+.gb-tools { padding: 10px 12px; margin-bottom: 10px; }
+.gbt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.gbt-region { display: flex; align-items: center; gap: 8px; flex: 0 1 340px; min-width: 220px; }
+.gbt-region input { font-family: var(--mono); font-size: 13px; height: 32px; }
+.gbt-bar .btn { padding: 7px 10px; font-size: 13px; }
+.gbt-resolved { font-size: 12.5px; color: var(--ink-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 200px; }
+.gbt-resolved.err, .gbt-status.err { color: var(--bad); }
+.gbt-grow { flex: 1 1 0; }
+.gbt-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.gbt-tabs button { all: unset; cursor: pointer; padding: 6px 11px; border-radius: 7px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.gbt-tabs button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.gbt-tabs button[aria-selected="true"] { background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+.gbt-tabs button:focus-visible { outline: 2px solid var(--accent); }
+.gbt-pane { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.gbt-sub { margin-bottom: 12px; }
+.gbt-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; align-items: end; }
+.gbt-form .wide2 { grid-column: span 2; }
+.gbt-form .gbt-wide, .gbt-form .gbt-actions { grid-column: 1 / -1; }
+.gbt-form input:not([type="checkbox"]), .gbt-form select { height: 32px; font-size: 13.5px; padding: 5px 9px; }
+.gbt-form .advanced .gbt-form { padding-top: 6px; }
+.gbt-form .advanced input, .gbt-form .advanced select { max-width: none; }
+.gbt-range { display: flex; align-items: center; gap: 5px; }
+.gbt-range i { font-style: normal; font-size: 12.5px; color: var(--ink-3); }
+.gbt-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 32px; align-items: center; }
+.gbt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gbt-actions .link { align-self: center; }
+.gbt-text { font: 12.5px/1.45 var(--mono); color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: 7px; padding: 8px 10px; width: 100%; resize: vertical; }
+.gbt-text:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
+.gbt-out:not(:empty) { margin-top: 14px; }
+.gbt-out .gbt-table-wrap { max-height: 320px; margin-bottom: 8px; }
+.gbt-out .gbt-table th, .gbt-out .gbt-table td { padding: 6px 10px; }
+.gbt-out .gbt-table td.mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.gbt-out .gbt-table td:first-child { font-family: var(--sans); font-size: 13.5px; }
+.gbt-out .gbt-table td.gbt-name-cell { padding: 4px 10px; }
+.gbt-track-name { height: 30px !important; font-size: 13px !important; max-width: 420px; }
+.gbt-loc { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.gbt-cuts { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; color: var(--ink-3); }
+.gbt-verdict { margin: 0 0 10px; font-size: 14px; }
+.gbt-title { margin: 12px 0 6px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.gbt-h { margin: 16px 0 8px; font-size: 13px; font-weight: 600; }
+.gbt-stats { margin-bottom: 10px; }
+.gbt-stats div { flex-basis: 96px; padding: 8px 12px 9px; }
+.gbt-stats dd { font-size: 16px; }
+.gbt-seq { margin: 0 0 8px; max-height: 240px; overflow: auto; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: 12px/1.55 var(--mono); white-space: pre; }
+.gbt-details { margin-top: 12px; }
+.gbt-details summary { cursor: pointer; font-weight: 500; font-size: 13px; color: var(--ink-2); width: fit-content; margin-bottom: 8px; }
+.gbt-out .downloads { padding-top: 12px; margin-top: 4px; }
+.gbt-out .hint { font-size: 12.5px; margin: 0 0 8px; }
+.gbt-status { margin: 8px 0 0; min-height: 1.2em; font-size: 13px; }
+.gbt-status:empty { display: none; }
+@media (max-width: 720px) { .gbt-form .wide2 { grid-column: 1 / -1; } }
