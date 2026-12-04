@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU MSV filter check</title>
+<pre id="out">running</pre>
+<script type="module">
+// Runs the WebGPU MSV filter in the browser on an msvharness export and compares the
+// result bytes with a reference file (e.g. produced by bench.mjs and checked by
+// msvharness against HMMER). URL: chrome-check.html?bin=<export>&res=<reference>
+import { MsvGpu, parseExport } from './msv-gpu.mjs';
+const out = document.getElementById('out');
+try {
+  const q = new URLSearchParams(location.search);
+  const bin = new Uint8Array(await (await fetch(q.get('bin'))).arrayBuffer());
+  const ref = new Uint8Array(await (await fetch(q.get('res'))).arrayBuffer());
+  const x = parseExport(bin);
+  const msv = await MsvGpu.create(navigator.gpu);
+  msv.loadProfiles(x.Kp, x.profiles);
+  const t0 = performance.now();
+  const r = await msv.run(x.seqs, x.residues, {});
+  const t = performance.now() - t0;
+  let diff = 0;
+  for (let i = 0; i < ref.length; i++) if (r.bytes[i] !== ref[i]) diff++;
+  out.textContent = `RESULT ${diff === 0 && ref.length === r.bytes.length ? 'IDENTICAL' : 'DIFFERENT'}: ` +
+    `${ref.length - diff} of ${ref.length} pairs equal, ${r.survivors.length / 2} survivors, ${t.toFixed(0)} ms`;
+} catch (e) {
+  out.textContent = 'RESULT ERROR ' + e.message;
+}
+// headless runs: report to the serving host's log
+fetch('report?' + encodeURIComponent(out.textContent)).catch(() => {});
+</script>

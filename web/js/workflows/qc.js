@@ -1,12 +1,28 @@
 // Read QC: fastp for short reads (adapter and quality trimming, with its report)
-// and Filtlong for long reads (keep the longest, best reads). Both run in this
-// browser; read statistics before and after come from readstats (tools/qc).
-import { run as runTool } from "../engine/tools.js";
+// and Filtlong or chopper for long reads, optionally after Porechop_ABI's adapter
+// trimming (tools/qc's C++ driver of it). All run in this browser; read
+// statistics before and after come from readstats (tools/qc). The species check
+// is fracgather (tools/qc): sourmash's sketch + gather against GTDB R214
+// representative genomes, kept in the browser's storage once downloaded.
+import { run as runTool, setDataFiles } from "../engine/tools.js";
+import * as datastore from "../engine/datastore.js";
 import { parseReadstats, guessReadType } from "../lib/reads.js";
 import { formatBp } from "../lib/assembly.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
+const FASTA_RE = /\.(fasta|fa|fna|fas)(\.gz)?$/i;
+
+// GTDB R214 representative genomes (sourmash's gtdb-rs214-reps.k31 LCA database,
+// converted by tools/qc/make-gtdb-db.py). A mirror is a folder with the file and
+// a manifest.json ({ files: [{ path, size }] }), as for Bakta's database.
+const GTDB = {
+  name: "gtdb-rs214-reps-k31",
+  file: "gtdb-rs214-reps.k31.fgdb",
+  bytes: 190889712,
+  version: "GTDB R214 reps, k=31, scaled 10000",
+  mirror: globalThis.BENCHTOP_CONFIG?.gtdbSketchMirror || "vendor/gtdb-sketches",
+};
 const NS = "http://www.w3.org/2000/svg";
 
 /** Output name for a read file: S1_R1.fastq.gz -> S1_R1.qc.fastq.gz */
@@ -18,20 +34,38 @@ async function gzip(bytes) {
 }
 
 let lastRun = null; // statistics for the results screen
+let assemblyOnly = false; // the last run was a species check of an assembly
 const decoder = new TextDecoder();
+
+const READ_OUTPUTS = [
+  { suffix: ".qc.fastq.gz", label: "Cleaned reads", primary: true },
+  { name: "species.csv", label: "Species check (sourmash gather CSV)" },
+  { name: "fastp.html", label: "fastp report (HTML)" },
+  { name: "fastp.json", label: "fastp report (JSON)" },
+  { name: "qc.log", label: "Full log" },
+];
+const ASSEMBLY_OUTPUTS = [
+  { name: "species.csv", label: "Species check (sourmash gather CSV)", primary: true },
+  { name: "qc.log", label: "Full log" },
+];
 
 export const qc = {
   id: "qc",
   name: "Read QC",
-  sub: "fastp · Filtlong",
+  sub: "fastp · Porechop · Filtlong · chopper · species",
   template: "tpl-qc",
   busyLabel: "Checking reads…",
   againLabel: "Run QC again",
   addHint: "Add reads to start",
-  tools: { fastp: "vendor/qc/fastp", filtlong: "vendor/qc/filtlong", readstats: "vendor/qc/readstats" },
+  tools: {
+    fastp: "vendor/qc/fastp", filtlong: "vendor/qc/filtlong", readstats: "vendor/qc/readstats",
+    chopper: "vendor/qc/chopper", fracgather: "vendor/qc/fracgather", porechop: "vendor/qc/porechop",
+  },
   example: null,
   stages: [
     { id: "inspect", label: "inspect reads" },
+    { id: "species", label: "species check" },
+    { id: "adapters", label: "long-read adapters" },
     { id: "filter", label: "trim + filter" },
     { id: "summary", label: "summary" },
   ],
@@ -39,12 +73,7 @@ export const qc = {
     const m = /^>>> stage (\S+)/.exec(line);
     return m ? m[1] : null;
   },
-  outputs: [
-    { suffix: ".qc.fastq.gz", label: "Cleaned reads", primary: true },
-    { name: "fastp.html", label: "fastp report (HTML)" },
-    { name: "fastp.json", label: "fastp report (JSON)" },
-    { name: "qc.log", label: "Full log" },
-  ],
+  get outputs() { return assemblyOnly ? ASSEMBLY_OUTPUTS : READ_OUTPUTS; },
   /** Downloads: one per cleaned read file (named after the input), then the reports. */
   listOutputs(outputs) {
     const reads = Object.keys(outputs).filter((k) => k.endsWith(".qc.fastq.gz")).sort();
@@ -56,11 +85,70 @@ export const qc = {
 
   buildEnv() { return {}; },
 
+  /** The species-check database panel: install from the mirror or a file, or remove. */
+  setup(root) {
+    const panel = $("#species-db", root);
+    if (!panel) return;
+    const state = $("#species-db-state", panel);
+    const bar = $("#species-db-progress", panel);
+    const dl = $("#species-db-download", panel);
+    const fileInput = $("#species-db-file", panel);
+    const remove = $("#species-db-remove", panel);
+    const mb = (b) => Math.round(b / 1e6) + " MB";
+    async function show() {
+      const st = await datastore.status(GTDB.name);
+      panel.classList.toggle("ready", !!st);
+      state.textContent = st
+        ? `Installed (${mb(st.bytes)}). Stored in this browser; nothing is uploaded.`
+        : `Not installed: QC runs without the species check. Needs ${mb(GTDB.bytes)} of browser storage, once.`;
+      remove.hidden = !st;
+    }
+    async function install(fn) {
+      panel.classList.add("busy");
+      bar.hidden = false;
+      try {
+        await datastore.persist();
+        await fn(({ done, total }) => {
+          bar.value = total ? done / total : 0;
+          state.textContent = `Installing… ${mb(done)} of ${mb(total)}`;
+        });
+      } catch (err) {
+        state.textContent = "Install failed: " + (err.message || err);
+        panel.classList.remove("busy");
+        bar.hidden = true;
+        return;
+      }
+      panel.classList.remove("busy");
+      bar.hidden = true;
+      show();
+    }
+    dl.hidden = true;
+    fetch(GTDB.mirror.replace(/\/$/, "") + "/manifest.json", { method: "HEAD" })
+      .then((r) => { dl.hidden = !r.ok; }, () => {});
+    dl.addEventListener("click", () =>
+      install((onProgress) => datastore.installFromUrl(GTDB.name, GTDB.mirror, { onProgress, version: GTDB.version })));
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files[0];
+      if (!f) return;
+      if (f.name !== GTDB.file) {
+        state.textContent = `That is not ${GTDB.file}.`;
+        return;
+      }
+      install((onProgress) => datastore.installFromFolder(GTDB.name, [f], { onProgress, version: GTDB.version }));
+    });
+    remove.addEventListener("click", async () => { await datastore.remove(GTDB.name); show(); });
+    show();
+  },
+
   async runOnPage({ files, inputPaths, values, onLine }) {
     const log = [];
     const say = (line) => { log.push(line); onLine(line); };
     const reads = inputPaths.filter((p) => FASTQ_RE.test(p)).sort();
-    if (!reads.length) throw new Error("Add reads as FASTQ files (.fastq or .fq, gzipped or not).");
+    const assemblies = inputPaths.filter((p) => FASTA_RE.test(p)).sort();
+    assemblyOnly = !reads.length && assemblies.length > 0;
+    lastRun = null;
+    if (assemblyOnly) return this.checkAssembly({ assemblies, values, say, log, files });
+    if (!reads.length) throw new Error("Add reads as FASTQ files (.fastq or .fq, gzipped or not), or an assembly (FASTA).");
     if (reads.length > 2) throw new Error("Add the reads of one sample at a time (one file, or an R1/R2 pair).");
     const byPath = (p) => files.find((f) => "/input/" + f.name === p);
     // counts, lengths, GC and quality of a read file (an input, or bytes in memory)
@@ -82,8 +170,27 @@ export const qc = {
     say(`Input: ${before.reduce((a, s) => a + s.reads, 0).toLocaleString()} reads, ` +
       `${before.reduce((a, s) => a + s.bases, 0).toLocaleString()} bp`);
 
-    say(">>> stage filter");
+    // species check of the raw reads (k-mer abundances weight the result)
     const outputs = {};
+    const species = await speciesCheck({ paths: reads, abund: true, values, say, outputs, files });
+
+    // long reads: Porechop_ABI's end trimming and middle-adapter splitting, if asked
+    say(">>> stage adapters");
+    let longIn = reads[0], longFiles = [];
+    if (type === "short" || !values.porechop) {
+      say(type === "short" ? "Adapters of short reads are trimmed by fastp." : "Long-read adapter trimming: off.");
+    } else {
+      if (reads.length > 1) throw new Error("Porechop takes one long-read file; add one file at a time.");
+      // trimmed reads on stdout, its log on stderr
+      const args = ["-i", reads[0], "-t", String(Math.min(values.threads, 16))];
+      say("$ porechop " + args.join(" "));
+      const pc = await runTool("porechop", args, null, { files: [], dirs: [] }, files, say, {}, {});
+      if (pc.code !== 0) return { code: pc.code, outputs: { "qc.log": new Blob([log.join("\n") + "\n"]) } };
+      longIn = "/work/porechop.fastq";
+      longFiles = [[longIn, pc.stdout]];
+    }
+
+    say(">>> stage filter");
     const kept = {}; // cleaned reads' bytes, for their statistics
     let res;
     if (type === "short") {
@@ -99,14 +206,28 @@ export const qc = {
       for (const [path, data] of res.changed) {
         if (path.startsWith("/work/out/")) { outputs[path.slice(10)] = new Blob([data]); kept[path.slice(10)] = data; }
       }
+    } else if (values["long-filter"] === "chopper") {
+      if (reads.length > 1) throw new Error("chopper takes one long-read file; add one file at a time.");
+      // one thread: chopper's sequential path, which keeps the reads in input order
+      // (the WebAssembly build has no threads; filtering is quick)
+      const args = ["-q", String(values["min-q-long"] || 0), "-l", String(values["min-len-long"] || 1000),
+        "-t", "1", "-i", longIn];
+      say("$ chopper " + args.join(" "));
+      res = await runTool("chopper", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
+      if (res.code === 0) {
+        say(decoder.decode(res.stderr).trim());
+        say("Compressing the kept reads…");
+        outputs[qcName(reads[0])] = await gzip(res.stdout);
+        kept[qcName(reads[0])] = res.stdout;
+      }
     } else {
       const args = ["--min_length", String(values["min-len-long"] || 1000)];
       if (values["keep-percent"]) args.push("--keep_percent", String(values["keep-percent"]));
       if (values["target-bases"]) args.push("--target_bases", String(Math.round(Number(values["target-bases"]) * 1e6)));
       if (reads.length > 1) throw new Error("Filtlong takes one long-read file; add one file at a time.");
-      args.push(reads[0]);
+      args.push(longIn);
       say("$ filtlong " + args.join(" "));
-      res = await runTool("filtlong", args, null, { files: [], dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
+      res = await runTool("filtlong", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
       if (res.code === 0) {
         say("Compressing the kept reads…");
         outputs[qcName(reads[0])] = await gzip(res.stdout);
@@ -120,9 +241,23 @@ export const qc = {
       const name = qcName(p);
       if (kept[name]) after.push(await statsOf("/work/" + name.replace(/\.gz$/, ""), kept[name]));
     }
-    lastRun = { type, before, after, reads: reads.map((p) => p.split("/").pop()) };
+    lastRun = { type, before, after, reads: reads.map((p) => p.split("/").pop()), species, contamPct: values["contam-pct"] };
     outputs["qc.log"] = new Blob([log.join("\n") + "\n"]);
     return { code: res.code, outputs };
+  },
+
+  /** An assembly (FASTA): the species check only. */
+  async checkAssembly({ assemblies, values, say, log, files }) {
+    say(">>> stage inspect");
+    say(`Assembly: ${assemblies.map((p) => p.split("/").pop()).join(", ")} (species check only)`);
+    if (!values.species) throw new Error("For an assembly, tick the species check.");
+    const outputs = {};
+    const species = await speciesCheck({ paths: assemblies, abund: false, values, say, outputs, files });
+    if (!species) throw new Error("The species check needs its database: install it above.");
+    say(">>> stage summary");
+    lastRun = { type: "assembly", before: [], after: [], reads: [], species, contamPct: values["contam-pct"] };
+    outputs["qc.log"] = new Blob([log.join("\n") + "\n"]);
+    return { code: species.code, outputs };
   },
 
   async renderResults(root, outputs, ok) {
@@ -130,6 +265,15 @@ export const qc = {
     const stats = $("#stats", root);
     const table = $("#qc-table", root);
     const chart = $("#qc-chart", root);
+    renderSpecies(root, lastRun?.species, Number(lastRun?.contamPct) || 5);
+    const assembly = ok && lastRun?.type === "assembly";
+    $("h3", $(".results-head", root)).textContent = assembly ? "Assembly" : "Reads";
+    $(".tree-figure", root).hidden = assembly;
+    if (assembly) {
+      verdict.textContent = "";
+      stats.replaceChildren(); table.replaceChildren(); chart.replaceChildren();
+      return;
+    }
     if (!ok || !lastRun || !lastRun.after.length) {
       verdict.textContent = "QC did not finish. Check the log for details.";
       verdict.className = "verdict partial";
@@ -187,6 +331,135 @@ export const qc = {
     }
   },
 };
+
+// --- species check ----------------------------------------------------------------------
+/**
+ * Run fracgather on reads or assemblies; null when the check is off or its database
+ * is not installed. Returns { code, rows } (rows: the gather CSV as objects).
+ */
+async function speciesCheck({ paths, abund, values, say, outputs, files }) {
+  say(">>> stage species");
+  if (!values.species) { say("Species check: off."); return null; }
+  if (!(await datastore.status(GTDB.name))) {
+    say("Species check skipped: its database is not installed (see \"Species check database\").");
+    return null;
+  }
+  setDataFiles(await datastore.files(GTDB.name)); // read from the browser's storage
+  const args = ["gather", "-t", String(Math.min(values.threads, 16)), "--db", "/db/" + GTDB.file,
+    "-o", "/work/out/species.csv"];
+  if (!abund) args.push("--no-abund");
+  args.push(...paths);
+  say("$ fracgather " + args.join(" "));
+  const res = await runTool("fracgather", args, null, { files: [], dirs: ["/work/out"] }, files, say, {},
+    { cwd: "/work", liveStdout: true });
+  if (res.code !== 0) throw new Error("Species check failed (fracgather exit " + res.code + ")");
+  const csv = res.changed.find(([p]) => p === "/work/out/species.csv");
+  const text = csv ? decoder.decode(csv[1]) : "";
+  if (csv) outputs["species.csv"] = new Blob([csv[1]]);
+  return { code: 0, rows: parseCsv(text), abund };
+}
+
+/** RFC 4180 CSV (quoted fields, doubled quotes) to objects keyed by the header. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') q = false;
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c !== "\r") field += c;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  const head = rows.shift() || [];
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])));
+}
+
+/**
+ * Species from the gather matches: each match's share of the query's k-mers
+ * (abundance-weighted for reads), summed per GTDB species and genus. Contamination:
+ * another genus with at least `pct`% of the identified k-mers, or another species
+ * of the same genus with at least 4x that (GTDB representatives of a genus share
+ * many k-mers, so a pure isolate also spreads over its genus' relatives).
+ */
+export function summarizeSpecies(rows, pct = 5) {
+  const rank = (lin, p) => (lin.split(";").find((x) => x.startsWith(p)) || "").slice(3);
+  const bySpecies = new Map();
+  let identified = 0;
+  for (const r of rows) {
+    const f = Number(r.f_unique_weighted);
+    identified += f;
+    const sp = rank(r.lineage, "s__") || r.name;
+    const e = bySpecies.get(sp) || { species: sp, genus: rank(r.lineage, "g__"), f: 0, genomes: [] };
+    e.f += f;
+    e.genomes.push({ name: r.name, ani: Number(r.match_containment_ani), f });
+    bySpecies.set(sp, e);
+  }
+  const species = [...bySpecies.values()].sort((a, b) => b.f - a.f);
+  const byGenus = new Map();
+  for (const s of species) byGenus.set(s.genus, (byGenus.get(s.genus) || 0) + s.f);
+  const top = species[0];
+  const share = (f) => (identified ? (100 * f) / identified : 0);
+  const flags = [];
+  if (top) {
+    for (const [g, f] of byGenus) {
+      if (g !== top.genus && share(f) >= pct) flags.push({ kind: "genus", what: g, pct: share(f) });
+    }
+    for (const s of species.slice(1)) {
+      if (s.genus === top.genus && share(s.f) >= 4 * pct) flags.push({ kind: "species", what: s.species, pct: share(s.f) });
+    }
+  }
+  return { species, identified, top, flags, share };
+}
+
+function renderSpecies(root, result, pct) {
+  const box = $("#qc-species", root);
+  if (!box) return;
+  box.hidden = !result;
+  if (!result) return;
+  const v = $("#qc-species-verdict", root);
+  const t = $("#qc-species-table", root);
+  const note = $("#qc-species-note", root);
+  const { species, identified, top, flags, share } = summarizeSpecies(result.rows, pct);
+  t.replaceChildren();
+  if (!top) {
+    v.className = "verdict partial";
+    v.textContent = "No GTDB species found (nothing shared 50 kb of sequence with a representative genome).";
+    note.textContent = "";
+    return;
+  }
+  const pf = (x) => (x >= 10 ? x.toFixed(0) : x.toFixed(1)) + "%";
+  if (flags.length) {
+    v.className = "verdict partial";
+    v.textContent = `${top.species} (${pf(share(top.f))} of the identified k-mers), but possible contamination: ` +
+      flags.map((x) => `${x.what} ${pf(x.pct)}`).join(", ") + ".";
+  } else {
+    v.className = "verdict";
+    v.textContent = `${top.species}: ${pf(share(top.f))} of the identified k-mers; no second genus above ${pct}%.`;
+  }
+  t.innerHTML = '<thead><tr><th>GTDB species</th><th class="num">Share of identified k-mers</th>' +
+    `<th class="num">Share of all k-mers</th><th class="hide-sm">Closest genome</th><th class="num hide-sm">ANI</th></tr></thead>`;
+  const tb = t.createTBody();
+  for (const s of species.slice(0, 12)) {
+    const g = s.genomes[0];
+    const tr = tb.insertRow();
+    const cells = [s.species, pf(share(s.f)), pf(100 * s.f), g.name.replace(/ strain=.*$/, ""), (100 * g.ani).toFixed(1) + "%"];
+    cells.forEach((c, i) => {
+      const td = tr.insertCell();
+      td.textContent = c;
+      if (i === 1 || i === 2 || i === 4) td.className = "num";
+      if (i >= 3) td.classList.add("hide-sm");
+    });
+  }
+  note.textContent = `Identified: ${pf(100 * identified)} of the ${result.abund ? "k-mers (weighted by abundance)" : "k-mers"}` +
+    ` matched GTDB R214 representative genomes. ` +
+    (result.abund ? "The rest are mostly sequencing errors in raw reads (or DNA without a GTDB representative). " : "") +
+    "A pure isolate also spreads over close relatives of its own genus; a second genus is the stronger sign of contamination.";
+}
 
 // --- charts ---------------------------------------------------------------------------
 function svgEl(tag, attrs, text) {

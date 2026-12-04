@@ -5,7 +5,8 @@
 // <OPFS>/databases/<name>/. It can be installed from
 //   - a folder the user already has (e.g. Bakta's db-light, unpacked), or
 //   - a mirror: <base>/manifest.json lists { files: [{ path, size }] }, each file
-//     served at <base>/<path> (or <path>.gz, then decompressed while saving).
+//     served at <base>/<path> (or <path>.gz / <path>.zst, then decompressed while
+//     saving; zstd by the WebAssembly decoder in zstd.js).
 // Works on the page and in workers (File objects from OPFS are disk-backed).
 
 const ROOT = "databases";
@@ -118,11 +119,13 @@ export async function installFromUrl(name, base, { onProgress, version } = {}) {
   const dir = await dirFor(name, true);
   let done = 0;
   for (const f of manifest.files) {
-    const url = base + "/" + f.path.split("/").map(encodeURIComponent).join("/") + (f.gzip ? ".gz" : "");
+    const url = base + "/" + f.path.split("/").map(encodeURIComponent).join("/") +
+      (f.gzip ? ".gz" : f.zstd ? ".zst" : "");
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`Download failed: ${f.path} (${resp.status})`);
     let body = resp.body;
     if (f.gzip) body = body.pipeThrough(new DecompressionStream("gzip"));
+    if (f.zstd) body = body.pipeThrough(await (await import("./zstd.js")).zstdDecompressionStream());
     await writeStream(dir, f.path, counting(body, (n) => {
       done += n;
       onProgress?.({ done, total, file: f.path });
@@ -136,12 +139,14 @@ export async function installFromUrl(name, base, { onProgress, version } = {}) {
 
 /**
  * All files a workflow's data needs, by path relative to the data root: the
- * main database plus its extras (each { name, mount }), an extra's files placed
+ * main database (under data.mount, if set) plus its extras (each { name, mount }), an extra's files placed
  * under its mount and replacing whatever the main database has there (e.g. a
  * newer AMRFinderPlus database at amrfinderplus-db/latest).
  */
 export async function filesFor(data) {
-  const all = await files(data.name);
+  let all = await files(data.name);
+  // a main database with its own mount (e.g. the AMR workflow's AMRFinderPlus database)
+  if (data.mount) all = new Map([...all].map(([p, f]) => [data.mount.replace(/\/$/, "") + "/" + p, f]));
   for (const extra of data.extras || []) {
     const prefix = extra.mount.replace(/\/$/, "") + "/";
     for (const p of [...all.keys()]) if (p.startsWith(prefix)) all.delete(p);

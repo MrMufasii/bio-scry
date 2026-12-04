@@ -1,0 +1,52 @@
+--- a/common.cpp
++++ b/common.cpp
+@@ -35,6 +35,9 @@
+ #undef NDEBUG
+ 
+ #include "common.hpp"
++#ifdef __EMSCRIPTEN__
++  #include <emscripten/em_asm.h>
++#endif
+ 
+ #include <sstream>
+ #include <cstring>
+@@ -151,6 +154,12 @@
+ //fprintf(stderr,"you have %i cpu cores", count);
+   ASSERT (count >= 0);
+   return (size_t) count;
++#elif defined (__EMSCRIPTEN__)
++  // WebAssembly: no /proc; the browser's count (navigator.hardwareConcurrency)
++  const int n = EM_ASM_INT ({
++    return (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 1;
++  });
++  return n > 0 ? (size_t) n : 1;
+ #else
+   LineInput f ("/proc/cpuinfo");
+   size_t n = 0;
+@@ -3871,6 +3880,18 @@
+   ASSERT (! programArgs. empty ());
+   
+   // execDir, programName
++#ifdef __EMSCRIPTEN__
++  // WebAssembly: there is no executable file. The host runs the programs this
++  // one starts; its directory (stx.prot, placeholders) is /opt/amrfinder/stx/.
++  {
++    const char* dir = getenv ("STXTYPER_EXEC_DIR");
++    execDir = dir && *dir ? dir : "/opt/amrfinder/stx/";
++    if (execDir. back () != '/')
++      execDir += '/';
++    string s (programArgs. front ());
++    programName = rfindSplit (s, fileSlash);
++  }
++#else
+ 	execDir = getProgramDirName ();
+ 	if (execDir. empty ())
+ 		execDir = which (programArgs. front ());
+@@ -3881,6 +3902,7 @@
+     programName = rfindSplit (s, fileSlash);
+     execDir = getDirName (path2canonical (execDir + programName));
+   }
++#endif
+ 
+   string execDir_ (execDir);
+   trimSuffix (execDir_, "/");				

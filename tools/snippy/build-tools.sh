@@ -7,6 +7,12 @@
 #   bwa 0.7.18                   seqtk 1.4
 #   freebayes 1.3.10 (+ vcflib-min: vcfstreamsort, vcfuniq)   vt 0.57721
 #
+# zlib on both sides is zlib-ng 2.2.5 in zlib-compatible mode (the same
+# version and level, so compressed BAM/VCF/bgzip bytes are the same natively and
+# in the browser; in WebAssembly it is built with SIMD128). HTS_DEFLATE=libdeflate
+# builds htslib --with-libdeflate (1.24) for BGZF instead (for comparison: tried
+# with htslib and samtools; byte-identical on both sides too, but slower).
+#
 # TARGET=native | node | web. Usage: tools/snippy/build-tools.sh [tool...]
 set -euo pipefail
 
@@ -27,13 +33,64 @@ WASM_MEM32_TOOLS="bwa freebayes vcflib"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
 
+HTS_DEFLATE="${HTS_DEFLATE:-zlib-ng}"
+# zlib-ng (and libdeflate) for this target, linked into every tool here
+PREFIX="$WORK/prefix"
+mkdir -p "$PREFIX/include" "$PREFIX/lib"
 if [ "$TARGET" = native ]; then
-    ZFLAGS=""
+    CMAKE=cmake
+    ZOPT="$OPT"
+    export CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib"  # for configure
 else
-    ZFLAGS="-sUSE_ZLIB=1 -sUSE_BZIP2=1"
+    CMAKE="emcmake cmake"
+    LINK="${LINK//-sUSE_ZLIB=1/}"; LINK_CONFIGURE="${LINK_CONFIGURE//-sUSE_ZLIB=1/}"
+    ZOPT="$OPT"   # (with -msimd128)
+    ZFLAGS="-sUSE_BZIP2=1"
     OPT="$OPT $ZFLAGS"; LINK="$LINK $ZFLAGS"; LINK_CONFIGURE="$LINK_CONFIGURE $ZFLAGS"
     embuilder build bzip2 --pthreads $EMBUILDER_ARCH >/dev/null 2>&1 || embuilder build bzip2 $EMBUILDER_ARCH >/dev/null
 fi
+OPT="$OPT -I$PREFIX/include"; LINK="$LINK -L$PREFIX/lib"; LINK_CONFIGURE="${LINK_CONFIGURE:-} -L$PREFIX/lib"
+
+# The same recipe as tools/qc/build.sh, plus: zlib-ng's internal functions are
+# global symbols in its static library, and some collide with the tools'
+# (samtools' update_hash), so a second pass renames every one that is not zlib's
+# API (zlib.h) to zng_<name>.
+build_zlibng() {
+    fetch https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.2.5.tar.gz zlib-ng-2.2.5.tar.gz
+    unpack zlib-ng-2.2.5.tar.gz zlib-ng
+    local renames="" pass nm=nm
+    [ "$TARGET" = native ] || nm=emnm
+    for pass in 1 2; do
+        rm -rf "$WORK/zlib-ng"; mkdir -p "$WORK/zlib-ng"; cd "$WORK/zlib-ng"
+        # shellcheck disable=SC2086
+        $CMAKE "$SRC/zlib-ng" -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=ON -DBUILD_SHARED_LIBS=OFF \
+            -DZLIB_ENABLE_TESTS=OFF -DZLIBNG_ENABLE_TESTS=OFF -DWITH_GTEST=OFF -DCMAKE_C_FLAGS="$ZOPT$renames" \
+            > cmake.log 2>&1 || { tail -20 cmake.log; die "zlib-ng cmake failed"; }
+        make -j "$JOBS" zlib > build.log 2>&1 || { grep -i error build.log | head; die "zlib-ng failed"; }
+        [ "$pass" = 2 ] && break
+        local api; api=$(grep -oE '\b[A-Za-z_][A-Za-z0-9_]*\b' zlib.h | sort -u)
+        for s in $($nm -g libz.a 2>/dev/null | awk 'NF == 3 && $2 ~ /^[TDBSC]$/ { print $3 }' | sed 's/^_//' | sort -u); do
+            grep -qx "$s" <<< "$api" || renames="$renames -D$s=zng_$s"
+        done
+    done
+    cp libz.a "$PREFIX/lib/"; cp zlib.h zconf.h zlib_name_mangling.h "$PREFIX/include/"
+}
+
+build_libdeflate() {
+    fetch https://github.com/ebiggers/libdeflate/archive/refs/tags/v1.24.tar.gz libdeflate-1.24.tar.gz
+    unpack libdeflate-1.24.tar.gz libdeflate
+    rm -rf "$WORK/libdeflate"; mkdir -p "$WORK/libdeflate"; cd "$WORK/libdeflate"
+    local objs=()
+    for f in "$SRC"/libdeflate/lib/*.c "$SRC"/libdeflate/lib/*/cpu_features.c; do
+        local o; o="$(basename "$(dirname "$f")")_$(basename "$f" .c).o"
+        # shellcheck disable=SC2086
+        $CC $ZOPT -O2 -I"$SRC/libdeflate" -c "$f" -o "$o"; objs+=("$o")
+    done
+    if [ "$TARGET" = native ]; then ar rcs libdeflate.a "${objs[@]}"; else emar rcs libdeflate.a "${objs[@]}"; fi
+    cp libdeflate.a "$PREFIX/lib/"; cp "$SRC/libdeflate/libdeflate.h" "$PREFIX/include/"
+}
+[ -f "$PREFIX/lib/libz.a" ] || build_zlibng
+if [ "$HTS_DEFLATE" = libdeflate ]; then [ -f "$PREFIX/lib/libdeflate.a" ] || build_libdeflate; fi
 
 # A fresh copy of the source per target (these build in-tree).
 work_copy() { # srcdir
@@ -60,7 +117,8 @@ make_target() { # make args... (LDFLAGS set to the real link flags for WebAssemb
     fi
 }
 
-HTS_CONF=(--disable-lzma --disable-libcurl --disable-gcs --disable-s3 --without-libdeflate --disable-plugins)
+HTS_CONF=(--disable-lzma --disable-libcurl --disable-gcs --disable-s3 --disable-plugins)
+if [ "$HTS_DEFLATE" = libdeflate ]; then HTS_CONF+=(--with-libdeflate); else HTS_CONF+=(--without-libdeflate); fi
 
 build_htslib() { # [lib]: the library only (as a dependency), without installing bgzip/tabix
     fetch https://github.com/samtools/htslib/releases/download/1.25/htslib-1.25.tar.bz2 htslib-1.25.tar.bz2
@@ -99,7 +157,8 @@ build_bwa() {
     work_copy bwa
     cd "$WORK/bwa"
     if [ "$TARGET" = native ]; then
-        make -j "$JOBS" CC="$CC" CFLAGS="-g -Wall -Wno-unused-function -O2" > build.log 2>&1 || { tail build.log; die "bwa failed"; }
+        make -j "$JOBS" CC="$CC" CFLAGS="-g -Wall -Wno-unused-function -O2 -I$PREFIX/include" \
+            LIBS="-L$PREFIX/lib -lm -lz -lpthread" > build.log 2>&1 || { tail build.log; die "bwa failed"; }
         install_bin bwa bwa
     else
         emmake make -j "$JOBS" CC=emcc AR=emar CFLAGS="$OPT -Wno-unused-function" LIBS="$LINK -lm -lz -lpthread" \
@@ -226,7 +285,7 @@ build_vt() {
         -e 's#^\${LIBHTS} : .*#_unused_hts :#' -e 's# -llzma -lcurl -lcrypto##' \
         -e 's#\(\$(LIBPCRE2)\) \${LIBDEFLATE}#\1#' -e 's#\${LIBPCRE2} \${LIBDEFLATE}#${LIBPCRE2}#' Makefile
     if [ "$TARGET" = native ]; then
-        make -j "$JOBS" OPTFLAG="-O2 -Wno-c++11-narrowing" > build.log 2>&1 || { grep -E "error" build.log | head; die "vt build failed"; }
+        make -j "$JOBS" OPTFLAG="-O2 -Wno-c++11-narrowing -I$PREFIX/include -L$PREFIX/lib" > build.log 2>&1 || { grep -E "error" build.log | head; die "vt build failed"; }
         install_bin vt vt
     else
         # every emcc call gets the target flags; the bundled Makefiles keep their own

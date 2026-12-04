@@ -1,0 +1,29 @@
+--- a/asmcomp/arm64/selection.ml	2026-12-04 10:38:55
++++ b/asmcomp/arm64/selection.ml	2026-12-04 10:38:58
+@@ -174,23 +174,9 @@
+       | [Cop(Cmulf, args, _)] -> (Ispecific Inegmulf, args)
+       | _ -> super#select_operation op args dbg
+       end
+-  (* Recognize floating-point multiply and add/sub *)
+-  | Caddf ->
+-      begin match args with
+-      | [arg; Cop(Cmulf, args, _)] | [Cop(Cmulf, args, _); arg] ->
+-          (Ispecific Imuladdf, arg :: args)
+-      | _ ->
+-          super#select_operation op args dbg
+-      end
+-  | Csubf ->
+-      begin match args with
+-      | [arg; Cop(Cmulf, args, _)] ->
+-          (Ispecific Imulsubf, arg :: args)
+-      | [Cop(Cmulf, args, _); arg] ->
+-          (Ispecific Inegmulsubf, arg :: args)
+-      | _ ->
+-          super#select_operation op args dbg
+-      end
++  (* Floating-point multiply and add/sub are not fused (fmadd/fmsub): fused
++     results differ in the last bits from WebAssembly, which has no FMA
++     (bioinfo-universal patch, like -ffp-contract=off for C). *)
+   (* Recognize floating-point square root *)
+   | Cextcall("sqrt", _, _, _) ->
+       (Ispecific Isqrtf, args)

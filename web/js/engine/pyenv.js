@@ -9,9 +9,11 @@ export const ROOT = new URL("../../", import.meta.url).href; // web/
 /**
  * Start Pyodide with biobridge at /opt and each package zip extracted.
  * @param {{url: string, extractDir: string}[]} packages
+ * @param {Object<string, string>} [env] environment of the Python (e.g. PYTHONHASHSEED)
  */
-export async function createPython(packages, log) {
-  const pyodide = await loadPyodide({ indexURL: ROOT + "vendor/pyodide/", stdout: log, stderr: log });
+export async function createPython(packages, log, env) {
+  const pyodide = await loadPyodide({ indexURL: ROOT + "vendor/pyodide/", stdout: log, stderr: log,
+    ...(env ? { env } : {}) });
   const [bridge, ...zips] = await Promise.all([
     fetch(ROOT + "py/biobridge.py").then((r) => r.text()),
     ...packages.map((p) => fetch(ROOT + p.url).then((r) => r.arrayBuffer())),

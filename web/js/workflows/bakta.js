@@ -150,6 +150,7 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     { suffix: ".svg", label: "Genome plot (SVG)" },
     { suffix: ".txt", label: "Summary" },
   ],
+  browse: [{ suffix: ".fna" }, { suffix: ".gff3" }],
 
   buildEnv() {
     return {};
@@ -193,6 +194,26 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     verdict.textContent = `${n("CDSs").toLocaleString()} protein-coding genes, ` +
       `${n("tRNAs")} tRNAs, ${n("rRNAs")} rRNAs, ${n("ncRNAs")} ncRNAs` +
       (n("CRISPR arrays") ? `, ${n("CRISPR arrays")} CRISPR array${n("CRISPR arrays") === 1 ? "" : "s"}` : "") + ".";
+
+    // Hand the proteins, GFF3 and genome to the AMR and virulence workflow
+    const amrFiles = [".faa", ".gff3", ".fna"].map((suffix) => outputName({ suffix })).filter(Boolean);
+    root.querySelector("#to-amr")?.remove();
+    if (amrFiles.length === 3 && globalThis.bioOpenWith) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "link";
+      btn.id = "to-amr";
+      btn.textContent = "Screen this genome for resistance and virulence genes →";
+      btn.addEventListener("click", async () => {
+        const gbff = outputName({ suffix: ".gbff" });
+        const head = gbff ? await outputs[gbff].slice(0, 8192).text() : "";
+        const organism = (/^\s+ORGANISM\s+(.+)$/m.exec(head) || [])[1] || "";
+        const { guessOrganism } = await import("./amr.js");
+        globalThis.bioOpenWith("amr", amrFiles.map((n) => new File([outputs[n]], n)),
+          { "bakta-organism": guessOrganism(organism) });
+      });
+      verdict.after(btn);
+    }
 
     const stat = (label, v, unit = "") => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
     const len = Number(sum.sequence.Length || 0);
@@ -245,3 +266,13 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     table.append(tbody);
   },
 };
+
+// Helper Pythons also run the split hmmsearch jobs (tools/bakta/accel/bakta_fast.py):
+// they read the HMM files, so the database is mounted at /db in each of them too.
+const HELPER_DB = { name: bakta.data.name,
+  extras: (bakta.data.extras || []).map(({ name, mount }) => ({ name, mount })) };
+bakta.python.helperSetup += `
+from pyodide.code import run_js
+_dbmount = await run_js(f'import("{_root}js/engine/dbmount.js")')
+await _dbmount.mountData(pyodide_js.FS, js.JSON.parse(${JSON.stringify(JSON.stringify(HELPER_DB))}), "/db")
+`;

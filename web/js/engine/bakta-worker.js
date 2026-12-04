@@ -19,6 +19,7 @@
 import { INPUT_ROOT, DATA_ROOT } from "./tools.js";
 import { createPython, PageClient, ROOT } from "./pyenv.js";
 import * as datastore from "./datastore.js";
+import { addReadAhead } from "./dbmount.js";
 
 const PACKAGES = [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }];
 const PYODIDE_PACKAGES = ["pyrodigal", "biopython", "matplotlib", "pandas", "numpy", "pyyaml", "requests"];
@@ -26,37 +27,6 @@ const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond", "tRNAscan-SE", "blastn
 const OUT_DIR = "/work/out";
 
 let client = null;
-
-/**
- * Read-ahead for WORKERFS (files read from the browser's storage on demand).
- * WORKERFS reads each request with one synchronous Blob read; HMMER streams the
- * 1 GB Pfam database in small requests, so per-request cost dominated (minutes
- * instead of seconds). Cache one window per file: sequential reads grow it up to
- * 8 MB, random reads (SQLite pages) use 64 KB.
- */
-function addReadAhead(WORKERFS) {
-  const MIN = 64 << 10;
-  const MAX = 8 << 20;
-  const read = WORKERFS.stream_ops.read;
-  WORKERFS.stream_ops.read = function (stream, buffer, offset, length, position) {
-    const node = stream.node;
-    if (position >= node.size) return 0;
-    const c = node.readAhead;
-    if (c && position >= c.start && position + length <= c.start + c.data.length) {
-      buffer.set(c.data.subarray(position - c.start, position - c.start + length), offset);
-      return length;
-    }
-    if (length >= MAX) return read.call(this, stream, buffer, offset, length, position);
-    const sequential = c && position >= c.start && position <= c.start + c.data.length;
-    const win = Math.max(length, sequential ? Math.min(MAX, c.win * 2) : MIN);
-    const end = Math.min(node.size, position + win);
-    const data = new Uint8Array(WORKERFS.reader.readAsArrayBuffer(node.contents.slice(position, end)));
-    node.readAhead = { start: position, data, win };
-    const n = Math.min(length, data.length);
-    buffer.set(data.subarray(0, n), offset);
-    return n;
-  };
-}
 
 // Bakta's progress lines ("predict rRNAs...") become stages.
 const STAGE_RE = /^(Parse genome sequences|Start annotation|predict [^.]+|detect [^.]+|apply feature overlap filters|select features|improve annotations|Export annotation results)/;
@@ -69,7 +39,7 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-async function runBakta({ files, args, data, pythonWorkers }) {
+async function runBakta({ files, args, data, pythonWorkers, concurrentRna }) {
   log("Loading Python (Pyodide) and Bakta…");
   if (pythonWorkers > 1) self.postMessage({ type: "pmap-warm", workers: pythonWorkers, env: {} });
   const pyodide = await createPython(PACKAGES, log);
@@ -98,6 +68,7 @@ async function runBakta({ files, args, data, pythonWorkers }) {
   pyodide.globals.set("bakta_args", pyodide.toPy(args));
   pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
   pyodide.globals.set("python_workers", pythonWorkers || 1);
+  pyodide.globals.set("concurrent_rna", concurrentRna !== false);
   const code = await pyodide.runPythonAsync(`
 import os, sys, types
 sys.path[:0] = ["/opt", "/opt/bakta"]
@@ -120,8 +91,68 @@ def _hmmsearch_1cpu(*a, **k):
     return _hmmsearch(*a, **k)
 pyhmmer.hmmsearch = _hmmsearch_1cpu
 
+# C loops for the sORF stage (tools/bakta/accel), if staged; same results.
+# With helper Pythons: each hmmsearch (AntiFam, Pfam) split by HMM across them.
+try:
+    import bakta_fast
+    bakta_fast.install()
+    if python_workers > 1:
+        bakta_fast.split_hmmsearch(python_workers)
+except ImportError:
+    pass
+
 sys.argv = ["bakta"] + list(bakta_args)
 import bakta.main
+
+# The RNA gene and CRISPR predictions (and gene prediction) only read the genome
+# and write their own files: the first one asked for starts all of them at once
+# (asyncio tasks; JSPI lets each wait for its tool run on its own stack), and each
+# returns its own result when Bakta asks for it, in Bakta's order. Same results,
+# less waiting.
+if concurrent_rna:
+    import asyncio
+    from pyodide.ffi import run_sync
+    import bakta.config as _cfg
+    import bakta.features.t_rna, bakta.features.tm_rna, bakta.features.r_rna
+    import bakta.features.nc_rna, bakta.features.nc_rna_region, bakta.features.crispr
+    _rna = [("skip_trna", bakta.features.t_rna, "predict_t_rnas"),
+            ("skip_tmrna", bakta.features.tm_rna, "predict_tm_rnas"),
+            ("skip_rrna", bakta.features.r_rna, "predict_r_rnas"),
+            ("skip_ncrna", bakta.features.nc_rna, "predict_nc_rnas"),
+            ("skip_ncrna_region", bakta.features.nc_rna_region, "predict_nc_rna_regions"),
+            ("skip_crispr", bakta.features.crispr, "predict_crispr")]
+    _rna_orig = {name: getattr(mod, name) for _, mod, name in _rna}
+    _rna_tasks = {}
+    _rna_started = []
+    def _rna_start(data, sequences_path):
+        _rna_started.append(True)
+        async def call(f):
+            return f(data, sequences_path)
+        for skip, _, name in _rna:
+            if not getattr(_cfg, skip):
+                _rna_tasks[name] = asyncio.ensure_future(call(_rna_orig[name]))
+        # gene prediction (pyrodigal, in Python) comes next in Bakta: it runs on
+        # this thread while the RNA tools run on the page
+        if not _cfg.skip_cds:
+            async def cds():
+                return _cds_orig(data)
+            _rna_tasks["cds"] = asyncio.ensure_future(cds())
+    def _rna_wrap(name):
+        def predict(data, sequences_path):
+            if not _rna_started:
+                _rna_start(data, sequences_path)
+            task = _rna_tasks.pop(name, None)
+            return run_sync(task) if task is not None else _rna_orig[name](data, sequences_path)
+        return predict
+    for _, mod, name in _rna:
+        setattr(mod, name, _rna_wrap(name))
+    import bakta.features.cds
+    _cds_orig = bakta.features.cds.predict
+    def _cds_predict(data):
+        task = _rna_tasks.pop("cds", None)
+        return run_sync(task) if task is not None else _cds_orig(data)
+    bakta.features.cds.predict = _cds_predict
+
 try:
     bakta.main.main()
     rc = 0

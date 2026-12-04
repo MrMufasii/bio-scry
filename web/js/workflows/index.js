@@ -9,15 +9,26 @@ import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
 import { typing } from "./typing.js";
 import { raven } from "./raven.js";
+import { genomeBrowser } from "../browser/genome-browser.js";
+import { polish } from "./polish.js";
+import { plasmids } from "./plasmids.js";
+import { unicycler } from "./unicycler.js";
+import { amr } from "./amr.js";
+import { quality } from "./quality.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
   raven,
   spades,
+  unicycler,
+  polish,
+  quality,
   bakta,
   typing,
-  { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
+  amr,
+  plasmids,
   snippy,
   phylo,
+  genomeBrowser,
 ];

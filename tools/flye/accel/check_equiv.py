@@ -13,7 +13,7 @@ from flye.polishing.alignment import get_contigs_info
 import flye_accel
 # count fallbacks
 NONE = collections.Counter()
-for n in ["shift_gaps", "parse_cigar", "bubble_profile", "bubble_partition", "bubble_branches", "consensus_sequence"]:
+for n in ["shift_gaps", "parse_cigar", "bubble_profile", "bubble_partition", "bubble_branches", "bubble_finish", "consensus_sequence"]:
     f = getattr(flye_accel, n)
     def w(*a, _f=f, _n=n):
         r = _f(*a)
@@ -53,12 +53,16 @@ def run_all(tag):
 ref = run_all("python")
 import flye_fast; assert flye_fast.install()
 fast = run_all("c")
-# fallback paths: C partition/branches/consensus give up after the C profile
-real = {n: getattr(flye_accel, n) for n in ("bubble_partition", "bubble_branches", "consensus_sequence")}
+# fallback paths: C partition/branches/finish/consensus give up after the C profile
+real = {n: getattr(flye_accel, n) for n in ("bubble_partition", "bubble_branches", "bubble_finish", "consensus_sequence")}
 for n in real: setattr(flye_accel, n, lambda *a: None)
 fallback = run_all("fallback")
 assert fallback == ref, "fallback differs"
 for n, f in real.items(): setattr(flye_accel, n, f)
+# and only the fused bubble finish giving up (C branches, Python postprocess/output)
+flye_accel.bubble_finish = lambda *a: None
+assert run_all("fallback-finish")["bubbles"] == ref["bubbles"], "finish fallback differs"
+flye_accel.bubble_finish = real["bubble_finish"]
 for st in ("bubbles", "consensus"):
     for i, (a, b) in enumerate(zip(ref[st], fast[st])):
         if a != b: print("MISMATCH", st, jobs[i])

@@ -7,6 +7,15 @@
 # tRNAscan-SE, BLAST+ (oriC/oriT) and AMRFinderPlus are not ported yet: both runs
 # use --skip-trna --skip-ori and the AMRFinderPlus placeholder (tools/bakta/stubs).
 #
+# All output files are compared with tools/bakta/compare-outputs.py, genome.json
+# included (every score and E-value, as parsed JSON), apart from run dates.
+#
+# PYODIDE=1 also runs Bakta's Python in Pyodide (tools/bakta/pyodide-node.mjs, native
+# tools, with the accel module and helper Pythons if built) and compares that with the
+# native run too. The plot (genome.png/svg) is expected to differ there in the last
+# bits: Apple's libm and musl's sin/cos differ by an ulp for a few % of angles.
+# For identical pyhmmer scores the venv needs tools/bakta/build-native-pyhmmer.sh.
+#
 # Usage: tools/bakta/test-node.sh [threads] [genome.fasta]
 #   needs: native Bakta venv ($BUILD_ROOT/bakta-venv), light DB ($BUILD_ROOT/bakta-db/db-light),
 #          TARGET=native and TARGET=node tools/bakta/build-tools.sh
@@ -47,12 +56,21 @@ run() { # name bin-dir
 run native "$NATIVE"
 run wasm "$WORK/bin"
 
-# Compare: the feature table (TSV) without its header comments (they hold the run date).
-for f in genome.tsv genome.faa genome.ffn genome.gff3; do
-    if diff <(grep -v '^#' "$WORK/native/$f") <(grep -v '^#' "$WORK/wasm/$f") > /dev/null; then
-        echo "[test] $f identical"
-    else
-        echo "[test] $f DIFFERS"; diff <(grep -v '^#' "$WORK/native/$f") <(grep -v '^#' "$WORK/wasm/$f") | head -10
-    fi
-done
+if [ "${PYODIDE:-0}" = 1 ]; then
+    start=$(date +%s); mkdir -p "$WORK/tmp-pyodide"
+    accel=(); [ -d "$BUILD_ROOT/dist-web/bakta-accel" ] && accel=(--accel "$BUILD_ROOT/dist-web/bakta-accel" --helpers "$THREADS")
+    PATH="$NATIVE:$HERE/stubs:$PATH" node "$HERE/pyodide-node.mjs" ${accel[@]+"${accel[@]}"} -- "${ARGS[@]}" \
+        --tmp-dir "$WORK/tmp-pyodide" -o "$WORK/pyodide" "$GENOME" > "$WORK/pyodide.log" 2>&1 \
+        || { tail -30 "$WORK/pyodide.log"; exit 1; }
+    echo "[test] pyodide: $(( $(date +%s) - start )) s"
+fi
+
+# Compare every output (genome.json value by value); dates and run times excluded.
+status=0
+"$BUILD_ROOT/bakta-venv/bin/python" "$HERE/compare-outputs.py" "$WORK/native" "$WORK/wasm" || status=1
+if [ "${PYODIDE:-0}" = 1 ]; then
+    echo "[test] native vs Pyodide:"
+    "$BUILD_ROOT/bakta-venv/bin/python" "$HERE/compare-outputs.py" --no-plot "$WORK/native" "$WORK/pyodide" || status=1
+fi
 grep -A12 "^Annotation" "$WORK/wasm/genome.txt" | head -14
+exit $status
