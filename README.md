@@ -1,4 +1,6 @@
-# Bioinformatics Universal Porting
+# Bio-Scry
+
+(Repository name: Bioinformatics Universal Porting. The web app is called Bio-Scry.)
 
 A free bacterial-genomics platform that runs **on the user's own machine**, from:
 

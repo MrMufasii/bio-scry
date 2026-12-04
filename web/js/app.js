@@ -32,7 +32,9 @@ function h(spec, attrs, ...kids) {
 /** Replace an element's children (nulls and nested lists allowed). */
 function fill(el, ...kids) { el.replaceChildren(...kids.flat().filter((x) => x != null && x !== false)); }
 
+const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" aria-hidden="true"><path class="ring" d="M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56" stroke-width="2.3"/><path class="arc" d="M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26" stroke-width="2.3"/><circle class="pupil" cx="12" cy="12" r="3.1"/></svg>';
 const ICON = {
+  info: '<circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.4v.2"/>',
   samples: '<path d="M3 5.5h14M3 10h14M3 14.5h14"/>',
   compare: '<path d="M4 4v5h6M4 9v7h6M10 6.5h6M10 11.5h0M10 16h6M10 6.5v0M10 14v4M10 4.5v4"/>',
   browser: '<path d="M3 5h14M3 10h6M12 10h5M3 15h9M15 15h2"/>',
@@ -71,7 +73,7 @@ function parseRoute() {
   const p = (location.hash.replace(/^#\/?/, "") || "").split("/").map(decodeURIComponent);
   if (p[0] === "s" && project.samples.some((s) => s.id === p[1])) return { name: "sample", id: p[1], key: p[2] || "overview" };
   if (p[0] === "tool" && TOOLS.some((w) => w.id === p[1])) return { name: "tool", id: p[1] };
-  if (["compare", "browser", "data"].includes(p[0])) return { name: p[0] };
+  if (["compare", "browser", "data", "about"].includes(p[0])) return { name: p[0] };
   return { name: "samples" };
 }
 let route = { name: "samples" };
@@ -130,6 +132,7 @@ function renderChrome() {
   if (!foot.childElementCount) {
     foot.append(
       h("a.nav-item", { href: "#/data", id: "nav-data" }, icon("data"), h("span.nav-label", "Databases & storage")),
+      h("a.nav-item", { href: "#/about", id: "nav-about" }, icon("info"), h("span.nav-label", "Licences & references")),
       h("div.env", { title: caps.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}${c.ok ? "" : ": " + c.help}`).join("\n") },
         h("span.dot", { "data-st": missing.length ? "failed" : "done" }),
         h("span", missing.length ? "This browser can't run the tools" : "Runs on this computer. Nothing is uploaded.")),
@@ -142,6 +145,7 @@ function renderChrome() {
     );
   }
   $("#nav-data").setAttribute("aria-current", r.name === "data" ? "page" : "false");
+  $("#nav-about").setAttribute("aria-current", r.name === "about" ? "page" : "false");
 
   // breadcrumb
   const crumbs = $("#crumbs");
@@ -149,7 +153,8 @@ function renderChrome() {
   const parts = r.name === "sample" && s ? [["#/", "Samples"], [null, s.name]]
     : r.name === "tool" ? [[null, "Tools"], [null, TOOLS.find((w) => w.id === r.id).name]]
       : r.name === "compare" ? [[null, "Compare"]] : r.name === "browser" ? [[null, "Genome browser"]]
-        : r.name === "data" ? [[null, "Databases & storage"]] : [[null, "Samples"]];
+        : r.name === "data" ? [[null, "Databases & storage"]]
+          : r.name === "about" ? [[null, "Licences & references"]] : [[null, "Samples"]];
   fill(crumbs, ...parts.flatMap(([href, label], i) => [
     i ? h("span.sep", "/") : null, href ? h("a", { href }, label) : h("span", label)]).filter(Boolean));
 
@@ -267,7 +272,7 @@ const VIEWS = {
   samples(main) {
     if (!project.samples.length) {
       fill(main, h("div.empty",
-        h("div.empty-mark", { html: '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="32" cy="32" r="21"/><path d="M32 11a21 21 0 0 1 18.2 10.5" stroke-width="5" class="acc"/><path d="M14 43a21 21 0 0 0 9 8" stroke-width="5"/></svg>' }),
+        h("div.empty-mark", { html: MARK }),
         h("h1", "Add your sequencing files"),
         h("p", "Drop reads (FASTQ) or assemblies (FASTA) anywhere on this window. Files are grouped into samples by name, and every analysis runs on this computer."),
         h("div.empty-actions",
@@ -583,6 +588,49 @@ const VIEWS = {
     }
     return {};
   },
+
+  // ---- licences and references -----------------------------------------------------------------
+  about(main) {
+    const body = h("div");
+    const search = h("input", { type: "search", placeholder: "Find a tool, licence or author", "aria-label": "Filter" });
+    fill(main, h("div.about",
+      h("div.page-head", h("h1", "Licences & references")),
+      h("div.about-intro",
+        h("p", "Bio-Scry runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
+        h("p", "If you publish results, cite the tools that produced them, with the versions listed here. The citation each author asks for is given with its tool.")),
+      h("div.about-tools", search,
+        h("button.btn.quiet", { type: "button", onclick: () => download("bio-scry-references.txt", refsText) }, "Download the reference list")),
+      body));
+    let refsText = "";
+    import("./core/credits.js").then(({ CREDITS, DATABASES = [], NOTES = [] }) => {
+      const doi = (c) => (c.doi ? h("a", { href: "https://doi.org/" + c.doi, target: "_blank", rel: "noopener" }, "doi:" + c.doi) : null);
+      const entry = (c, isDb) => h("div.credit", { "data-text": JSON.stringify(c).toLowerCase() },
+        h("div", h("div.credit-name", c.name, c.version ? h("small", String(c.version)) : null),
+          h("div.credit-lic",
+            c.licence ? (c.licenceUrl ? h("a", { href: c.licenceUrl, target: "_blank", rel: "noopener" }, c.licence) : h("span", c.licence))
+              : h("span.warn", "licence to be confirmed"),
+            c.modified ? h("span.tag", { title: c.changes || "" }, "patched") : null,
+            c.source ? h("a", { href: c.source, target: "_blank", rel: "noopener" }, "source") : null)),
+        h("div.credit-body",
+          h("div.role", c.role || c.use || ""),
+          isDb && c.terms ? h("div", c.terms) : null,
+          c.modified && c.changes ? h("div.changes", "Changes in this build: " + c.changes) : null,
+          (c.cite || []).map((r) => h("div.ref", r.text, r.doi ? " " : "", doi(r)))));
+      const groups = new Map();
+      for (const c of CREDITS) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
+      fill(body,
+        [...groups].flatMap(([g, list]) => [h("h2", g), h("div.credit-list", list.map((c) => entry(c, false)))]),
+        DATABASES.length ? [h("h2", "Reference data"), h("div.credit-list", DATABASES.map((c) => entry(c, true)))] : null,
+        NOTES.length ? [h("h2", "Notes"), h("ul.about-notes", NOTES.map((n) => h("li", typeof n === "string" ? n : n.text || "")))] : null);
+      refsText = [...CREDITS, ...DATABASES].flatMap((c) => (c.cite || []).map((r) =>
+        `${c.name}${c.version ? " " + c.version : ""}: ${r.text}${r.doi ? " https://doi.org/" + r.doi : ""}`)).join("\n") + "\n";
+      search.oninput = () => {
+        const q = search.value.trim().toLowerCase();
+        for (const el of body.querySelectorAll(".credit")) el.hidden = !!q && !el.dataset.text.includes(q);
+      };
+    }, () => fill(body, h("p.muted", "The list of tools and references could not be loaded.")));
+    return {};
+  },
 };
 
 // --- links between steps ---------------------------------------------------------------------
@@ -613,9 +661,9 @@ project.restore().then(() => show(true));
 
 // Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-  globalThis.benchtop = { project, go };
+  globalThis.bioscry = { project, go };
   // Render a results screen from sample outputs.
-  globalThis.benchtopDebug = {
+  globalThis.bioscryDebug = {
     showResults: (outputs, id = "flye", inputs = []) => {
       go(`#/tool/${id}`);
       return showResults(TOOLS.find((w) => w.id === id), toolSteps[id].root, outputs, true, inputs);

@@ -1,7 +1,7 @@
 // What the workspace keeps between visits (IndexedDB, this browser only): each
 // sample's description and the state of its steps in "samples", and files (the
 // sample's own and the steps' results) in "blobs".
-const DB = "benchtop-workspace";
+const DB = "bioscry-workspace";
 /** Files larger than this are not kept (reads; they can be added again). */
 export const KEEP_MAX = 512 << 20;
 
