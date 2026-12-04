@@ -15,6 +15,11 @@
 // after exit); compiled WebAssembly is cached, so instantiation is cheap.
 // Input reads are read into memory once per run and shared by reference with
 // every tool instance at /input (never copied per tool call).
+//
+// Runs with opts.parallel can go to further tool hosts (a warm pool, see
+// pickHost), so independent tools run side by side. The page compiles each tool
+// once and unpacks each package once (into shared memory) for all hosts. Programs
+// started by a program (Perl's system()) share its files by reference.
 
 export const INPUT_ROOT = "/input";
 
@@ -174,51 +179,117 @@ export function applyChanges(hostFS, changed, sync) {
 // --- page side: forward to the tool host worker ------------------------------------------
 
 const ON_PAGE = typeof document !== "undefined";
-let host = null;
-const hostCalls = new Map(); // id -> { resolve, reject, onLine }
+const hostCalls = new Map(); // id -> { resolve, reject, onLine, host }
 let hostSeq = 0;
-const inputIds = new Map(); // File -> id (each File crosses to the host once)
+const inputIds = new Map(); // File -> id (each File crosses to each host once)
 
-function toolHost() {
-  if (host) return host;
-  host = new Worker(new URL("./tool-host.js", import.meta.url), { type: "module", name: "tool-host" });
-  host.onmessage = (e) => {
+// Tool hosts. Host 0 runs every tool by default (and holds the files drivers
+// share, see FileSync). Runs with opts.parallel (self-contained: their files
+// come in the bundle or as inputs) may go to further hosts, started on demand
+// and kept warm, so independent tools run at the same time: Perl, which runs on
+// its host's thread, and the file round trips of every tool's threads would
+// otherwise queue behind each other on one host.
+const hosts = []; // { worker, busy, inputs: Set<id> }
+const setup = new Map(); // "register:<name>" -> message, replayed to new hosts
+let dataMsg = null;
+export const MAX_HOSTS = Math.max(2, Math.min(8, (globalThis.navigator?.hardwareConcurrency || 4) >> 1));
+
+// Compiled tools, shared by every host (compiled once per page, not per host).
+const pageModules = new Map(); // wasm URL -> Promise<WebAssembly.Module>
+function pageModule(url) {
+  if (!pageModules.has(url)) {
+    const p = WebAssembly.compileStreaming(fetch(url));
+    p.catch(() => pageModules.delete(url));
+    pageModules.set(url, p);
+  }
+  return pageModules.get(url);
+}
+
+function newHost() {
+  const i = hosts.length;
+  const worker = new Worker(new URL("./tool-host.js", import.meta.url),
+    { type: "module", name: i ? "tool-host-" + i : "tool-host" });
+  const h = { worker, busy: 0, inputs: new Set() };
+  worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === "timing") { reportTiming(m.text); return; }
+    if (m.type === "package") { // a host asks for an unpacked package
+      pagePackage(m.url).then((entries) => worker.postMessage({ type: "package", url: m.url, entries }),
+        (err) => worker.postMessage({ type: "package", url: m.url, error: String(err) }));
+      return;
+    }
+    if (m.type === "module") { // a host asks for a compiled tool
+      pageModule(m.url).then((module) => worker.postMessage({ type: "module", url: m.url, module }),
+        (err) => worker.postMessage({ type: "module", url: m.url, error: String(err) }));
+      return;
+    }
     const call = hostCalls.get(m.id);
     if (!call) return;
     if (m.type === "line") { call.onLine?.(m.text); return; }
     hostCalls.delete(m.id);
+    call.host.busy--;
     if (m.error) call.reject(new Error(m.error));
     else call.resolve(m.result);
   };
-  host.onerror = (e) => {
-    for (const call of hostCalls.values()) call.reject(new Error("tool host failed: " + (e.message || e)));
-    hostCalls.clear();
+  worker.onerror = (e) => {
+    for (const [id, call] of hostCalls) {
+      if (call.host !== h) continue;
+      hostCalls.delete(id);
+      h.busy--;
+      call.reject(new Error("tool host failed: " + (e.message || e)));
+    }
   };
-  return host;
+  for (const m of setup.values()) worker.postMessage(m);
+  if (dataMsg) worker.postMessage(dataMsg);
+  hosts.push(h);
+  return h;
 }
 
-function hostCall(msg, transfer = [], onLine = null) {
+function firstHost() {
+  return hosts[0] || newHost();
+}
+function toolHost() {
+  return firstHost().worker;
+}
+/** A message every host gets (and hosts started later, for `key`ed setup messages). */
+function broadcast(msg, key = null) {
+  if (key) setup.set(key, msg);
+  if (!hosts.length) newHost(); // (replays setup)
+  else for (const h of hosts) h.worker.postMessage(msg);
+}
+
+/** The host for a parallel run: an idle one, else a new one, else the least busy. */
+function pickHost() {
+  const idle = hosts.find((h) => h.busy === 0);
+  if (idle) return idle;
+  if (hosts.length < MAX_HOSTS) return newHost();
+  return hosts.reduce((a, b) => (b.busy < a.busy ? b : a));
+}
+
+function hostCall(msg, transfer = [], onLine = null, h = firstHost()) {
   const id = ++hostSeq;
   return new Promise((resolve, reject) => {
-    hostCalls.set(id, { resolve, reject, onLine });
-    toolHost().postMessage({ ...msg, id }, transfer);
+    hostCalls.set(id, { resolve, reject, onLine, host: h });
+    h.busy++;
+    h.worker.postMessage({ ...msg, id }, transfer);
   });
 }
 
-/** Run on the host. transfer: buffers of stdin/bundle the caller gives up (no copy). */
+/** Run on a host. transfer: buffers of stdin/bundle the caller gives up (no copy). */
 function runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts, transfer = []) {
+  const h = opts?.parallel ? pickHost() : firstHost();
   const ids = [];
   for (const file of inputs || []) {
-    if (!inputIds.has(file)) {
-      inputIds.set(file, inputIds.size + 1);
-      toolHost().postMessage({ type: "input", id: inputIds.get(file), file });
+    if (!inputIds.has(file)) inputIds.set(file, inputIds.size + 1);
+    const id = inputIds.get(file);
+    if (!h.inputs.has(id)) {
+      h.inputs.add(id);
+      h.worker.postMessage({ type: "input", id, file });
     }
-    ids.push(inputIds.get(file));
+    ids.push(id);
   }
   return hostCall({ type: "run", name, args: Array.from(args, String), stdin, bundle, inputs: ids,
-    env, opts, live: !!onStderrLine }, transfer, onStderrLine);
+    env, opts, live: !!onStderrLine }, transfer, onStderrLine, h);
 }
 
 function reportTiming(text) {
@@ -243,34 +314,118 @@ export function register(name, base, opts = {}) {
   // absolute URLs: the host worker resolves them against its own location
   const preload = (opts.preload || []).map((p) => ({ ...p, url: new URL(p.url, globalThis.location.href).href }));
   defs.set(name, { script: href + ".js", wasm: href + ".wasm", preload, spawn: !!opts.spawn });
-  if (ON_PAGE) toolHost().postMessage({ type: "register", name, base: href, opts: { ...opts, preload } });
+  if (ON_PAGE) broadcast({ type: "register", name, base: href, opts: { ...opts, preload } }, "tool:" + name);
 }
 
 /** Register a script command: `name args` runs `runner path args` (e.g. a Perl script). */
 export function registerScript(name, runner, path) {
   defs.set(name, { runner, path });
-  if (ON_PAGE) toolHost().postMessage({ type: "script", name, runner, path });
+  if (ON_PAGE) broadcast({ type: "script", name, runner, path }, "tool:" + name);
 }
 
 export function isRegistered(name) {
   return defs.has(name);
 }
 
-const packages = new Map(); // url -> Promise<[{ path, data, mode, dir }]>
+/** A zip package's entries, fetched and unpacked. */
+async function unzipPackage(href) {
+  const { unzip } = await import("../lib/unzip.js");
+  return unzip(await fetch(href).then((r) => {
+    if (!r.ok) throw new Error(`Package not available: ${href} (${r.status})`);
+    return r.arrayBuffer();
+  }));
+}
+
+// On the page: packages unpacked once for every host, into one SharedArrayBuffer
+// that the hosts share (no copy per host, no unzip per host).
+const pagePackages = new Map(); // url -> Promise<[{ path, data, mode, dir }]>
+function pagePackage(href) {
+  if (!pagePackages.has(href)) {
+    const p = unzipPackage(href).then((entries) => {
+      if (!globalThis.crossOriginIsolated) return entries;
+      const shared = new SharedArrayBuffer(entries.reduce((n, e) => n + (e.data?.length || 0), 0));
+      let o = 0;
+      return entries.map((e) => {
+        if (!e.data) return e;
+        const data = new Uint8Array(shared, o, e.data.length);
+        data.set(e.data);
+        o += e.data.length;
+        return { ...e, data };
+      });
+    });
+    p.catch(() => pagePackages.delete(href));
+    pagePackages.set(href, p);
+  }
+  return pagePackages.get(href);
+}
+
+// Where a host gets packages from (tool-host.js: the page); null: unzip here.
+let packageSource = null;
+export function setPackageSource(fn) {
+  packageSource = fn;
+}
+
+const packages = new Map(); // url + mount -> Promise<{ files, dirs }>
 function loadPackage({ url, mount }) {
   const href = new URL(url, globalThis.location.href).href;
-  if (!packages.has(href)) {
-    packages.set(href, (async () => {
-      const { unzip } = await import("../lib/unzip.js");
-      const entries = await unzip(await fetch(href).then((r) => {
-        if (!r.ok) throw new Error(`Package not available: ${url} (${r.status})`);
-        return r.arrayBuffer();
-      }));
+  const key = href + " " + mount;
+  if (!packages.has(key)) {
+    packages.set(key, (async () => {
+      const entries = await (packageSource ? packageSource(href) : unzipPackage(href));
       const root = mount.replace(/\/$/, "");
-      return entries.map((e) => ({ ...e, path: root + "/" + e.path }));
+      const files = [];
+      const dirs = new Set();
+      for (const e of entries) {
+        const path = root + "/" + e.path;
+        if (e.dir) { dirs.add(path); continue; }
+        files.push({ path, data: e.data, mode: e.mode });
+        dirs.add(dirname(path));
+      }
+      // every directory with its parents, parents first: mounted with one mkdir each
+      for (const d of [...dirs]) for (let p = dirname(d); p !== "/" && !dirs.has(p); p = dirname(p)) dirs.add(p);
+      return { files, dirs: [...dirs].sort((a, b) => a.split("/").length - b.split("/").length) };
     })());
   }
-  return packages.get(href);
+  return packages.get(key);
+}
+
+/** Mount a package's files by reference (read-only, shared between instances):
+ * one mkdir per directory and the file nodes created directly, rather than a
+ * path lookup, open, write and chmod per file (Perl's library: ~2,000 files). */
+function mountPackage(FS, pkg, fromPackages) {
+  for (const d of pkg.dirs) {
+    try { FS.mkdir(d); } catch (_) { /* exists */ }
+  }
+  for (const f of pkg.files) {
+    let node;
+    try {
+      node = FS.mknod(f.path, (f.mode & 4095) | 32768, 0); // a regular file
+    } catch (_) { // exists already (two packages at one mount): replace its contents
+      node = FS.lookupPath(f.path, { follow: true }).node;
+      FS.chmod(f.path, f.mode);
+    }
+    node.contents = f.data;
+    node.usedBytes = f.data.length;
+    fromPackages.add(f.path);
+  }
+}
+
+/** A file's bytes without a copy: a view of the MEMFS node's contents. Whoever
+ * receives it shares the bytes (as processes share a file on disk). */
+function fileView(FS, path) {
+  try {
+    const node = FS.lookupPath(path, { follow: true }).node;
+    if (node.contents instanceof Uint8Array) return node.contents.subarray(0, node.usedBytes);
+    if (!node.contents && FS.isFile(node.mode)) return new Uint8Array(0);
+  } catch (_) { /* fall back */ }
+  return FS.readFile(path);
+}
+
+// Where a host gets compiled tools from (tool-host.js: the page, which compiles
+// each once for all hosts); null: compile here.
+let moduleSource = null;
+export function setModuleSource(fn) {
+  moduleSource = fn;
 }
 
 export function load(name) {
@@ -282,7 +437,7 @@ export function load(name) {
     loaded.set(name, (async () => {
       const [mod, compiled] = await Promise.all([
         import(def.script),
-        WebAssembly.compileStreaming(fetch(def.wasm)),
+        moduleSource ? moduleSource(def.wasm) : WebAssembly.compileStreaming(fetch(def.wasm)),
       ]);
       return { factory: mod.default, compiled };
     })());
@@ -309,7 +464,12 @@ export function shareFile(path, stamp, data) {
 }
 
 export function clearFileCache() {
-  if (ON_PAGE) { toolHost().postMessage({ type: "clear" }); return; }
+  if (ON_PAGE) {
+    dataMsg = null;
+    for (const h of hosts) h.inputs.clear(); // hosts drop their inputs too (see tool-host.js)
+    broadcast({ type: "clear" });
+    return;
+  }
   fileCache.clear();
   dataFiles = new Map(); // lets the browser drop reference data read for this run
 }
@@ -318,7 +478,11 @@ export function clearFileCache() {
 // storage: disk-backed until read). Set per run with setDataFiles().
 let dataFiles = new Map();
 export function setDataFiles(files) {
-  if (ON_PAGE) { toolHost().postMessage({ type: "data", files: files || new Map() }); return; }
+  if (ON_PAGE) {
+    dataMsg = { type: "data", files: files || new Map() };
+    broadcast(dataMsg);
+    return;
+  }
   dataFiles = files || new Map();
 }
 
@@ -445,7 +609,10 @@ function fastStdio(FS, fd, sinks) {
  * @param {{cwd?: string, liveStdout?: boolean, keepOutputs?: boolean}} [opts]
  *   cwd: working directory; liveStdout: also pass stdout lines to onStderrLine
  *   (for tools that log to stdout); keepOutputs: the page keeps a copy of every
- *   output (see FileSync) and returns large ones by reference only
+ *   output (see FileSync) and returns large ones by reference only; parallel:
+ *   the run may go to another tool host, so that it runs at the same time as
+ *   other runs (for self-contained runs only: files in the bundle or inputs, no
+ *   refs; see pickHost)
  * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array|null, string?][]}>}
  */
 export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, opts = {}) {
@@ -456,7 +623,9 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   }
   const t0 = performance.now();
   const { factory, compiled } = await load(name);
+  const tLoaded = performance.now();
   const preloaded = await Promise.all((def?.preload || []).map(loadPackage));
+  const tPkg = performance.now();
   const out = new ByteSink(opts.liveStdout ? onStderrLine : null);
   const err = new ByteSink(onStderrLine);
   const both = new ByteSink(null); // stdout and stderr in the order written (for 2>&1)
@@ -493,6 +662,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
       resolveExit(134);
     },
   });
+  const tInst = performance.now();
   const FS = mod.FS;
   fastStdio(FS, 1, [out, both]);
   fastStdio(FS, 2, [err, both]);
@@ -502,15 +672,8 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   });
   // Packages (read-only, shared by reference between instances).
   const fromPackages = new Set();
-  for (const entries of preloaded) {
-    for (const e of entries) {
-      if (e.dir) { mkdirTree(FS, e.path); continue; }
-      mkdirTree(FS, dirname(e.path));
-      FS.writeFile(e.path, e.data, { canOwn: true });
-      FS.chmod(e.path, e.mode);
-      fromPackages.add(e.path);
-    }
-  }
+  for (const pkg of preloaded) mountPackage(FS, pkg, fromPackages);
+  const tMounted = performance.now();
 
   if (inputs && inputs.length) {
     // WORKERFS only works inside workers (it reads synchronously), and tools run
@@ -528,10 +691,16 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     FS.writeFile(path, await inputBytes(file), { canOwn: true });
   }
 
+  const tInputs = performance.now();
+  let placedBytes = 0;
   const before = new Map();
   const place = (path, data) => {
+    placedBytes += data.length;
     mkdirTree(FS, dirname(path));
-    FS.writeFile(path, data); // copies: the cached array must stay unmodified
+    // A child program shares its caller's files (views from childBundle). Files
+    // from the page or a driver are copied: the cached array must stay unmodified.
+    if (opts.child && data.length) FS.writeFile(path, data, { canOwn: true });
+    else FS.writeFile(path, data);
     before.set(path, stamp(FS, path));
   };
   for (const d of bundle?.dirs || []) mkdirTree(FS, d);
@@ -583,7 +752,8 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
       seen.add(f);
       const was = before.get(f);
       if (was !== undefined && stamp(FS, f) === was) continue;
-      const data = FS.readFile(f);
+      // a child's files go to its caller's filesystem (this one is discarded): no copy
+      const data = opts.child ? fileView(FS, f) : FS.readFile(f);
       if (!opts.keepOutputs) {
         changed.push([f, data]);
         continue;
@@ -596,7 +766,10 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   const t = (a, b) => ((b - a) / 1000).toFixed(2);
   // Per-tool timing for performance work: setup (instantiate + files in), run, files out.
   const timing = `${name} ${args.slice(0, 3).join(" ")} | setup ${t(t0, tReady)} s, ` +
-    `run ${t(tReady, tDone)} s, outputs ${t(tDone, performance.now())} s`;
+    `run ${t(tReady, tDone)} s, outputs ${t(tDone, performance.now())} s` +
+    ` [load ${t(t0, tLoaded)} pkg ${t(tLoaded, tPkg)} inst ${t(tPkg, tInst)} mount ${t(tInst, tMounted)}` +
+    ` inputs ${t(tMounted, tInputs)} files ${t(tInputs, tReady)} (${(placedBytes / 1e6).toFixed(1)} MB)` +
+    `${opts.bundleTime ? " bundle " + opts.bundleTime : ""}]`;
   reportTiming(timing);
   return { code, stdout: out.bytes(), stderr: err.bytes(), combined: both.bytes(), changed };
 }
@@ -634,17 +807,22 @@ function childBundle(FS, argv, cwd) {
     }
   }
   const files = [];
-  for (const p of paths) if (!skip(p)) files.push([p, FS.readFile(p)]);
+  // shared, not copied: a snippy run's folder holds ~250 MB (its reads, the BAM,
+  // the BWA index) and each of its ~45 programs gets all of it
+  for (const p of paths) if (!skip(p)) files.push([p, fileView(FS, p)]);
   return { files, dirs: [...dirs].filter((d) => !skip(d)) };
 }
 
 async function runChild(parentFS, name, argv, stdin, cwd, runtime, env) {
+  const tb = performance.now();
   const bundle = childBundle(parentFS, argv, cwd);
+  const bundleTime = ((performance.now() - tb) / 1000).toFixed(2);
   const res = await run(name, argv, stdin, bundle, runtime.inputs, runtime.onLine,
-    { ...runtime.env, ...env }, { cwd, child: true });
+    { ...runtime.env, ...env }, { cwd, child: true, bundleTime });
   for (const [p, d] of res.changed) {
     mkdirTree(parentFS, dirname(p));
-    parentFS.writeFile(p, d);
+    if (d.length) parentFS.writeFile(p, d, { canOwn: true }); // the child's copy is discarded
+    else parentFS.writeFile(p, d);
   }
   // stderr was shown live already; the shell only needs it for redirections
   return { code: res.code, stdout: res.stdout, stderr: res.stderr, streamed: true };
