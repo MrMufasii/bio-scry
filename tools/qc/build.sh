@@ -13,6 +13,9 @@
 #                    through Rust's wasm32-unknown-emscripten target, without threads
 #                    (stable Rust's prebuilt std has no atomics), so it runs -t 1,
 #                    which is chopper's sequential and order-preserving path.
+#   porechop         Porechop_ABI 0.5.0's adapter trimming and read splitting: our C++
+#                    driver (porechop-driver.cpp) around its own SeqAn alignment code,
+#                    threaded; output byte-identical to upstream (known-adapter mode)
 #
 # ISA-L is built without its assembly kernels (arch=noarch) on both sides, so the
 # native reference runs the same C code as the browser.
@@ -28,7 +31,7 @@ DL="$BUILD_ROOT/dl"
 SRC="$BUILD_ROOT/src/qc"
 WORK="$BUILD_ROOT/build-qc-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/qc"; else OUT="$BUILD_ROOT/dist-$TARGET/qc"; fi
-TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper)
+TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper porechop)
 NAME=qc
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
@@ -174,6 +177,29 @@ build_chopper() {
         CARGO_TARGET_DIR="$O" cargo build --release --locked -j "$JOBS" --target wasm32-unknown-emscripten) \
         > "$O/build.log" 2>&1 || { tail -20 "$O/build.log"; die "chopper failed"; }
     install_bin "$O/wasm32-unknown-emscripten/release/chopper.js" chopper
+}
+
+# Porechop_ABI 0.5.0's trimming and splitting: our C++ driver (porechop-driver.cpp) around
+# its own alignment code (adapter_align.cpp, alignment.cpp, SeqAn 2 headers it ships), with
+# the adapter list generated from its adapters.py.
+build_porechop() {
+    fetch https://github.com/bonsai-team/Porechop_ABI/archive/refs/tags/v0.5.0.tar.gz porechop_abi-0.5.0.tar.gz
+    unpack porechop_abi-0.5.0.tar.gz porechop_abi
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng
+    local O="$WORK/porechop" P="$SRC/porechop_abi/porechop"; mkdir -p "$O"
+    python3 -I "$HERE/porechop-adapters.py" "$SRC/porechop_abi" "$O/porechop-adapters.inc"
+    # without -msse4.1: SeqAn would take the x86 path (_mm_pause) in its spin lock
+    local f o="${OPT/-msse4.1/}"
+    for f in adapter_align alignment; do
+        # shellcheck disable=SC2086
+        $CXX $o -O3 -DNDEBUG -std=c++14 -I"$P/include" -c "$P/src/$f.cpp" -o "$O/$f.o"
+    done
+    # shellcheck disable=SC2086
+    $CXX $o -O2 -std=c++14 -I"$P/include" -I"$O" -I"$ZNG/include" -c "$HERE/porechop-driver.cpp" -o "$O/driver.o"
+    # shellcheck disable=SC2086
+    $CXX $OPT "$O/driver.o" "$O/adapter_align.o" "$O/alignment.o" -o "$O/porechop$EXE" \
+        "$ZNG/lib/libz.a" $LINK -lpthread
+    install_bin "$O/porechop$EXE" porechop
 }
 
 for t in "${TOOLS[@]}"; do

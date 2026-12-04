@@ -1,5 +1,6 @@
 // Read QC: fastp for short reads (adapter and quality trimming, with its report)
-// and Filtlong or chopper for long reads. All run in this browser; read
+// and Filtlong or chopper for long reads, optionally after Porechop_ABI's adapter
+// trimming (tools/qc's C++ driver of it). All run in this browser; read
 // statistics before and after come from readstats (tools/qc). The species check
 // is fracgather (tools/qc): sourmash's sketch + gather against GTDB R214
 // representative genomes, kept in the browser's storage once downloaded.
@@ -51,19 +52,20 @@ const ASSEMBLY_OUTPUTS = [
 export const qc = {
   id: "qc",
   name: "Read QC",
-  sub: "fastp · Filtlong · chopper · species",
+  sub: "fastp · Porechop · Filtlong · chopper · species",
   template: "tpl-qc",
   busyLabel: "Checking reads…",
   againLabel: "Run QC again",
   addHint: "Add reads to start",
   tools: {
     fastp: "vendor/qc/fastp", filtlong: "vendor/qc/filtlong", readstats: "vendor/qc/readstats",
-    chopper: "vendor/qc/chopper", fracgather: "vendor/qc/fracgather",
+    chopper: "vendor/qc/chopper", fracgather: "vendor/qc/fracgather", porechop: "vendor/qc/porechop",
   },
   example: null,
   stages: [
     { id: "inspect", label: "inspect reads" },
     { id: "species", label: "species check" },
+    { id: "adapters", label: "long-read adapters" },
     { id: "filter", label: "trim + filter" },
     { id: "summary", label: "summary" },
   ],
@@ -172,6 +174,22 @@ export const qc = {
     const outputs = {};
     const species = await speciesCheck({ paths: reads, abund: true, values, say, outputs, files });
 
+    // long reads: Porechop_ABI's end trimming and middle-adapter splitting, if asked
+    say(">>> stage adapters");
+    let longIn = reads[0], longFiles = [];
+    if (type === "short" || !values.porechop) {
+      say(type === "short" ? "Adapters of short reads are trimmed by fastp." : "Long-read adapter trimming: off.");
+    } else {
+      if (reads.length > 1) throw new Error("Porechop takes one long-read file; add one file at a time.");
+      // trimmed reads on stdout, its log on stderr
+      const args = ["-i", reads[0], "-t", String(Math.min(values.threads, 16))];
+      say("$ porechop " + args.join(" "));
+      const pc = await runTool("porechop", args, null, { files: [], dirs: [] }, files, say, {}, {});
+      if (pc.code !== 0) return { code: pc.code, outputs: { "qc.log": new Blob([log.join("\n") + "\n"]) } };
+      longIn = "/work/porechop.fastq";
+      longFiles = [[longIn, pc.stdout]];
+    }
+
     say(">>> stage filter");
     const kept = {}; // cleaned reads' bytes, for their statistics
     let res;
@@ -193,9 +211,9 @@ export const qc = {
       // one thread: chopper's sequential path, which keeps the reads in input order
       // (the WebAssembly build has no threads; filtering is quick)
       const args = ["-q", String(values["min-q-long"] || 0), "-l", String(values["min-len-long"] || 1000),
-        "-t", "1", "-i", reads[0]];
+        "-t", "1", "-i", longIn];
       say("$ chopper " + args.join(" "));
-      res = await runTool("chopper", args, null, { files: [], dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
+      res = await runTool("chopper", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
       if (res.code === 0) {
         say(decoder.decode(res.stderr).trim());
         say("Compressing the kept reads…");
@@ -207,9 +225,9 @@ export const qc = {
       if (values["keep-percent"]) args.push("--keep_percent", String(values["keep-percent"]));
       if (values["target-bases"]) args.push("--target_bases", String(Math.round(Number(values["target-bases"]) * 1e6)));
       if (reads.length > 1) throw new Error("Filtlong takes one long-read file; add one file at a time.");
-      args.push(reads[0]);
+      args.push(longIn);
       say("$ filtlong " + args.join(" "));
-      res = await runTool("filtlong", args, null, { files: [], dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
+      res = await runTool("filtlong", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
       if (res.code === 0) {
         say("Compressing the kept reads…");
         outputs[qcName(reads[0])] = await gzip(res.stdout);

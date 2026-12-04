@@ -170,8 +170,8 @@ EOF
 
 # Phylogeny: snp-sites, snp-dists, FastTree (snippy-core is in snippy.zip)
 cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDOR/phylo/"
-# Read QC: fastp, Filtlong, readstats, chopper, fracgather (species check)
-cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats,chopper,fracgather}.{js,wasm} "$VENDOR/qc/"
+# Read QC: fastp, Filtlong, readstats, chopper, fracgather (species check), porechop
+cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats,chopper,fracgather,porechop}.{js,wasm} "$VENDOR/qc/"
 # Species-check database mirror (GTDB R214 reps, from tools/qc/make-gtdb-db.py), if built:
 # installed into the browser's storage from vendor/gtdb-sketches on request.
 FGDB="$BUILD_ROOT/data/sourmash/gtdb-rs214-reps.k31.fgdb"
