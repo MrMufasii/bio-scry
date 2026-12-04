@@ -160,11 +160,33 @@ const CODON = new Map();
 for (let i = 0; i < 64; i++) CODON.set(BASES[i >> 4] + BASES[(i >> 2) & 3] + BASES[i & 3], AAS[i]);
 /** Start codons of table 11. */
 export const START_CODONS_11 = ["ATG", "GTG", "TTG", "CTG", "ATT", "ATC", "ATA"];
+// The other tables a bacterial annotation can name (/transl_table), as their
+// differences from table 11: 4 (Mycoplasma, Spiroplasma: TGA is Trp) and 25
+// (Gracilibacteria, SR1: TGA is Gly); 1 is the standard code with fewer starts.
+const TABLE_CODONS = { 4: { TGA: "W" }, 25: { TGA: "G" } };
+/** Start codons by translation table (NCBI's tables 1, 4, 11 and 25). */
+export const START_CODONS = {
+  1: ["TTG", "CTG", "ATG"],
+  4: ["TTA", "TTG", "CTG", "ATT", "ATC", "ATA", "ATG", "GTG"],
+  11: START_CODONS_11,
+  25: ["TTG", "ATG", "GTG"],
+};
+/** The start codons of a translation table (table 11's for a table not listed). */
+export const startCodons = (table = 11) => START_CODONS[table] || START_CODONS_11;
 const EXPAND = {};
 for (const [c, m] of Object.entries(IUPAC)) EXPAND[c] = [..."ACGT"].filter((b) => m & IUPAC[b]);
 
-/** The amino acid of a codon (upper case DNA or RNA); X when ambiguous, * for stop. */
-export function codonToAa(codon) {
+/**
+ * The amino acid of a codon (upper case DNA or RNA); X when ambiguous, * for stop.
+ * @param {number} [table] NCBI translation table: 11 (default; 1 reads the same), 4 or 25
+ */
+export function codonToAa(codon, table = 11) {
+  const other = TABLE_CODONS[table];
+  if (other) {
+    const aa = other[codon.replace(/U/g, "T")];
+    if (aa) return aa;
+    if (/[^ACGTU]/.test(codon)) return "X"; // ambiguous: not resolved for these tables
+  }
   const hit = CODON.get(codon);
   if (hit) return hit;
   const c = codon.replace(/U/g, "T");
@@ -182,17 +204,20 @@ export function codonToAa(codon) {
 
 /**
  * Translate with table 11, from the first base, whole codons only.
- * @param {{ cds?: boolean, toStop?: boolean }} [opts] cds: a start codon at the
- *   first position reads as M (GTG, TTG and the other table 11 starts);
- *   toStop: stop at the first stop codon (not included)
+ * @param {{ cds?: boolean, toStop?: boolean, table?: number }} [opts] cds: a start codon at the
+ *   first position reads as M (GTG, TTG and the other starts of the table);
+ *   toStop: stop at the first stop codon (not included); table: NCBI translation
+ *   table 11 (default), 1, 4 or 25
  */
 export function translate(seq, opts = {}) {
   const s = seq.toUpperCase();
   const out = [];
+  const table = opts.table || 11;
+  const starts = startCodons(table);
   for (let i = 0; i + 3 <= s.length; i += 3) {
     const codon = s.slice(i, i + 3);
-    let aa = codonToAa(codon);
-    if (i === 0 && opts.cds && START_CODONS_11.includes(codon.replace(/U/g, "T"))) aa = "M";
+    let aa = codonToAa(codon, table);
+    if (i === 0 && opts.cds && starts.includes(codon.replace(/U/g, "T"))) aa = "M";
     if (aa === "*" && opts.toStop) break;
     out.push(aa);
   }
@@ -530,7 +555,9 @@ const unescapeGff = (s) => s.replace(/%([0-9A-Fa-f]{2})/g, (_, h) => String.from
 /**
  * The features of a GFF3 text (up to ##FASTA), for searching and for picking a
  * gene as the region to work on. Whole-sequence rows (region, source) are left out.
- * @returns {{ chr, start, end, strand, type, id, name, gene, locusTag, product, phase }[]}
+ * @returns {{ chr, start, end, strand, type, id, name, gene, locusTag, product, phase,
+ *   parent, translTable, translExcept, pseudo, partial }[]} start is 0-based, end exclusive; translTable is 0
+ *   when the row names none; partial: the attribute partial=..., or start_range/end_range, is there
  */
 export function parseGff3(text) {
   const out = [];
@@ -560,6 +587,9 @@ export function parseGff3(text) {
       id: attr.ID || "", name: attr.Name || attr.gene || attr.locus_tag || attr.ID || "",
       gene: attr.gene || "", locusTag: attr.locus_tag || "", product: attr.product || attr.Note || "",
       phase: c[7] === "1" ? 1 : c[7] === "2" ? 2 : 0,
+      parent: attr.Parent || "", translTable: Number(attr.transl_table) || 0, translExcept: attr.transl_except || "",
+      pseudo: "pseudo" in attr || "pseudogene" in attr || /^pseudogen/i.test(attr.gene_biotype || ""),
+      partial: (attr.partial && attr.partial !== "false") || "start_range" in attr || "end_range" in attr || false,
     });
   }
   return out;
