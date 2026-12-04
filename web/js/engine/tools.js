@@ -19,7 +19,11 @@
 // Runs with opts.parallel can go to further tool hosts (a warm pool, see
 // pickHost), so independent tools run side by side. The page compiles each tool
 // once and unpacks each package once (into shared memory) for all hosts. Programs
-// started by a program (Perl's system()) share its files by reference.
+// started by a program (Perl's system()) share its files by reference; the stages
+// of a pipeline they start run at the same time on hosts of their own, connected
+// by blocking pipes in shared memory (runPipedChildren, pipe.js).
+
+import { PipeReader, PipeWriter, createPipe, breakPipe } from "./pipe.js";
 
 export const INPUT_ROOT = "/input";
 
@@ -182,6 +186,7 @@ const ON_PAGE = typeof document !== "undefined";
 const hostCalls = new Map(); // id -> { resolve, reject, onLine, host }
 let hostSeq = 0;
 const inputIds = new Map(); // File -> id (each File crosses to each host once)
+const inputFiles = new Map(); // id -> File (for runs a host asks for: pipeline stages)
 
 // Tool hosts. Host 0 runs every tool by default (and holds the files drivers
 // share, see FileSync). Runs with opts.parallel (self-contained: their files
@@ -189,10 +194,23 @@ const inputIds = new Map(); // File -> id (each File crosses to each host once)
 // and kept warm, so independent tools run at the same time: Perl, which runs on
 // its host's thread, and the file round trips of every tool's threads would
 // otherwise queue behind each other on one host.
-const hosts = []; // { worker, busy, inputs: Set<id> }
+const hosts = []; // { worker, busy, inputs: Set<id>, pipe }
 const setup = new Map(); // "tool:<name>" -> register message, replayed to new hosts
 let dataMsg = null;
 export const MAX_HOSTS = Math.max(2, Math.min(8, (globalThis.navigator?.hardwareConcurrency || 4) >> 1));
+
+// Pipeline stages (`bwa mem | samclip | samtools sort ...`) run at the same time,
+// each on a host of its own (a stage waiting for its pipe blocks its host's
+// thread), connected by pipes in shared memory (pipe.js). Those hosts are a pool
+// of their own, kept warm, at most PIPE_HOSTS: a pipeline that would need more
+// runs its stages one after another, as before. ?pipes=0 turns streaming off.
+export const PIPE_HOSTS = 4 * MAX_HOSTS;
+let streamPipes = globalThis.crossOriginIsolated === true &&
+  new URLSearchParams(globalThis.location?.search || "").get("pipes") !== "0";
+/** Run pipeline stages at the same time, connected by pipes (default: on where possible). */
+export function setStreamPipes(on) {
+  streamPipes = !!on && globalThis.crossOriginIsolated === true;
+}
 
 // Compiled tools, shared by every host (compiled once per page, not per host).
 const pageModules = new Map(); // wasm URL -> Promise<WebAssembly.Module>
@@ -205,14 +223,26 @@ function pageModule(url) {
   return pageModules.get(url);
 }
 
-function newHost() {
+function newHost(pipe = false) {
   const i = hosts.length;
   const worker = new Worker(new URL("./tool-host.js", import.meta.url),
-    { type: "module", name: i ? "tool-host-" + i : "tool-host" });
-  const h = { worker, busy: 0, inputs: new Set() };
+    { type: "module", name: pipe ? "tool-host-pipe-" + i : i ? "tool-host-" + i : "tool-host" });
+  const h = { worker, busy: 0, inputs: new Set(), pipe };
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === "timing") { reportTiming(m.text); return; }
+    if (m.type === "pipeline") { // a host's program runs a pipeline: its stages, at once
+      runPipeline(m).then((results) => {
+        const transfer = new Set();
+        for (const r of results || []) {
+          for (const b of [r.stdout, r.stderr, r.combined, ...r.changed.map(([, d]) => d)]) {
+            if (b?.buffer instanceof ArrayBuffer) transfer.add(b.buffer);
+          }
+        }
+        worker.postMessage({ type: "pipeline", id: m.id, results }, [...transfer]);
+      }, (err) => worker.postMessage({ type: "pipeline", id: m.id, error: String((err && err.stack) || err) }));
+      return;
+    }
     if (m.type === "package") { // a host asks for an unpacked package
       pagePackage(m.url).then((entries) => worker.postMessage({ type: "package", url: m.url, entries }),
         (err) => worker.postMessage({ type: "package", url: m.url, error: String(err) }));
@@ -260,10 +290,35 @@ function broadcast(msg, key = null) {
 
 /** The host for a parallel run: an idle one, else a new one, else the least busy. */
 function pickHost() {
-  const idle = hosts.find((h) => h.busy === 0);
+  const pool = hosts.filter((h) => !h.pipe);
+  const idle = pool.find((h) => h.busy === 0);
   if (idle) return idle;
-  if (hosts.length < MAX_HOSTS) return newHost();
-  return hosts.reduce((a, b) => (b.busy < a.busy ? b : a));
+  if (pool.length < MAX_HOSTS) return newHost();
+  return pool.reduce((a, b) => (b.busy < a.busy ? b : a));
+}
+
+/**
+ * Run the stages of a pipeline a host's program started (see runPipedChildren),
+ * each on an idle pipe host, all at once. Resolves to their results in order,
+ * or null when streaming is off or there are not enough hosts (the program then
+ * runs the stages one after another).
+ */
+function runPipeline(m) {
+  if (!streamPipes) return Promise.resolve(null);
+  const free = hosts.filter((h) => h.pipe && h.busy === 0);
+  let pipeHosts = hosts.filter((h) => h.pipe).length;
+  while (free.length < m.stages.length && pipeHosts < PIPE_HOSTS) { free.push(newHost(true)); pipeHosts++; }
+  if (free.length < m.stages.length) return Promise.resolve(null);
+  // (hosts are taken synchronously below: runOnHost marks them busy)
+  const onLine = hostCalls.get(m.parentId)?.onLine || null;
+  const files = (m.inputs || []).map((id) => inputFiles.get(id)).filter(Boolean);
+  const runs = m.stages.map((st, i) => runOnHost(st.name, st.args, st.stdin, st.bundle, files,
+    onLine, st.env, st.opts, [], free[i]));
+  // a stage that fails (its host broke) must not leave the others waiting on its pipes
+  return Promise.all(runs.map((r) => r.catch((err) => {
+    for (const st of m.stages) for (const sab of [st.opts.pipeIn, st.opts.pipeOut]) if (sab) breakPipe(sab);
+    throw err;
+  })));
 }
 
 function hostCall(msg, transfer = [], onLine = null, h = firstHost()) {
@@ -276,11 +331,14 @@ function hostCall(msg, transfer = [], onLine = null, h = firstHost()) {
 }
 
 /** Run on a host. transfer: buffers of stdin/bundle the caller gives up (no copy). */
-function runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts, transfer = []) {
-  const h = opts?.parallel ? pickHost() : firstHost();
+function runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts, transfer = [], host = null) {
+  const h = host || (opts?.parallel ? pickHost() : firstHost());
   const ids = [];
   for (const file of inputs || []) {
-    if (!inputIds.has(file)) inputIds.set(file, inputIds.size + 1);
+    if (!inputIds.has(file)) {
+      inputIds.set(file, inputIds.size + 1);
+      inputFiles.set(inputIds.size, file);
+    }
     const id = inputIds.get(file);
     if (!h.inputs.has(id)) {
       h.inputs.add(id);
@@ -417,6 +475,25 @@ function fileView(FS, path) {
     const node = FS.lookupPath(path, { follow: true }).node;
     if (node.contents instanceof Uint8Array) return node.contents.subarray(0, node.usedBytes);
     if (!node.contents && FS.isFile(node.mode)) return new Uint8Array(0);
+  } catch (_) { /* fall back */ }
+  return FS.readFile(path);
+}
+
+/** A file's bytes in shared memory, so that tool instances on other hosts get
+ * them without a copy: the file is moved there once (its MEMFS node then holds
+ * the shared array; a later write that grows it gives it an ordinary one again). */
+function sharedView(FS, path) {
+  try {
+    const node = FS.lookupPath(path, { follow: true }).node;
+    if (FS.isFile(node.mode) && (!node.contents || node.contents instanceof Uint8Array)) {
+      if (!node.usedBytes) return new Uint8Array(0);
+      if (!(node.contents.buffer instanceof SharedArrayBuffer)) {
+        const copy = new Uint8Array(new SharedArrayBuffer(node.usedBytes));
+        copy.set(node.contents.subarray(0, node.usedBytes));
+        node.contents = copy;
+      }
+      return node.contents.subarray(0, node.usedBytes);
+    }
   } catch (_) { /* fall back */ }
   return FS.readFile(path);
 }
@@ -596,6 +673,31 @@ function fastStdio(FS, fd, sinks) {
   };
 }
 
+/** A pipeline stage's stdout: blocks go into the pipe (straight from the tool's memory). */
+function pipeStdout(FS, writer) {
+  const stream = FS.getStream(1);
+  if (!stream || !stream.stream_ops) return;
+  stream.stream_ops = {
+    ...stream.stream_ops,
+    write(_stream, buffer, offset, length) {
+      writer.write(new Uint8Array(buffer.buffer, buffer.byteOffset + offset, length));
+      return length; // (discarded once the reader has gone, see pipe.js)
+    },
+  };
+}
+
+/** A pipeline stage's stdin: reads wait for the stage before (0 at its end). */
+function pipeStdin(FS, reader) {
+  const stream = FS.getStream(0);
+  if (!stream || !stream.stream_ops) return;
+  stream.stream_ops = {
+    ...stream.stream_ops,
+    read(_stream, buffer, offset, length) {
+      return reader.read(new Uint8Array(buffer.buffer, buffer.byteOffset + offset, length));
+    },
+  };
+}
+
 /**
  * Run a tool to completion.
  * @param {string} name registered tool
@@ -612,11 +714,22 @@ function fastStdio(FS, fd, sinks) {
  *   output (see FileSync) and returns large ones by reference only; parallel:
  *   the run may go to another tool host, so that it runs at the same time as
  *   other runs (for self-contained runs only: files in the bundle or inputs, no
- *   refs; see pickHost)
+ *   refs; see pickHost); pipeIn/pipeOut: SharedArrayBuffer pipes (pipe.js) for
+ *   stdin/stdout, for the stages of a pipeline (see runPipedChildren)
  * @returns {Promise<{code: number, stdout: Uint8Array, stderr: Uint8Array, changed: [string, Uint8Array|null, string?][]}>}
  */
 export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, opts = {}) {
   if (ON_PAGE) return runOnHost(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
+  if (!opts.pipeIn && !opts.pipeOut) return runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
+  try {
+    return await runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
+  } finally { // (also when the tool could not start: the stages next to it must not wait)
+    if (opts.pipeIn) new PipeReader(opts.pipeIn).close();
+    if (opts.pipeOut) new PipeWriter(opts.pipeOut).close();
+  }
+}
+
+async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opts) {
   const def = defs.get(name);
   if (def?.runner) { // a script: run its interpreter with the script path first
     return run(def.runner, [def.path, ...args], stdin, bundle, inputs, onStderrLine, env, opts);
@@ -631,7 +744,10 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
 
   // Programs that start other programs (Perl): commands go to the shell, whose
   // programs run here as further tool instances sharing this one's files.
-  const runtime = { inputs, onLine: onStderrLine, env: env || {} };
+  const runtime = { inputs, onLine: onStderrLine, env: env || {}, callId: opts.callId, inputIds: opts.inputIds };
+  // A pipeline stage (see runPipedChildren): stdin and/or stdout are pipes.
+  const pipeIn = opts.pipeIn ? new PipeReader(opts.pipeIn) : null;
+  const pipeOut = opts.pipeOut ? new PipeWriter(opts.pipeOut) : null;
   const spawnOpts = def?.spawn
     ? { bioSpawn: (cmd, inPath, outPath, cwd, FS) => spawnHost(cmd, inPath, outPath, cwd, FS, runtime) }
     : {};
@@ -661,8 +777,12 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
         return {};
       },
       preRun: [(m) => { if (env) Object.assign(m.ENV, env); }],
-      stdin: () => (stdin && si < stdin.length ? stdin[si++] : null),
-      stdout: (c) => { out.push(c); both.push(c); },
+      stdin: pipeIn
+        ? () => { const b = new Uint8Array(1); return pipeIn.read(b) ? b[0] : null; }
+        : () => (stdin && si < stdin.length ? stdin[si++] : null),
+      stdout: pipeOut
+        ? (c) => { if (c !== null) pipeOut.write(Uint8Array.of(c & 255)); }
+        : (c) => { out.push(c); both.push(c); },
       stderr: (c) => { err.push(c); both.push(c); },
       onExit: (code) => resolveExit(code),
       // An uncaught exception in the tool's main thread (a pthread under
@@ -679,9 +799,11 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   }
   const tInst = performance.now();
   const FS = mod.FS;
-  fastStdio(FS, 1, [out, both]);
+  if (pipeOut) pipeStdout(FS, pipeOut);
+  else fastStdio(FS, 1, [out, both]);
   fastStdio(FS, 2, [err, both]);
-  fastStdin(FS, () => {
+  if (pipeIn) pipeStdin(FS, pipeIn);
+  else fastStdin(FS, () => {
     const rest = stdin ? stdin.length - si : 0;
     return { stdin, si, rest, advance: (n) => { si += n; } };
   });
@@ -754,6 +876,8 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     if (e && e.name === "ExitStatus") code = e.status;
     else throw e;
   }
+  pipeOut?.close(); // end of file for the next stage, now rather than after the outputs
+  pipeIn?.close();
 
   const tDone = performance.now();
   const changed = [];
@@ -794,7 +918,7 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
 /** Files a child command needs from its parent's filesystem: everything under the
  * working directory, and each absolute path argument (with its directory's other
  * files) - except shared inputs/data, which every instance gets anyway. */
-function childBundle(FS, argv, cwd) {
+function childBundle(FS, argv, cwd, shared = false) {
   const skip = (p) => p === INPUT_ROOT || p.startsWith(INPUT_ROOT + "/") || p === DATA_ROOT ||
     p.startsWith(DATA_ROOT + "/") || p.startsWith("/dev") || p.startsWith("/proc");
   const paths = new Set();
@@ -824,8 +948,17 @@ function childBundle(FS, argv, cwd) {
   const files = [];
   // shared, not copied: a snippy run's folder holds ~250 MB (its reads, the BAM,
   // the BWA index) and each of its ~45 programs gets all of it
-  for (const p of paths) if (!skip(p)) files.push([p, fileView(FS, p)]);
+  // (for a stage on another host, in shared memory: see sharedView)
+  for (const p of paths) if (!skip(p)) files.push([p, shared ? sharedView(FS, p) : fileView(FS, p)]);
   return { files, dirs: [...dirs].filter((d) => !skip(d)) };
+}
+
+function applyChild(parentFS, changed) {
+  for (const [p, d] of changed) {
+    mkdirTree(parentFS, dirname(p));
+    if (d.length) parentFS.writeFile(p, d, { canOwn: true }); // the child's copy is discarded
+    else parentFS.writeFile(p, d);
+  }
 }
 
 async function runChild(parentFS, name, argv, stdin, cwd, runtime, env) {
@@ -833,14 +966,44 @@ async function runChild(parentFS, name, argv, stdin, cwd, runtime, env) {
   const bundle = childBundle(parentFS, argv, cwd);
   const bundleTime = ((performance.now() - tb) / 1000).toFixed(2);
   const res = await run(name, argv, stdin, bundle, runtime.inputs, runtime.onLine,
-    { ...runtime.env, ...env }, { cwd, child: true, bundleTime });
-  for (const [p, d] of res.changed) {
-    mkdirTree(parentFS, dirname(p));
-    if (d.length) parentFS.writeFile(p, d, { canOwn: true }); // the child's copy is discarded
-    else parentFS.writeFile(p, d);
-  }
+    { ...runtime.env, ...env }, { cwd, child: true, bundleTime, callId: runtime.callId, inputIds: runtime.inputIds });
+  applyChild(parentFS, res.changed);
   // stderr was shown live already; the shell only needs it for redirections
   return { code: res.code, stdout: res.stdout, stderr: res.stderr, streamed: true };
+}
+
+// Set by tool-host.js: runs a pipeline's stages on further hosts (via the page),
+// resolving to their results, or null (then they run one after another here).
+let pipelineRunner = null;
+export function setPipelineRunner(fn) {
+  pipelineRunner = fn;
+}
+
+/**
+ * The stages of a pipeline (shell.js) at the same time, as a shell runs them:
+ * each on a tool host of its own, stdout to the next one's stdin through a pipe
+ * (pipe.js), so that `bwa mem | samclip | samtools sort | ...` streams instead of
+ * each stage waiting for all of the one before. Their files come from this
+ * program's filesystem in shared memory (no copy per stage). Results in stage
+ * order; null when streaming is not available.
+ * @param {{name: string, argv: string[], stdin: Uint8Array|null, cwd: string, env: object}[]} stages
+ */
+async function runPipedChildren(parentFS, stages, runtime) {
+  if (!pipelineRunner || !globalThis.crossOriginIsolated || stages.length < 2) return null;
+  const pipes = stages.slice(1).map(() => createPipe());
+  const tb = performance.now();
+  const msgs = stages.map((st, i) => ({
+    name: st.name, args: st.argv, stdin: i === 0 ? st.stdin : null,
+    bundle: childBundle(parentFS, st.argv, st.cwd, true),
+    env: { ...runtime.env, ...st.env },
+    opts: { cwd: st.cwd, child: true, pipeIn: pipes[i - 1] || null, pipeOut: pipes[i] || null },
+  }));
+  const bundleTime = ((performance.now() - tb) / 1000).toFixed(2);
+  for (const m of msgs) m.opts.bundleTime = bundleTime;
+  const results = await pipelineRunner(msgs, runtime);
+  if (!results) return null;
+  for (const res of results) applyChild(parentFS, res.changed);
+  return results.map((res) => ({ code: res.code, stdout: res.stdout, stderr: res.stderr, streamed: true }));
 }
 
 async function spawnHost(cmd, inPath, outPath, cwd, FS, runtime) {
@@ -850,6 +1013,7 @@ async function spawnHost(cmd, inPath, outPath, cwd, FS, runtime) {
     FS, cwd, env: runtime.env, stdin,
     has: (n) => defs.has(n),
     run: (n, argv, input, wd, env) => runChild(FS, n, argv, input, wd, runtime, env),
+    runPipe: (stages) => runPipedChildren(FS, stages, runtime),
   });
   if (outPath) FS.writeFile(outPath, r.stdout);
   else if (r.stdout.length) FS.write(FS.getStream(1), r.stdout, 0, r.stdout.length);
