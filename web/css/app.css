@@ -800,3 +800,12 @@ svg.chart .ra-rev.alt { fill: color-mix(in srgb, var(--accent) 80%, var(--ink));
 .browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-text small, .browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-text br { display: none; }
 .browser-view:has(#gb-stage:not([hidden])) .gb-inputs .picked { margin: 0; }
 .browser-view:has(#gb-stage:not([hidden])) .gb-inputs .actions { margin: 0; padding: 0; border: 0; flex: 0 1 auto; gap: 12px; }
+
+/* --- genome browser on a wide window: an open tool docks beside the view, which stays in sight --- */
+.view-browser { container: gbview / size; }
+@container gbview (min-width: 1180px) {
+  #gb-stage:has(.gbt-pane:not([hidden])) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(420px, 42%); gap: 0 12px; align-items: start; }
+  #gb-stage:has(.gbt-pane:not([hidden])) > * { grid-column: 1; min-width: 0; }
+  #gb-stage:has(.gbt-pane:not([hidden])) > .gb-tools { grid-column: 2; grid-row: 1 / span 12; position: sticky; top: 0; max-height: calc(100cqh - 30px); overflow: auto; margin-bottom: 0; scrollbar-width: thin; }
+  #gb-stage:has(.gbt-pane:not([hidden])) .gbt-out { overflow-x: auto; }
+}

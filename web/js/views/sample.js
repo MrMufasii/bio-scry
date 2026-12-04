@@ -77,7 +77,7 @@ export function sampleView(main, r) {
 
     const todo = defs().filter((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)) && !project.isOff(d.key));
     const off = defs().filter((d) => project.isOff(d.key) && project.statusOf(s, d.key) !== "done");
-    const files = [...s.short, ...s.long, ...(s.assembly ? [s.assembly] : [])];
+    const files = [...s.short, ...s.long, ...(s.assembly ? [s.assembly] : []), ...(s.reference ? [s.reference] : [])];
     const runBox = h("div.run-box",
       h("div", h("h3", s.pipeline ? "Pipeline running" : todo.length ? "Run the pipeline" : "All steps are done"),
         h("p", s.pipeline ? "Steps run one after another. Progress and the log are in Activity; you can keep working in other tabs."
@@ -144,7 +144,16 @@ export function sampleView(main, r) {
     const wait = project.waitingOn(s, key);
     content.classList.toggle("is-waiting", !!wait && !step.outputs);
     const notes = [];
-    if (wait) {
+    const pickReference = () => {
+      const input = h("input", { type: "file", accept: ".fasta,.fa,.fna,.fas,.fsa,.gb,.gbk,.gbff,.fasta.gz,.fa.gz,.fna.gz",
+        onchange: () => { if (input.files[0]) project.setReference(s, input.files[0]); } });
+      input.click();
+    };
+    if (wait === "Needs a reference genome") {
+      notes.push(h("div.callout",
+        h("div", h("strong", "Add the reference genome."), " The reads are mapped to it and the consensus becomes this sample's assembly. Use a close relative: sequence the reference lacks is not recovered."),
+        h("button.btn.primary", { type: "button", onclick: pickReference }, "Choose reference…")));
+    } else if (wait) {
       const hasReads = s.short.length || s.long.length;
       notes.push(h("div.callout",
         h("div", h("strong", wait + "."), " ", hasReads ? "Run the assembly first; this step then uses its result." : "Add an assembly (FASTA) or reads to this sample."),
@@ -161,6 +170,9 @@ export function sampleView(main, r) {
     if ((key === "assemble" || key === "polish") && !wait && st !== "running") {
       const kinds = ["short", "long"].filter((k) => s[k].length && project.usesCleanedReads(s, k));
       if (kinds.length) notes.push(h("p.using", `Using the cleaned ${kinds.join(" and ")} reads from Read QC.`));
+    }
+    if (key === "assemble" && project.methodOf(s) === "ref-asm" && s.reference && st !== "running" && st !== "queued") {
+      notes.push(h("p.using", `Reference: ${s.reference.name}. `, h("button.link", { type: "button", onclick: pickReference }, "Change")));
     }
     fill(dyn, ...notes);
 

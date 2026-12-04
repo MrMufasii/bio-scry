@@ -98,6 +98,16 @@ export function removeSample(s) {
 }
 addEventListener("pagehide", () => { for (const s of pendingDrops.keys()) store.dropSample(s.id).catch(() => {}); });
 
+/** The genome a reference-guided assembly follows (FASTA; gzip is unpacked). */
+export async function setReference(s, file) {
+  const plain = file && /\.gz$/i.test(file.name) ? await gunzip(file) : file;
+  // "reference" in the name is how the tool tells it from the reads
+  s.reference = plain ? new File([plain], /ref/i.test(plain.name) ? plain.name : "reference_" + plain.name, { lastModified: plain.lastModified }) : null;
+  if (s.reference && methodsFor(s).some((m) => m.id === "ref-asm")) s.method = "ref-asm";
+  await saveFiles(s);
+  changed();
+}
+
 export function setNotes(s, text) { s.notes = text; saveMeta(s); changed(); }
 
 // --- pipeline settings (per project) --------------------------------------------------
@@ -149,12 +159,14 @@ const METHODS = {
   raven: { label: "Raven", note: "long reads, fastest" },
   "short-asm": { label: "SPAdes", note: "short reads" },
   hybrid: { label: "Unicycler", note: "short and long reads together" },
+  "ref-asm": { label: "Reference-guided", note: "a consensus of the reads along a reference genome you add" },
 };
 
 /** Assembly methods that fit the sample's reads, best first. */
 export function methodsFor(s) {
   const ids = s.short.length && s.long.length ? ["hybrid", "flye", "raven", "short-asm"]
     : s.long.length ? ["flye", "raven"] : s.short.length ? ["short-asm"] : [];
+  if (ids.length) ids.push("ref-asm");
   return ids.map((id) => ({ id, ...METHODS[id] }));
 }
 export const methodOf = (s) => (methodsFor(s).some((m) => m.id === s.method) ? s.method : methodsFor(s)[0]?.id) || null;
@@ -254,6 +266,7 @@ export function inputsFor(s, key) {
   if (key === "assemble") {
     const m = methodOf(s);
     if (m === "hybrid") return [...reads(s, "short"), ...reads(s, "long")];
+    if (m === "ref-asm") return s.reference ? [s.reference, ...reads(s, s.long.length ? "long" : "short")] : null;
     return reads(s, m === "short-asm" ? "short" : "long");
   }
   if (key === "polish") {
@@ -269,6 +282,7 @@ const sig = (files) => files.map((f) => `${f.name}:${f.size}:${f.lastModified}`)
 /** What a step is waiting for ("" if its input exists). */
 export function waitingOn(s, key) {
   if (inputsFor(s, key)) return "";
+  if (key === "assemble" && methodOf(s) === "ref-asm") return "Needs a reference genome";
   return key === "polish" || s.short.length || s.long.length ? "Needs the assembly" : "Needs an assembly";
 }
 
@@ -291,6 +305,15 @@ function prefill(s, key, step) {
   if (preset && !step.presetDone) {
     for (const [id, v] of Object.entries(preset)) { const el = step.root.querySelector("#" + id); if (el) el.value = v; }
     step.presetDone = true;
+  }
+  if (key === "assemble" && step.wf.id === "ref-asm" && s.reference) {
+    // (marked as chosen by the user, so the form's own guesses leave them alone)
+    for (const [id, v] of [["ra-mode", "consensus"], ["ref-pick", s.reference.name], ["ra-name", s.name]]) {
+      const el = step.root.querySelector("#" + id);
+      if (!el) continue;
+      if (el.value !== v) { el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); }
+      el.dataset.user = "1";
+    }
   }
   const sp = s.facts.species;
   if (key === "annotate" && sp && sp.name) {
@@ -473,6 +496,7 @@ function saveMeta(s) {
   if (!samples.includes(s)) return;
   const files = [...s.short.map((f) => fileRec(f, "short")), ...s.long.map((f) => fileRec(f, "long")),
     ...(s.assembly ? [fileRec(s.assembly, "assembly")] : []),
+    ...(s.reference ? [fileRec(s.reference, "reference")] : []),
     ...s.dropped.filter((d) => ![...s.short, ...s.long].some((f) => f.name === d.name))];
   const steps = {};
   for (const [slotKey, st] of Object.entries(s.steps)) {
@@ -486,7 +510,8 @@ function saveMeta(s) {
 async function saveFiles(s) {
   try {
     await store.dropBlobs(`${s.id}:in:`);
-    for (const [kind, list] of [["short", s.short], ["long", s.long], ["assembly", s.assembly ? [s.assembly] : []]]) {
+    for (const [kind, list] of [["short", s.short], ["long", s.long], ["assembly", s.assembly ? [s.assembly] : []],
+      ["reference", s.reference ? [s.reference] : []]]) {
       for (const f of list) if (f.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:in:${kind}:${f.name}`, f);
     }
   } catch (err) { console.warn("files not saved:", err); }
@@ -520,7 +545,7 @@ export async function restore() {
         const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
         if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
         const file = blob instanceof File ? blob : new File([blob], f.name, { lastModified: 0 });
-        if (f.kind === "assembly") s.assembly = file; else s[f.kind].push(file);
+        if (f.kind === "assembly" || f.kind === "reference") s[f.kind] = file; else s[f.kind].push(file);
       }
       const stored = {}; // slot -> { rec, outputs }
       for (const [slotKey, r] of Object.entries(rec.steps || {})) {
