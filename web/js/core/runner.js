@@ -128,10 +128,11 @@ export function createStep(wf, { fixedInputs = false, fromSample = true } = {}) 
       if (!files.length) return wf.addHint || "Add reads to start";
       return "";
     },
-    setState(s) { step.state = s; root.dataset.state = s; refresh(); emit(step); },
+    setState(s) { step.state = s; root.dataset.state = s; markStale(); refresh(); emit(step); },
     setFiles(list) {
       files = Array.from(list);
       renderPicked();
+      markStale();
       settled = Promise.resolve(wf.onFiles?.(files, root)).catch(() => {}).then(refresh);
       refresh();
       return step.settled;
@@ -180,6 +181,24 @@ export function createStep(wf, { fixedInputs = false, fromSample = true } = {}) 
     },
   };
 
+  // A tool's own page: results on show that came from other files than the ones now chosen.
+  const fileSig = (list) => list.map((f) => `${f.name}:${f.size}`).sort().join("|");
+  function markStale() {
+    if (fixedInputs) return;
+    const results = $("#results", root);
+    const shown = (step.state === "done" || step.state === "failed") && results && !results.hidden;
+    const stale = shown && fileSig(step.inputs || []) !== fileSig(files);
+    let note = $(".stale-note", root);
+    if (!stale) { note?.remove(); delete root.dataset.stale; return; }
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "stale-note";
+      results.prepend(note);
+    }
+    const from = (step.inputs || []).map((f) => f.name).join(", ");
+    note.textContent = `These results are from ${from || "files that are no longer chosen"}. The files above have changed: run again to update them.`;
+    root.dataset.stale = "1";
+  }
   function renderPicked() {
     picked.hidden = files.length === 0;
     picked.replaceChildren(...files.map((f) => {

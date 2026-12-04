@@ -702,10 +702,23 @@ const MENUS = {
 function openPalette() {
   palette(() => {
     const items = [];
-    const s = currentSample();
+    const s = currentSample() || (active?.name === "samples" && selection().length === 1 ? selection()[0] : null);
     if (s) {
       for (const d of project.stepDefs(s)) items.push({ group: s.name, label: `Go to ${d.label}`, run: () => go(`#/s/${s.id}/${d.key}`) });
       items.push({ group: s.name, label: "Run pipeline", run: () => runPipelines([s]) });
+      for (const it of sampleMenu([s])) {
+        if (it && it !== "-" && !it.disabled && !["Open", "Run pipeline", "Open in tool…", "Remove"].includes(it.label)) items.push({ group: s.name, label: it.label.replace(/…$/, ""), run: it.run });
+      }
+      for (const { id, files } of project.toolsFor(s)) {
+        items.push({ group: s.name, label: `Open in ${toolById(id).name}`, hint: files.map((f) => f.name).join(", "), keywords: toolById(id).sub || "", run: () => globalThis.bioOpenWith(id, files) });
+      }
+    }
+    const picked = selection();
+    if (!s && picked.length > 1) {
+      const g = `${picked.length} selected samples`;
+      items.push({ group: g, label: "Run pipeline", run: () => runPipelines(picked) },
+        { group: g, label: "Compare", run: () => { app.compareScope = picked.map((x) => x.id); go("#/compare"); } },
+        { group: g, label: "Export results (.zip)", run: () => exportResults(picked) });
     }
     for (const x of project.samples) items.push({ group: "Samples", label: x.name, hint: STATE_LABEL[sampleState(x)], keywords: x.facts.species?.name || "", run: () => go(`#/s/${x.id}`) });
     for (const [name, make] of Object.entries(MENUS)) {

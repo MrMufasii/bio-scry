@@ -26,12 +26,24 @@ const COLS = [
     cell: (s) => (num(s.facts.quality?.completeness) != null ? h("span", { title: `${s.facts.quality.contamination.toFixed(2)}% contamination` }, s.facts.quality.completeness.toFixed(1) + "%") : null) },
   { id: "amr", label: "Resistance", n: true, get: (s) => num(s.facts.amr?.genes),
     cell: (s) => s.facts.amr && h("span", { title: s.facts.amr.classes.join(", ") }, plural(s.facts.amr.genes, "gene")) },
+  { id: "genes", label: "Genes", n: true, off: true, title: "Protein-coding genes (annotation)", get: (s) => num(s.facts.annotation?.cds),
+    cell: (s) => s.facts.annotation && s.facts.annotation.cds.toLocaleString() },
   { id: "plasmids", label: "Plasmids", get: (s) => s.facts.plasmids?.text || null, cell: (s) => s.facts.plasmids?.text },
+  { id: "notes", label: "Notes", off: true, get: (s) => (s.notes || "").toLowerCase() || null, cell: (s) => s.notes && h("span.cell-notes", { title: s.notes }, s.notes) },
   { id: "status", label: "Pipeline", get: (s) => ["running", "queued", "failed", "partial", "idle", "done"].indexOf(sampleState(s)), cell: (s) => pipelineDots(s) },
 ];
 
 export function samplesView(main) {
   let sort = pref.get("grid.sort", { by: null, dir: 1 });
+  // which columns show (the name always does): the saved choice, else every column not marked off
+  let hidden = new Set(pref.get("grid.hidden", COLS.filter((c) => c.off).map((c) => c.id)));
+  const cols = () => COLS.filter((c) => c.id === "name" || !hidden.has(c.id));
+  const columnItems = () => COLS.filter((c) => c.id !== "name").map((c) => ({ label: c.label, checked: !hidden.has(c.id), run: () => {
+    hidden.has(c.id) ? hidden.delete(c.id) : hidden.add(c.id);
+    pref.set("grid.hidden", [...hidden]);
+    if (sort.by === c.id && hidden.has(c.id)) sort = { by: null, dir: 1 };
+    update();
+  } }));
   let filter = "";
   let rows = []; // samples as shown
   let inspectorFor = "";
@@ -101,7 +113,8 @@ export function samplesView(main) {
           sizes.length ? [h("dt", "Genome size"), h("dd", sizes.length > 1 ? `${bp(Math.min(...sizes))} to ${bp(Math.max(...sizes))}` : bp(sizes[0]))] : null),
         h("div.insp-actions",
           h("button.btn.primary", { type: "button", disabled: missing.length > 0 || list.every((s) => s.pipeline), onclick: () => runPipelines(list) }, icon("play"), "Run pipeline"),
-          h("button.btn", { type: "button", onclick: () => app.go("#/compare") }, "Compare"),
+          h("button.btn", { type: "button", title: "Resistance and virulence genes side by side, and a core-genome tree, for these samples",
+            onclick: () => { app.compareScope = list.map((s) => s.id); app.go("#/compare"); } }, "Compare"),
           h("button.btn", { type: "button", onclick: () => exportResults(list) }, "Export results"),
           h("button.btn", { type: "button", title: "The selected samples are one isolate: put their files together", disabled: list.some(project.isBusy),
             onclick: () => { project.mergeSamples(list[0], list.slice(1)); select([list[0].id]); } }, "Merge"),
@@ -168,6 +181,7 @@ export function samplesView(main) {
         { label: "Export the table (.tsv)", run: () => download("samples.tsv", project.summaryTsv(targets)) },
         { label: "Export results (.zip)", run: () => exportResults(targets) },
         "-",
+        { label: "Columns…", run: () => menu(actions.firstElementChild, columnItems()) },
         { label: "Pipeline settings…", run: () => app.pipelineSettings() }]) }, icon("more")),
       h("button.btn", { type: "button", onclick: () => app.chooseFiles() }, icon("plus"), "Add files"),
       h("button.btn.primary", { type: "button", disabled: missing.length > 0 || !targets.some((s) => !s.pipeline),
@@ -176,10 +190,10 @@ export function samplesView(main) {
 
     const all = rows.length > 0 && rows.every((s) => selected.has(s.id));
     fill(table,
-      h("thead", h("tr",
+      h("thead", { oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, columnItems()); } }, h("tr",
         h("th.chk", h("input", { type: "checkbox", checked: all, indeterminate: !all && list.length > 0, "aria-label": "Select all",
           onchange: (e) => select(e.target.checked ? rows.map((s) => s.id) : []) })),
-        COLS.map((c) => h("th" + (c.n ? ".num" : ""), { title: c.title || null, "aria-sort": sort.by === c.id ? (sort.dir > 0 ? "ascending" : "descending") : null,
+        cols().map((c) => h("th" + (c.n ? ".num" : ""), { title: c.title || null, "aria-sort": sort.by === c.id ? (sort.dir > 0 ? "ascending" : "descending") : null,
           onclick: () => { sort = sort.by !== c.id ? { by: c.id, dir: 1 } : sort.dir > 0 ? { by: c.id, dir: -1 } : { by: null, dir: 1 }; pref.set("grid.sort", sort); update(); } },
         h("span", c.label), sort.by === c.id ? icon(sort.dir > 0 ? "up" : "down") : null)))),
       h("tbody", rows.length ? rows.map((s) => h("tr", { class: (selected.has(s.id) ? "sel " : "") + (cursor === s.id ? "cursor" : ""),
@@ -191,8 +205,8 @@ export function samplesView(main) {
         } },
       h("td.chk", { onclick: (e) => e.stopPropagation() }, h("input", { type: "checkbox", checked: selected.has(s.id), "aria-label": `Select ${s.name}`,
         onchange: (e) => { cursor = anchor = s.id; e.target.checked ? selected.add(s.id) : selected.delete(s.id); update(); } })),
-      COLS.map((c) => h("td" + (c.n ? ".num" : ""), c.cell(s) || h("span.none", "–")))))
-        : h("tr.none-row", h("td", { colSpan: COLS.length + 1 }, "No sample matches the filter."))));
+      cols().map((c) => h("td" + (c.n ? ".num" : ""), c.cell(s) || h("span.none", "–")))))
+        : h("tr.none-row", h("td", { colSpan: cols().length + 1 }, "No sample matches the filter."))));
     renderInspector(list);
   }
 

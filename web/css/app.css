@@ -899,3 +899,7 @@ table.variants td.change { font-family: var(--mono); font-size: 12px; white-spac
 table.variants tr.go { cursor: pointer; }
 table.variants tr.go:hover td { background: var(--surface-2); }
 table.variants tr.go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stale-note { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--line-2); border-left: 3px solid var(--warn);
+  background: var(--surface-2); color: var(--ink-2); font-size: 13.5px; }
+.cell-notes { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; color: var(--ink-2); }
+table.matrix td.hit { cursor: pointer; }
