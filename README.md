@@ -398,11 +398,33 @@ whose steps feed each other:
 - Read QC's cleaned reads go to the assembler; the assembly (polished if there is one)
   goes to every later step as `<sample>.fasta`. Nothing is added twice.
 - "Run pipeline" queues every step that has not run. Steps run one at a time, on any
-  page; the top bar shows what is running. A step whose database is not installed is
+  tab; the status bar and Activity show what is running. A step whose database is not installed is
   skipped and says so. A result made from an input that has since changed is marked out
   of date.
-- Compare builds the core-genome tree from the samples; every tool is also available on
-  its own under Tools, and databases are managed under Databases & storage.
+- Compare lines up the samples' resistance and virulence genes (one column per gene) and
+  builds the core-genome tree; every tool is also available on its own under Tools, and
+  databases are managed under Databases & storage.
+
+The window works like a desktop application:
+
+- **Navigator** (left): samples with their steps, analyses, tools. Drag its edge to
+  resize; Ctrl/Cmd+B hides it.
+- **Tabs**: every sample, tool and page opens in a tab that keeps its state; the open
+  tabs come back with the project.
+- **Activity** (bottom, Ctrl/Cmd+J): every run of the session with its stage, time and
+  log; stop a run, reorder or cancel queued ones, save a log.
+- **Samples table**: sort by any column, filter, select with click, Shift and Ctrl/Cmd,
+  right-click for the sample's menu; the inspector shows the selection's results, files
+  and notes.
+- **Menu bar and command palette** (Ctrl/Cmd+K): every command, sample and tool by name.
+  `?` lists the keyboard shortcuts.
+- **Projects** (File menu or the project name): each project has its own samples and
+  results. Export results gives one .zip (`<sample>/<step>/<file>` plus `samples.tsv`).
+- **Pipeline settings** (Run menu): which steps "Run pipeline" includes, per project.
+  **Preferences**: appearance, processor threads, a notification when runs finish.
+
+Code: `web/js/app.js` (frame), `web/js/views/` (what a tab shows), `web/js/ui/` (menus,
+dialogs, palette, helpers), `web/js/core/` (samples, queue, storage).
 
 Samples, their files and every finished step's results are kept in this browser
 (IndexedDB, `web/js/core/store.js`) and come back when the page is opened again. Files
