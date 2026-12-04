@@ -261,6 +261,19 @@ function drawTable(root) {
   const tb = table.createTBody();
   for (const r of rows.slice(0, SHOWN)) {
     const tr = tb.insertRow();
+    if (root.showInBrowser) {
+      // the variant in the genome browser, with the reads that support it
+      const show = () => {
+        if (String(getSelection()) !== "") return; // selecting text in the row
+        const len = Math.max(r.ref.length, 1);
+        root.showInBrowser({ chr: r.chrom, start: r.pos - 1 - 60, end: r.pos - 1 + len + 60 });
+      };
+      tr.tabIndex = 0;
+      tr.classList.add("go");
+      tr.title = "Show in the genome browser";
+      tr.addEventListener("click", show);
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); show(); } });
+    }
     for (const c of cols) {
       const td = tr.insertCell();
       td.textContent = c.text ? c.text(r) : String(c.value(r) ?? "");

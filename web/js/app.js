@@ -808,11 +808,16 @@ app.openInTool = (s) => {
   })));
 };
 
-hooks.openBrowser = (files) => {
+let browserFiles = null; // the set of files last handed to the browser
+hooks.openBrowser = (files, region = null) => {
   genomeBrowser.mount(browserHost);
   go("#/browser");
   keepTab(active);
-  genomeBrowser.open(files);
+  // the same results again (another row of a table): go there, without loading them twice
+  const there = files === browserFiles && genomeBrowser.view?.tracks?.length > 0;
+  browserFiles = files;
+  const ready = there ? Promise.resolve() : genomeBrowser.open(files);
+  if (region) ready.then(() => genomeBrowser.view?.goTo(region, { animate: false }));
 };
 // Open a tool with files and settings (Bakta's results -> AMR screening).
 globalThis.bioOpenWith = (id, files, settings = {}) => {

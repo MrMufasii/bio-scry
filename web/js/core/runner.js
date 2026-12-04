@@ -12,7 +12,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 export const caps = checkCapabilities();
 export const missing = caps.filter((c) => !c.ok);
 
-/** Set by the app: { openBrowser(files), fromSample(button, wf, addFiles) }. */
+/** Set by the app: { openBrowser(files, region), fromSample(button, wf, addFiles) }. */
 export const hooks = { openBrowser() {}, fromSample: null };
 
 // --- events -------------------------------------------------------------------------
@@ -498,6 +498,8 @@ function addBrowseButton(wf, downloads, outputs, inputs) {
     const name = outputName(spec, outputs);
     if (name) files.push(new File([outputs[name]], name));
   }
+  // (a results table can open them at a place: root.showInBrowser({ chr, start, end }))
+  downloads.closest(".step").showInBrowser = files.length ? (region) => hooks.openBrowser(files, region) : null;
   if (!files.length) return;
   const b = document.createElement("button");
   b.type = "button";
@@ -615,6 +617,7 @@ export async function showResults(wf, root, outputs, ok, inputs = []) {
     a.querySelector("small").textContent = name;
     downloads.append(a);
   }
+  root.showInBrowser = null;
   if (ok && wf.browse) addBrowseButton(wf, downloads, outputs, inputs);
   results.hidden = false;
   const verdict = $("#verdict", root);

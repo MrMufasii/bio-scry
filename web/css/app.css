@@ -896,3 +896,6 @@ table.variants td.change { font-family: var(--mono); font-size: 12px; white-spac
 .var-filters select, .amr-filters select { width: auto; flex: 0 1 240px; }
 .amr-filters input[type="search"] { flex: 1 1 220px; max-width: 360px; }
 .from-sample { margin-top: 2px; }
+table.variants tr.go { cursor: pointer; }
+table.variants tr.go:hover td { background: var(--surface-2); }
+table.variants tr.go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
