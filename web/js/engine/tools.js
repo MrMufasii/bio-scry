@@ -626,12 +626,8 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   const tLoaded = performance.now();
   const preloaded = await Promise.all((def?.preload || []).map(loadPackage));
   const tPkg = performance.now();
-  const out = new ByteSink(opts.liveStdout ? onStderrLine : null);
-  const err = new ByteSink(onStderrLine);
-  const both = new ByteSink(null); // stdout and stderr in the order written (for 2>&1)
+  let out, err, both, resolveExit, exited;
   let si = 0;
-  let resolveExit;
-  const exited = new Promise((r) => { resolveExit = r; });
 
   // Programs that start other programs (Perl): commands go to the shell, whose
   // programs run here as further tool instances sharing this one's files.
@@ -640,7 +636,25 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
     ? { bioSpawn: (cmd, inPath, outPath, cwd, FS) => spawnHost(cmd, inPath, outPath, cwd, FS, runtime) }
     : {};
 
-  const mod = await factory({
+  // Each instance reserves its memory's maximum (16 GB for Memory64 tools) of
+  // address space. With many tools at once (several Snippy runs, each with 8
+  // freebayes jobs) the browser can run out of it: wait for others to finish.
+  let mod;
+  for (let attempt = 0; ; attempt++) {
+    out = new ByteSink(opts.liveStdout ? onStderrLine : null);
+    err = new ByteSink(onStderrLine);
+    both = new ByteSink(null); // stdout and stderr in the order written (for 2>&1)
+    exited = new Promise((r) => { resolveExit = r; });
+    try {
+      mod = await instantiate();
+      break;
+    } catch (e) {
+      if (!/could not allocate memory/i.test(String(e)) || attempt >= 1200) throw e;
+      await new Promise((r) => setTimeout(r, 100 + Math.random() * 200));
+    }
+  }
+  function instantiate() {
+    return factory({
     ...spawnOpts,
     instantiateWasm(imports, done) {
       WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled));
@@ -661,7 +675,8 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
       for (const ch of new TextEncoder().encode("\naborted: " + what + "\n")) err.push(ch);
       resolveExit(134);
     },
-  });
+    });
+  }
   const tInst = performance.now();
   const FS = mod.FS;
   fastStdio(FS, 1, [out, both]);

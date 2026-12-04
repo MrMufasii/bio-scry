@@ -48,12 +48,14 @@ const tools = {
 
 const decoder = new TextDecoder();
 
-/** How many samples to map at once, each with `threads` threads. */
+/** How many samples to map at once, each with `threads` threads: as many as
+ * there are tool hosts (half the cores, at most 8). Much of a Snippy run is
+ * single-threaded, so this beat fewer at once (6 E. coli samples, 15 cores:
+ * 2 at once 53 s, 3: 40 s, 4: 39 s, 6: 32 s). */
 export function sampleParallelism(threads) {
   const dev = Number(new URLSearchParams(globalThis.location?.search || "").get("parallel"));
   if (dev > 0) return Math.min(dev, MAX_HOSTS); // (timing runs)
-  const cores = globalThis.navigator?.hardwareConcurrency || 4;
-  return Math.max(1, Math.min(MAX_HOSTS, Math.ceil((2 * cores) / Math.max(1, threads))));
+  return threads > 0 ? MAX_HOSTS : 1;
 }
 
 export const phylo = {
