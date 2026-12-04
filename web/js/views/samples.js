@@ -24,8 +24,6 @@ const COLS = [
   { id: "n50", label: "N50", n: true, get: (s) => num(s.facts.assembly?.n50), cell: (s) => s.facts.assembly && bp(s.facts.assembly.n50) },
   { id: "complete", label: "Complete", n: true, title: "Completeness and contamination (CheckM)", get: (s) => num(s.facts.quality?.completeness),
     cell: (s) => (num(s.facts.quality?.completeness) != null ? h("span", { title: `${s.facts.quality.contamination.toFixed(2)}% contamination` }, s.facts.quality.completeness.toFixed(1) + "%") : null) },
-  { id: "st", label: "ST", n: true, get: (s) => (s.facts.mlst ? (Number(s.facts.mlst.st) || 0) : null),
-    cell: (s) => s.facts.mlst && h("span", { title: s.facts.mlst.scheme }, s.facts.mlst.st === "-" ? "none" : "ST" + s.facts.mlst.st) },
   { id: "amr", label: "Resistance", n: true, get: (s) => num(s.facts.amr?.genes),
     cell: (s) => s.facts.amr && h("span", { title: s.facts.amr.classes.join(", ") }, plural(s.facts.amr.genes, "gene")) },
   { id: "plasmids", label: "Plasmids", get: (s) => s.facts.plasmids?.text || null, cell: (s) => s.facts.plasmids?.text },
@@ -126,11 +124,10 @@ export function samplesView(main) {
         h("button.btn", { type: "button", disabled: s.pipeline || missing.length > 0, onclick: () => runPipelines([s]) }, icon("play"), s.pipeline ? "Running…" : "Run pipeline"),
         project.currentAssembly(s) ? h("button.btn", { type: "button", onclick: () => viewGenome(s) }, "View genome") : null),
       h("h3", "Results"),
-      f.species || f.assembly || f.mlst || f.amr || f.quality || f.annotation || f.plasmids ? h("dl.insp-facts",
+      f.species || f.assembly || f.amr || f.quality || f.annotation || f.plasmids ? h("dl.insp-facts",
         fact("Species", f.species && h("i", f.species.name), f.species?.mixed ? "possible contamination" : ""),
         fact("Assembly", f.assembly && bp(f.assembly.total), f.assembly ? `${plural(f.assembly.contigs, "contig")}, N50 ${bp(f.assembly.n50)}` : ""),
         fact("Completeness", num(f.quality?.completeness) != null && f.quality.completeness.toFixed(1) + "%", f.quality ? `${f.quality.contamination.toFixed(2)}% contamination` : ""),
-        fact("Sequence type", f.mlst && (f.mlst.st === "-" ? "No ST" : "ST" + f.mlst.st), f.mlst?.scheme),
         fact("Resistance", f.amr && plural(f.amr.genes, "gene"), f.amr?.classes.slice(0, 5).join(", ")),
         fact("Genes", f.annotation && f.annotation.cds.toLocaleString(), f.annotation ? `${f.annotation.trna} tRNA, ${f.annotation.rrna} rRNA` : ""),
         fact("Plasmids", f.plasmids?.text))
@@ -155,7 +152,7 @@ export function samplesView(main) {
     if (cursor && !project.samples.some((s) => s.id === cursor)) cursor = anchor = null;
 
     const col = COLS.find((c) => c.id === sort.by);
-    rows = project.samples.filter((s) => !filter || `${s.name} ${s.facts.species?.name || ""} ${s.facts.mlst ? "st" + s.facts.mlst.st : ""} ${s.notes || ""} ${dataText(s)}`.toLowerCase().includes(filter));
+    rows = project.samples.filter((s) => !filter || `${s.name} ${s.facts.species?.name || ""} ${s.notes || ""} ${dataText(s)}`.toLowerCase().includes(filter));
     if (col) {
       rows = rows.slice().sort((a, b) => {
         const x = col.get(a), y = col.get(b);

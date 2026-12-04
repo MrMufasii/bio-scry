@@ -34,7 +34,7 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/amrfinder/amrfinder.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/phylo/FastTree.wasm" ] || { echo "build first: TARGET=web tools/phylo/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
-[ -f "$BUILD_ROOT/dist-web/typing/mlst.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/typing/perl-extra.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/polish/polypolish.wasm" ] || { echo "build first: TARGET=web tools/polish/build.sh" >&2; exit 1; }
 ls "$BUILD_ROOT"/polish-wheels/pypolca-*.whl >/dev/null 2>&1 || { echo "run first: tools/polish/setup-python.sh" >&2; exit 1; }
@@ -233,8 +233,9 @@ if [ -f "$U/racon.wasm" ] && [ -f "$U/cpp_functions.so" ]; then
 else
     echo "skipping Unicycler (build: TARGET=web tools/unicycler/build.sh)" >&2
 fi
-# Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
-cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
+# CPAN modules ABRicate needs (built by tools/typing/build.sh). mlst and its PubMLST
+# database are not shipped: PubMLST data from 2025 on may not be redistributed.
+cp "$BUILD_ROOT"/dist-web/typing/perl-extra.zip "$VENDOR/typing/"
 # AMR and virulence: abricate (Perl, its BLAST databases, Path::Tiny); AMRFinderPlus is above
 cp "$BUILD_ROOT"/dist-web/amr/{abricate,perl-extra}.zip "$VENDOR/amr/"
 # Assembly quality: CheckM's tools and its Python (+ DendroPy); its data as a local

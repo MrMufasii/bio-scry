@@ -118,7 +118,6 @@ export const PIPELINE_STEPS = [
   { id: "polish", label: "Polishing", note: "Correct a long-read assembly with short reads" },
   { id: "quality", label: "Quality", note: "Completeness and contamination (CheckM)" },
   { id: "annotate", label: "Annotation", note: "Genes and features (Bakta)" },
-  { id: "typing", label: "Typing", note: "MLST sequence type" },
   { id: "amr", label: "Resistance", note: "Resistance and virulence genes (AMRFinderPlus)" },
   { id: "plasmids", label: "Plasmids", note: "Plasmid reconstruction and typing (MOB-suite)" },
 ];
@@ -186,7 +185,6 @@ export function stepDefs(s) {
   defs.push(
     { key: "quality", label: "Quality", wf: wfById("quality"), needs: "assembly" },
     { key: "annotate", label: "Annotation", wf: wfById("annotate"), needs: "assembly" },
-    { key: "typing", label: "Typing", wf: wfById("typing"), needs: "assembly" },
     { key: "amr", label: "Resistance & virulence", wf: wfById("amr"), needs: "assembly" },
     { key: "plasmids", label: "Plasmids", wf: wfById("plasmids"), needs: "assembly" },
   );
@@ -445,9 +443,6 @@ async function updateFacts(s, key, step) {
       }
     } else if (key === "assemble" || key === "polish") {
       await updateAssemblyFacts(s);
-    } else if (key === "typing") {
-      const row = (await text(out["mlst.tsv"])).split("\n")[0]?.split("\t");
-      if (row && row.length > 2) f.mlst = { scheme: row[1], st: row[2] };
     } else if (key === "amr") {
       const rows = tsv(await text(out["amr-combined.tsv"]));
       const amr = rows.filter((r) => /resistance|AMR/i.test(r.Type || ""));
@@ -581,11 +576,11 @@ export async function restore() {
 /** The samples table as TSV. */
 export function summaryTsv(list = samples) {
   const head = ["Sample", "Species", "Assembly length", "Contigs", "N50", "Completeness", "Contamination",
-    "Scheme", "ST", "AMR genes", "AMR classes", "CDS", "Notes"];
+    "AMR genes", "AMR classes", "CDS", "Notes"];
   const rows = list.map((s) => {
     const f = s.facts;
     return [s.name, f.species?.name, f.assembly?.total, f.assembly?.contigs, f.assembly?.n50,
-      f.quality?.completeness, f.quality?.contamination, f.mlst?.scheme, f.mlst?.st,
+      f.quality?.completeness, f.quality?.contamination,
       f.amr?.genes, f.amr?.classes.join(", "), f.annotation?.cds, (s.notes || "").replace(/\s+/g, " ")].map((x) => (x == null || Number.isNaN(x) ? "" : x));
   });
   return [head, ...rows].map((r) => r.join("\t")).join("\n") + "\n";
@@ -594,14 +589,33 @@ export function summaryTsv(list = samples) {
 /** Every result file of these samples, as zip entries: <sample>/<step>/<file>. */
 export function exportEntries(list = samples) {
   const out = [{ path: "samples.tsv", blob: new Blob([summaryTsv(list)]) }];
+  let amr = false;
   for (const s of list) {
     for (const def of stepDefs(s)) {
       const st = peekStep(s, def.key);
       if (st?.state !== "done" || !st.outputs) continue;
+      if (def.key === "amr") amr = true;
       for (const [name, blob] of Object.entries(st.outputs)) out.push({ path: `${s.name}/${def.label}/${name}`, blob });
     }
   }
+  if (amr) out.push({ path: "DATA-TERMS.txt", blob: new Blob([DATA_TERMS]) });
   return out;
 }
+const DATA_TERMS = `Terms of the reference data behind these results
+
+Results in the "Resistance & virulence" folders may come from databases that are free
+for academic and other non-commercial use only:
+
+- VFDB (virulence factors), CC BY-NC 4.0. Commercial users: contact VFDB.
+  https://www.mgc.ac.cn/VFs/main.htm
+- E. coli virulence factors (ecoli_vf): built from VFDB data, same terms.
+- CARD (resistance): free for research and academic use at academic, government and
+  non-profit institutions; companies need a licence from McMaster University.
+  https://card.mcmaster.ca/about
+
+AMRFinderPlus (NCBI), ResFinder and the NCBI resistance gene set carry no such limit.
+Which databases were searched is in each sample's amr-combined.tsv. Please cite the
+databases you used; the full list is in the app under Help > Licences and references.
+`;
 /** The open project ({ id, name }) and the others. */
 export const projects = store.projects;

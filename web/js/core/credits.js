@@ -489,7 +489,7 @@ export const CREDITS = [
     group: "Annotation",
     name: "BLAST+",
     version: "2.17.0",
-    role: "blastn, blastp, blastx, tblastn, makeblastdb and blastdbcmd: sequence searches for Bakta (oriC/oriT), AMRFinderPlus, StxTyper, mlst, abricate, MOB-suite and Unicycler.",
+    role: "blastn, blastp, blastx, tblastn, makeblastdb and blastdbcmd: sequence searches for Bakta (oriC/oriT), AMRFinderPlus, StxTyper, abricate, MOB-suite and Unicycler.",
     licence: "Public domain (US Government Work)",
     licenceUrl: "https://www.ncbi.nlm.nih.gov/IEB/ToolBox/CPP_DOC/lxr/source/doc/public/LICENSE",
     source: "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.17.0/",
@@ -531,19 +531,6 @@ export const CREDITS = [
   },
 
   // ------------------------------------------------ Typing, AMR and plasmids
-  {
-    group: "Typing, resistance and plasmids",
-    name: "mlst",
-    version: "2.35.0",
-    role: "Multi-locus sequence typing against the PubMLST schemes (finds the scheme by itself).",
-    licence: "GPL-2.0-only",
-    licenceUrl: "https://github.com/tseemann/mlst/blob/v2.35.0/LICENSE",
-    source: "https://github.com/tseemann/mlst",
-    modified: true,
-    changes: "Schemes with equal scores are compared in a fixed order, so the same genome always gets the same call.",
-    licenceNote: "README: \"Licence: GPL v2\", with the GPL 2 text in LICENSE; no \"or later\" wording.",
-    cite: [software("Seemann T", "2025", "mlst, version 2.35.0", "https://github.com/tseemann/mlst"), REF.pubmlst],
-  },
   {
     group: "Typing, resistance and plasmids",
     name: "ABRicate",
@@ -768,7 +755,7 @@ export const CREDITS = [
     group: "Variant calling and phylogeny",
     name: "any2fasta",
     version: "0.4.2 (the copy in Snippy 4.6.0)",
-    role: "Converts the reference (GenBank, EMBL, GFF, FASTA) to FASTA for Snippy, mlst and ABRicate.",
+    role: "Converts the reference (GenBank, EMBL, GFF, FASTA) to FASTA for Snippy and ABRicate.",
     licence: "GPL-3.0-only",
     licenceUrl: "https://github.com/tseemann/any2fasta/blob/master/LICENSE",
     source: "https://github.com/tseemann/any2fasta",
@@ -890,7 +877,7 @@ export const CREDITS = [
     group: "Language runtimes",
     name: "Perl",
     version: "5.40.2",
-    role: "Runs the Perl programs (Snippy, tRNAscan-SE, mlst, ABRicate) in the browser.",
+    role: "Runs the Perl programs (Snippy, tRNAscan-SE, ABRicate) in the browser.",
     licence: "Artistic-1.0-Perl OR GPL-1.0-or-later",
     licenceUrl: "https://github.com/Perl/perl5/blob/v5.40.2/README",
     source: "https://www.perl.org",
@@ -912,9 +899,9 @@ export const CREDITS = [
   },
   {
     group: "Language runtimes",
-    name: "CPAN modules for mlst and ABRicate",
+    name: "CPAN modules for ABRicate",
     version: "Moo 2.005005, Role::Tiny 2.002005, Class::Method::Modifiers 2.15, Sub::Quote 2.006009, JSON 4.11, Exporter::Tiny 1.006003, List::MoreUtils 0.430, Path::Tiny 0.150",
-    role: "Pure-Perl modules that mlst and ABRicate need beyond core Perl.",
+    role: "Pure-Perl modules that ABRicate needs beyond core Perl.",
     licence: "Artistic-1.0-Perl OR GPL-1.0-or-later; List::MoreUtils and Path::Tiny: Apache-2.0",
     licenceUrl: "https://dev.perl.org/licenses/",
     source: "https://metacpan.org",
@@ -1391,17 +1378,6 @@ export const DATABASES = [
     cite: [REF.amrfinderplus, REF.amrfinder2019],
   },
   {
-    name: "PubMLST typing schemes",
-    version: "the database bundled with mlst 2.35.0, dated 2025-12-29 (162 scheme folders)",
-    use: "mlst: allele sequences (as a BLAST database) and sequence type profiles.",
-    licence: "PubMLST Terms and Conditions (no SPDX identifier)",
-    terms: "\"All data submitted on or before 31 December 2024 may continue to be downloaded, used, and redistributed without restriction, subject only to proper scientific citation and acknowledgement.\" For data submitted on or after 1 January 2025: \"Downloading nomenclature data, including allele sequences, allele definitions, profiles, or sequence types, is permitted only for non-commercial academic research or public health surveillance use\", and users agree \"not to redistribute, publicly post, publish, transfer, or aggregate significant portions of the data into any public, semi-public, or commercial database, knowledgebase, software system, or service\". Required acknowledgement: \"This publication made use of the PubMLST website (https://pubmlst.org/) sited at the University of Oxford. The development of that website was funded by the Wellcome Trust.\"",
-    termsUrl: "https://pubmlst.org/terms-conditions",
-    source: "https://pubmlst.org/",
-    cite: [REF.pubmlst],
-    verify: "The bundled database is dated 2025-12-29, so it may contain alleles and profiles submitted after 31 December 2024, which PubMLST's terms restrict (non-commercial use, no redistribution of significant portions). How much of the bundle is post-2024 data was not determined: see NOTES.",
-  },
-  {
     name: "CARD (Comprehensive Antibiotic Resistance Database)",
     version: "the set bundled with ABRicate 1.4.0 (6,052 sequences)",
     use: "The card screen in ABRicate.",
@@ -1496,7 +1472,7 @@ export const NOTES = [
   {
     id: "gpl2-only",
     title: "Components under GPL version 2 only",
-    text: "SPAdes, Snippy, mlst and ABRicate are licensed under the GNU GPL version 2 without an \"or any later version\" grant (SPAdes says so in its LICENSE; the other three say \"GPL v2\" in their READMEs). QUAST, whose metric definitions the app re-implements, is also GPL version 2 only. Zstandard offers GPL version 2 only as one of two choices and is used under its BSD licence. GPL-2.0-only and GPL-3.0 code cannot be combined into one program, which is one reason these tools run as separate programs: Unicycler (GPL 3 or later) starts SPAdes (GPL 2 only) as a separate program, as it does natively.",
+    text: "SPAdes, Snippy and ABRicate are licensed under the GNU GPL version 2 without an \"or any later version\" grant (SPAdes says so in its LICENSE; the other two say \"GPL v2\" in their READMEs). QUAST, whose metric definitions the app re-implements, is also GPL version 2 only. Zstandard offers GPL version 2 only as one of two choices and is used under its BSD licence. GPL-2.0-only and GPL-3.0 code cannot be combined into one program, which is one reason these tools run as separate programs: Unicycler (GPL 3 or later) starts SPAdes (GPL 2 only) as a separate program, as it does natively.",
   },
   {
     id: "gpl3",
@@ -1522,8 +1498,8 @@ export const NOTES = [
   {
     id: "non-commercial-data",
     title: "Reference data with non-commercial or restricted terms",
-    text: "VFDB is CC BY-NC 4.0 (non-commercial use; commercial users are asked to contact VFDB). It is used by ABRicate's vfdb screen, is the stated source of the ecoli_vf collection, and is a component of the Bakta database. CARD may be used without charge only for non-commercial, research or academic purposes by people at academic, government or non-profit institutions; any use by a commercial organisation needs written permission and a licence from McMaster University. PubMLST data submitted from 1 January 2025 may be downloaded only for non-commercial academic research or public health surveillance and may not be redistributed in significant portions; data submitted up to 31 December 2024 may be used and redistributed with citation. The mlst database shipped here is dated 2025-12-29. Users in companies, and anyone hosting a public copy of the app, should check these terms.",
-    links: ["https://www.mgc.ac.cn/VFs/main.htm", "https://card.mcmaster.ca/about", "https://pubmlst.org/terms-conditions"],
+    text: "VFDB is CC BY-NC 4.0 (non-commercial use; commercial users are asked to contact VFDB). It is used by ABRicate's vfdb screen, is the stated source of the ecoli_vf collection, and is a component of the Bakta database. CARD may be used without charge only for non-commercial, research or academic purposes by people at academic, government or non-profit institutions; any use by a commercial organisation needs written permission and a licence from McMaster University. The app marks these databases in the resistance and virulence tool and adds a DATA-TERMS.txt file to exported results. MLST is not included: PubMLST data submitted from 1 January 2025 may not be redistributed in significant portions, so the typing database cannot be shipped with the app. Users in companies, and anyone hosting a public copy of the app, should check these terms.",
+    links: ["https://www.mgc.ac.cn/VFs/main.htm", "https://card.mcmaster.ca/about"],
   },
   {
     id: "attribution-data",
@@ -1533,7 +1509,7 @@ export const NOTES = [
   {
     id: "cite-versions",
     title: "What to cite",
-    text: "Cite the tools you used, with their versions, and the databases with their versions or dates; the versions are the ones on this page. AMRFinderPlus asks for both the software version and the database version. ABRicate and mlst ask that the software and the database used both be cited. freebayes and BWA-MEM are cited by their arXiv preprints, as their authors ask. Tools without a paper (Filtlong, Snippy, mlst, ABRicate, seqtk, samclip, any2fasta, snp-dists) are cited as software with their address.",
+    text: "Cite the tools you used, with their versions, and the databases with their versions or dates; the versions are the ones on this page. AMRFinderPlus asks for both the software version and the database version. ABRicate asks that the software and the database used both be cited. freebayes and BWA-MEM are cited by their arXiv preprints, as their authors ask. Tools without a paper (Filtlong, Snippy, ABRicate, seqtk, samclip, any2fasta, snp-dists) are cited as software with their address.",
   },
   {
     id: "public-domain",

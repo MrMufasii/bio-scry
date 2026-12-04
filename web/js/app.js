@@ -20,7 +20,7 @@ const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 const TOOL_GROUPS = [
   ["Reads", ["qc"]],
   ["Assembly", ["flye", "raven", "short-asm", "hybrid", "ref-asm", "polish"]],
-  ["Genome", ["quality", "annotate", "typing", "amr", "plasmids"]],
+  ["Genome", ["quality", "annotate", "amr", "plasmids"]],
   ["Comparison", ["variants", "phylo"]],
 ];
 {

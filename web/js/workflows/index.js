@@ -7,7 +7,6 @@ import { bakta } from "./bakta.js";
 import { snippy } from "./snippy.js";
 import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
-import { typing } from "./typing.js";
 import { raven } from "./raven.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
 import { polish } from "./polish.js";
@@ -27,7 +26,6 @@ export const WORKFLOWS = [
   polish,
   quality,
   bakta,
-  typing,
   amr,
   plasmids,
   snippy,

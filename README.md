@@ -26,7 +26,6 @@ over directly to WebAssembly.
 | **Snippy 4.6.0** (bwa 0.7.18, samtools/bcftools/htslib 1.25, freebayes 1.3.10, vt, seqtk; Perl 5.40.2) | ✅ runs in the web app | ✅ identical to native (all 292 variants) | planned |
 | **Read QC**: fastp 1.4.0, Filtlong 0.3.1 | ✅ runs in the web app | ✅ identical to native (cleaned reads, fastp report) | planned |
 | **Raven 1.8.3** (fast long-read assembly, Racon polishing) | ✅ runs in the web app | ✅ identical FASTA and GFA on real nanopore data | planned |
-| **mlst 2.35.0** (PubMLST, December 2025; BLAST+ 2.17.0) | ✅ runs in the web app | ✅ identical calls on 5 species | planned |
 | **Core-genome tree**: Snippy + snippy-core, snp-sites 2.5.1, snp-dists 1.2.0, FastTree 2.2.0 | ✅ runs in the web app | ✅ identical alignment, distances and tree | planned |
 | **Unicycler 0.5.1** (hybrid assembly; SPAdes, Racon 1.5.0, BLAST+) | ✅ runs in the web app | ✅ identical to native (`tools/unicycler/test-node.sh`) | planned |
 | **Reference-guided assembly**: minimap2 2.30 or bwa + samtools `consensus`; RagTag 2.1.0 scaffolding | ✅ runs in the web app, as a tool and as a sample's assembly method | ✅ identical to native, both modes (`tools/refasm/test-node.sh`) | planned |
@@ -49,7 +48,6 @@ one-time downloads):
 | Flye (46,733 nanopore reads, 128 Mb) | 1 min 8 s | **1 min 44 s** | 1.5× |
 | Raven (same reads) | 29 s | **30 s** | 1.0× |
 | fastp (MiSeq pairs) / Filtlong (nanopore reads) | 1.4 s / 2 s | **1.7 s / 3.2 s** | 1.2× / 1.6× |
-| mlst (5 genomes) | 6 s | **10 s** | 1.7× |
 | Core-genome tree (6 E. coli assemblies vs MG1655) | ~55 s | **1 min 26 s** ¹ | ~1.6× |
 
 ¹ measured in the app's preview pane on a heavily loaded machine; to be re-timed.
@@ -251,11 +249,9 @@ outputs are compared byte for byte (`tools/{qc,typing,raven,phylo}/test-node.sh`
 - **Raven** on the nanopore set: identical FASTA and GFA (9 contigs, 4.70 Mb). spoa
   runs its SSE4.1 engine through SIMDe on both sides. Native arm64 would otherwise use
   the scalar engine.
-- **mlst** on MG1655, PAO1, LT2, NCTC 8325 and HS11286: identical calls. mlst picks
-  between equal-scoring schemes in Perl hash order, which changes from run to run.
-  HS11286 scores 100 as both *klebsiella* ST11 and *ecoli_achtman_4* ST14464. A
-  one-line patch sorts the schemes so the choice is reproducible, and the app shows
-  the tie.
+- **mlst** was ported and gave identical calls on five species, but it is no longer in
+  the app: PubMLST data submitted from 1 January 2025 may not be redistributed in
+  significant portions, so the typing database cannot be shipped (December 2026).
 - **Core-genome tree** on six genomes simulated from MG1655 on a known tree:
   snippy-core's alignments, snp-dists' matrix and FastTree's tree are identical, and
   FastTree recovers the true topology. Two fixes were needed:
@@ -351,7 +347,7 @@ tools/flye/
 tools/qc/                     fastp, Filtlong, readstats (ours: read stats for the QC screens)
 tools/raven/                  Raven + compat.h for Emscripten's libc++
 tools/phylo/                  snp-sites, snp-dists (ordered-output patch), FastTree
-tools/typing/                 mlst package for the browser (Perl modules, database subset)
+tools/typing/                 Perl modules ABRicate needs (the mlst package it also builds is not shipped)
 tools/web/
   stage.sh                      copy builds, Pyodide and example data into web/vendor
   serve.mjs                     local server with the required isolation headers
@@ -386,7 +382,7 @@ TARGET=web tools/amrfinder/build.sh
 TARGET=web tools/qc/build.sh          # fastp, Filtlong, readstats (TARGET=native|node to test)
 TARGET=web tools/raven/build.sh
 TARGET=web tools/phylo/build.sh       # snp-sites, snp-dists, FastTree
-tools/typing/build.sh                 # mlst package (Perl + PubMLST db) for the browser
+tools/typing/build.sh                 # Perl modules for ABRicate (mlst is built but not staged)
 # each tools/<x>/test-node.sh compares the WebAssembly build with native
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
@@ -399,7 +395,7 @@ window: files with the same name stem become one sample (`S1_R1`/`S1_R2` pair up
 `S1_long` or `S1_ont` join them, `S1.fasta` is its assembly). Each sample has a pipeline
 whose steps feed each other:
 
-    Read QC -> Assembly -> (Polish) -> Quality, Annotation, Typing, Resistance & virulence, Plasmids
+    Read QC -> Assembly -> (Polish) -> Quality, Annotation, Resistance & virulence, Plasmids
 
 - The assembly method follows the reads (long: Flye or Raven; short: SPAdes; both:
   Unicycler, or a long-read assembly polished with the short reads) and can be switched.
@@ -480,7 +476,7 @@ short reads, then samtools 1.25 `consensus`), or scaffolds from a draft assembly
   native vs Node WebAssembly, byte for byte (BAMs as SAM without `@PG`).
 - It is also one of a sample's assembly methods: pick "Reference-guided" on the sample,
   add the reference genome when asked, and the consensus becomes the sample's assembly
-  for annotation, typing and the later steps. The reference is saved with the project.
+  for annotation and the later steps. The reference is saved with the project.
 
 ## How the browser version works
 
@@ -539,8 +535,9 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
    ✅ Unicycler (hybrid), ✅ reference-guided assembly (consensus and RagTag scaffolding),
    ✅ Polypolish and pypolca, ✅ CheckM and QUAST-style metrics. Next: dnaapler.
 6. Annotation and typing: ✅ Bakta with the light database, every feature type
-   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). ✅ mlst. ✅ AMRFinderPlus with
-   StxTyper and ABRicate. ✅ MOB-suite plasmid reconstruction and typing. Next: Kleborate. Full database later.
+   (tRNAscan-SE, BLAST+, AMRFinderPlus; identical to native). ✅ AMRFinderPlus with
+   StxTyper and ABRicate. ✅ MOB-suite plasmid reconstruction and typing. Next: Kleborate; MLST again once
+   a typing database with redistributable terms is settled (mlst was removed over PubMLST's terms). Full database later.
 7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
@@ -560,7 +557,7 @@ database and font, with version, licence, source link and citation) is in
 `web/js/core/credits.js` and is shown in the app under Help > Licences and references.
 In short:
 
-- **GPL-2.0-only**: SPAdes, Snippy, mlst, ABRicate. **GPL-2.0-or-later**: FastTree,
+- **GPL-2.0-only**: SPAdes, Snippy, ABRicate. **GPL-2.0-or-later**: FastTree,
   Primer3.
 - **GPL-3.0** (only or or-later, see the list): Bakta, Unicycler, Polypolish, Filtlong,
   Porechop_ABI, Pyrodigal, tRNAscan-SE, ARAGORN, DIAMOND, CheckM, pplacer, Prodigal, BWA,
@@ -590,9 +587,11 @@ Because GPL programs are shipped, the source of every build is in this repositor
   databases' licences apply to any mirror (UniProt CC BY 4.0, Rfam CC0, NCBI data
   unrestricted; Pfam, ISfinder and DoriC terms still to be confirmed).
 - **Non-commercial only**: CARD (commercial use needs a licence from McMaster
-  University) and VFDB (CC BY-NC 4.0), which also covers ecoli_vf's sequences.
-- PubMLST schemes: PubMLST's terms; data submitted after 31 December 2024 are
-  non-commercial and may not be redistributed in significant part.
+  University) and VFDB (CC BY-NC 4.0), which also covers ecoli_vf's sequences. The app
+  is free, which fits these terms; it labels the three databases where they are chosen
+  and adds `DATA-TERMS.txt` to exported results so commercial users know to check.
+- PubMLST schemes are not shipped: data submitted after 31 December 2024 may not be
+  redistributed in significant part, so MLST was taken out of the app.
 - GTDB sketches: CC BY-SA 4.0. ResFinder: Apache-2.0. MOB-suite and CheckM data:
   CC BY 4.0. REBASE: open database, to be cited and kept open. PlasmidFinder states no
   licence.

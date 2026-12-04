@@ -68,7 +68,6 @@ export function sampleView(main, r) {
       f.assembly ? `${plural(f.assembly.contigs, "contig")} · N50 ${bp(f.assembly.n50)} · ${f.assembly.source}` : ""));
     cards.push(card("quality", "Completeness", f.quality && !Number.isNaN(f.quality.completeness) && f.quality.completeness.toFixed(1) + "%",
       f.quality ? `${f.quality.contamination.toFixed(2)}% contamination` : ""));
-    cards.push(card("typing", "Sequence type", f.mlst && (f.mlst.st === "-" ? "No ST" : "ST" + f.mlst.st), f.mlst ? f.mlst.scheme : ""));
     cards.push(card("amr", "Resistance", f.amr && plural(f.amr.genes, "gene"),
       f.amr ? [f.amr.classes.slice(0, 6).join(", "), f.amr.virulence ? plural(f.amr.virulence, "virulence gene") : ""].filter(Boolean).join(" · ") : ""));
     cards.push(card("annotate", "Genes", f.annotation && f.annotation.cds.toLocaleString(),
