@@ -765,15 +765,21 @@ async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opt
       mod = await instantiate();
       break;
     } catch (e) {
-      if (!/could not allocate memory/i.test(String(e)) || attempt >= 1200) throw e;
+      // (a memory the module makes: "could not allocate memory"; one it exports,
+      // made by WebAssembly.instantiate: "Cannot allocate Wasm memory for new instance")
+      if (!/could not allocate memory|cannot allocate wasm memory/i.test(String(e)) || attempt >= 1200) throw e;
       await new Promise((r) => setTimeout(r, 100 + Math.random() * 200));
     }
   }
   function instantiate() {
-    return factory({
+    // Emscripten does not see a failure of instantiateWasm's promise: without
+    // `failed` such a run would wait forever (seen with many Perl instances at once)
+    let fail;
+    const failed = new Promise((_, reject) => { fail = reject; });
+    return Promise.race([failed, factory({
       ...spawnOpts,
       instantiateWasm(imports, done) {
-        WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled));
+        WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled), fail);
         return {};
       },
       preRun: [(m) => { if (env) Object.assign(m.ENV, env); }],
@@ -795,7 +801,7 @@ async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opt
         for (const ch of new TextEncoder().encode("\naborted: " + what + "\n")) err.push(ch);
         resolveExit(134);
       },
-    });
+    })]);
   }
   const tInst = performance.now();
   const FS = mod.FS;
