@@ -12,6 +12,8 @@ import { raven } from "./raven.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
 import { polish } from "./polish.js";
 
+import { plasmids } from "./plasmids.js";
+
 export const WORKFLOWS = [
   qc,
   flye,
@@ -20,7 +22,7 @@ export const WORKFLOWS = [
   polish,
   bakta,
   typing,
-  { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
+  plasmids,
   snippy,
   phylo,
   genomeBrowser,

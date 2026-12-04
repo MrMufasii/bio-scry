@@ -399,3 +399,13 @@ svg.chart rect.s1 { fill: var(--accent); }
   font: 600 14px var(--sans);
 }
 .downloads button.browse:hover { filter: brightness(1.04); }
+
+/* --- plasmids ----------------------------------------------------------------------- */
+.plasmids td.id { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.plasmids td.contigs { font-size: 13px; max-width: 16em; }
+.plasmids td.mobility.conjugative { color: var(--accent); font-weight: 600; }
+.plasmids td.mobility.mobilizable { color: var(--warn); }
+.plasmids td small { color: var(--ink-3); }
+.plasmids td.chrom { color: var(--ink-3); }
+.plasmids td.plasmid { font-weight: 600; }
+#contig-section h4 { margin: 1.5em 0 .5em; }
