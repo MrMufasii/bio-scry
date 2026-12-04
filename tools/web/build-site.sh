@@ -4,9 +4,10 @@
 # (/privacy, /terms, /support, /acknowledgements) and the web app's own legal pages.
 # The result is a folder of static files for Cloudflare Pages.
 #
-#   tools/web/build-site.sh [out-dir]          (default: $BUILD_ROOT/site)
+#   tools/web/build-site.sh [out-dir]          (default: site/dist, which site/wrangler.jsonc serves)
 #
-#   DATA_BASE=https://data.example.org   where the reference database mirrors are hosted
+#   DATA_BASE=data | https://...         where the reference database mirrors are hosted
+#                                        ("data": this site's /data, served from R2 by site/worker.js)
 #                                        (one folder per database, see the list printed
 #                                        at the end). Without it the app offers no
 #                                        database downloads, only "use a folder".
@@ -19,7 +20,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
-OUT="${1:-$BUILD_ROOT/site}"
+OUT="${1:-$ROOT/site/dist}"
 WEB="$ROOT/web"
 MAX=$((25 * 1024 * 1024))          # Cloudflare Pages: 25 MiB a file
 APPSTORE="https://apps.apple.com/gb/app/bio-scry/id6788542112"
@@ -27,7 +28,7 @@ APPSTORE="https://apps.apple.com/gb/app/bio-scry/id6788542112"
 MIRRORS=(bakta-db-light amrfinderplus-db mobsuite-db checkm/db gtdb-sketches)
 
 [ -d "$WEB/vendor/flye" ] || { echo "run tools/web/stage.sh first" >&2; exit 1; }
-case "$OUT" in "$ROOT"|"$WEB"|"$HOME"|/) echo "refusing to build into $OUT" >&2; exit 1;; esac
+case "$OUT" in "$ROOT"|"$WEB"|"$ROOT/site"|"$HOME"|/) echo "refusing to build into $OUT" >&2; exit 1;; esac
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 EXCL=(--exclude .DS_Store --exclude 'bench*.html' --exclude 'vendor/test-data' --exclude 'vendor/_t'

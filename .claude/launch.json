@@ -16,7 +16,7 @@
       "runtimeArgs": [
         "tools/web/serve.mjs",
         "8081",
-        "/Users/alex/.cache/bioinfo-universal/site"
+        "site/dist"
       ],
       "port": 8081
     }

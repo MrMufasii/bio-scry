@@ -1,0 +1,18 @@
+// The public site as a Cloudflare Worker: static assets from ./dist
+// (tools/web/build-site.sh) and the reference databases from an R2 bucket under /data.
+//   tools/web/build-site.sh && (cd site && npx wrangler deploy)
+// No custom domain is set here on purpose: attaching bioscry.app is done by hand.
+{
+  "name": "bioscry",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/data/*"]
+  },
+  "r2_buckets": [{ "binding": "DATA", "bucket_name": "bioscry-data" }]
+}
