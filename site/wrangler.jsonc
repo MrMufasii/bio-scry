@@ -1,12 +1,14 @@
 // The public site as a Cloudflare Worker: static assets from ./dist
 // (tools/web/build-site.sh) and the reference databases from an R2 bucket under /data.
 //   tools/web/build-site.sh && (cd site && npx wrangler deploy)
-// No custom domain is set here on purpose: attaching bioscry.app is done by hand.
 {
   "name": "bioscry",
   "main": "worker.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  // A route in front of the zone's existing record: remove it to fall back to what the
+  // record points at (the old Pages project, while that still exists).
+  "routes": [{ "pattern": "bioscry.app/*", "zone_name": "bioscry.app" }],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

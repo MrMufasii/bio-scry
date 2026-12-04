@@ -581,6 +581,10 @@ Deep-learning tools (Medaka, Clair3, CheckM2) are out of scope.
 
 ## Licences
 
+The code written for this project is under the MIT licence (`LICENSE`): use it freely,
+keeping the copyright notice. That file also lists what it does not cover: patches to
+other projects, the QUAST port, the iPhone app's pages and the Bio-Scry name and logos.
+
 Each tool keeps its upstream licence. The complete list (every program, library,
 database and font, with version, licence, source link and citation) is in
 `web/js/core/credits.js` and is shown in the app under Help > Licences and references.
