@@ -19,25 +19,58 @@
 //                      initiator_codon_variant (one start codon to another);
 //                      an MNP across two codons: c.4_6delGCTinsAAA p.AlaLeu2LysMet
 //   insertion/deletion frameshift_variant c.10delA p.Lys4fs;
-//                      conservative_inframe_deletion / _insertion (whole amino
-//                      acids removed or added, the others unchanged) and
-//                      disruptive_inframe_deletion / _insertion (an amino acid
-//                      changes as well), with p.Ala34del, p.Ala34_Gly36del,
+//                      conservative_inframe_deletion / _insertion (whole codons
+//                      removed, or added between two codons) and
+//                      disruptive_inframe_deletion / _insertion (the change
+//                      lies inside a codon), with p.Ala34del, p.Ala34_Gly36del,
 //                      p.Ala34_Gly35insVal, p.Ala34dup, p.Ala34_Gly35delinsVal
 //   RNA genes, pseudogenes   non_coding_transcript_variant n.123A>G
 //   between genes      intergenic_region n.<position in the sequence>A>G, with
 //                      the nearest gene on each side and the distance to it
-//   over a gene's edge start_lost / stop_lost (transcript_ablation when all of it
-//                      is deleted), positions before the gene as c.-5, after it as c.*5;
+//   over a gene's edge start_lost / stop_lost (transcript_ablation p.0? when all of
+//                      it is deleted), positions before the gene as c.-5, after it as c.*5;
 //                      between the parts of a join(): intron_variant
 //
-// Where this differs from snpEff, knowingly: each variant is read on its own (two
-// calls in one codon are not combined; snpEff does not combine them either), an
-// in-frame change is "conservative" exactly when no other amino acid changes
-// (snpEff decides from the position in the codon), upstream_gene_variant and
-// downstream_gene_variant rows are not written (the nearest genes are named on the
-// intergenic row instead), and a variant in two overlapping genes gives one row
-// per gene.
+// Compared with snpEff 4.3t (the version Snippy 4.6.0 uses) and 5.2, both run as Snippy
+// runs snpEff, on 14,379 made-up variants against E. coli K-12 MG1655:
+// tools/snippy/long/snpeff/compare.mjs, which names every kind of difference and gives
+// an example of each; a sample of snpEff's rows is kept in test/fixtures/snpeff-mg1655.tsv
+// and checked by the test. The positions are counted as snpEff counts them: AA_POS is the
+// codon of the first changed base (the stop codon is one past the protein's length),
+// NT_POS (snpEff's cDNA.pos) is the position of the variant's first base on the forward
+// strand, which on the minus strand is the last base of the change in the gene; the ANN
+// field has CDS.pos as well, the first base of the change in the gene. "conservative" and
+// "disruptive" are the Sequence Ontology's (SO:0001821-0001826), as in snpEff: by the
+// place, between two codons or inside one, after the change has been moved to its last
+// possible position.
+//
+// Where this differs from snpEff, knowingly (the verdict on each is in compare.mjs):
+//  - no splice_region_variant (snpEff adds it at every stop codon), no upstream_ or
+//    downstream_gene_variant rows (the nearest genes are named on the intergenic row), no
+//    extra intergenic row for a variant that also touches a gene, no gene_fusion rows;
+//  - HGVS where snpEff departs from it: p.Met1? for every change to a start codon (snpEff:
+//    p.Val1?, p.Met1fs, p.Met1del); the first amino acid that changes for a frameshift;
+//    dup and the last possible position for amino acids too; p.Lys75* when an insertion
+//    brings a stop first, and nothing written after an inserted stop; insertions and
+//    deletions moved to their last position on both strands (snpEff: plus strand only),
+//    over a gene's end and between genes. One that is the same change as one after the
+//    gene's last base gets no row for the gene;
+//  - by what comes of it, not by the place alone: stop_lost only when the protein reads on
+//    past its old end, stop_retained_variant when an insertion or deletion at the stop
+//    leaves the protein as it was, start_lost only when the first codon is no longer a
+//    start codon (initiator_codon_variant when it is another one), frameshift_variant with
+//    stop_gained only when the stop is the first thing that changes;
+//  - a replacement of unequal length: one in-frame or frameshift term (snpEff adds
+//    missense_variant), conservative when amino acids are only removed or only added;
+//  - pseudogenes are not translated, RNA genes get n. notation and a position, genes
+//    with /transl_except, join() and two products under one locus tag are read as the
+//    GenBank file translates them (snpEff, from Snippy's GFF, does not);
+//  - in the last bases of plus-strand genes snpEff sometimes writes an HGVS.c that is not
+//    the variant (after its own realignment); here every description is checked, in
+//    compare.mjs, to give back the changed sequence and protein.
+// Each variant is read on its own: two calls in one codon are not combined (nor by snpEff).
+// A frameshift whose first new codon is a stop is written p.Tyr4fs with stop_gained, as
+// snpEff does (HGVS would have p.Tyr4*).
 import { parseGenbank, parseLocation, genbankToFastaGff } from "../browser/formats.js";
 import { parseGff3, parseFasta, revcomp, codonToAa, startCodons } from "../browser/seqtools.js";
 
@@ -347,149 +380,218 @@ function shift3(seq, kind, i, ref, alt) {
   return { i, ref, alt };
 }
 
-function row(f, effects, hgvsC, hgvsP, ntPos, aaPos) {
+function row(f, effects, hgvsC, hgvsP, ntPos, aaPos, cdsPos = ntPos) {
   const impact = effects.map((e) => IMPACT[e] || "MODIFIER").sort((a, b) => RANK[a] - RANK[b])[0];
   return {
-    ftype: f ? f.type : "", strand: f ? f.strand : "", ntPos, aaPos,
+    ftype: f ? f.type : "", strand: f ? f.strand : "", ntPos, aaPos, cdsPos,
     effects, effect: [effects.join("&"), hgvsC, hgvsP].filter(Boolean).join(" "), hgvsC, hgvsP, impact,
     locusTag: f ? f.locusTag : "", gene: f ? f.gene : "", product: f ? f.product : "", nearby: "", feature: f || null,
   };
 }
 
-/** Where a variant lies in a feature's transcript, or how it runs over its edges. */
+/** Where a variant lies in a feature's transcript, or how it runs over its edges. n: bases of the feature it covers. */
 function place(f, v) {
   if (v.kind === "ins") {
     const a = toTx(f, v.start - 1);
     const b = toTx(f, v.start);
     if (a < 0 || b < 0 || Math.abs(a - b) !== 1) return null; // at the edge or outside: not in the feature
-    return { inside: true, i: Math.max(a, b) };
+    return { inside: true, i: Math.max(a, b), n: 0 };
   }
   const idx = [];
   for (let g = v.start; g < v.start + v.ref.length; g++) idx.push(toTx(f, g));
   const hit = idx.filter((x) => x >= 0);
-  if (!hit.length) return f.wraps || v.start >= f.end || v.start + v.ref.length <= f.start ? null : { inside: false, lo: -1, hi: -1, before: false, after: false, gap: true };
+  if (!hit.length) return f.wraps || v.start >= f.end || v.start + v.ref.length <= f.start ? null : { inside: false, lo: -1, hi: -1, n: 0, before: false, after: false, gap: true };
   const lo = Math.min(...hit);
   const hi = Math.max(...hit);
-  if (hit.length === idx.length && hi - lo + 1 === idx.length) return { inside: true, i: lo };
+  if (hit.length === idx.length && hi - lo + 1 === idx.length) return { inside: true, i: lo, n: hit.length };
   // partly outside: beyond the 5' end, beyond the 3' end, or in a gap between parts
   const first = f.strand === "-" ? idx[idx.length - 1] : idx[0];
   const last = f.strand === "-" ? idx[0] : idx[idx.length - 1];
-  return { inside: false, lo, hi, before: first < 0 && lo === 0, after: last < 0 && hi === f.length - 1, gap: false };
+  return { inside: false, lo, hi, n: hit.length, before: first < 0 && lo === 0, after: last < 0 && hi === f.length - 1, gap: false };
 }
 
-/** A variant in a CDS that is read as a protein. */
+const DOWNSTREAM = 3000;
+/** The bases that follow a feature's 3' end, in its direction: where a variant can be moved to, and what is read when the stop is lost. */
+function downstream(f, seq) {
+  const last = f.parts[f.parts.length - 1];
+  return f.strand === "-" ? revcomp(seq.slice(Math.max(0, last.start - DOWNSTREAM), last.start)) : seq.slice(last.end, last.end + DOWNSTREAM);
+}
+
+/**
+ * A variant in a CDS that is read as a protein: inside it, or a deletion or replacement
+ * that starts inside it and runs over its 3' end (at.i: its first base in the CDS).
+ * Returns null when the variant, moved to its last possible position, lies after the CDS.
+ */
 function codingEffect(f, seq, v, at) {
   const cds = transcript(f, seq);
+  const L = cds.length;
   const o = f.codonStart - 1;
   const minus = f.strand === "-";
-  const sh = shift3(cds, v.kind, at.i, minus ? revcomp(v.ref) : v.ref, minus ? revcomp(v.alt) : v.alt);
-  const { i, ref, alt } = sh;
-  const dup = v.kind === "ins" && i >= alt.length && cds.slice(i - alt.length, i) === alt;
-  const hgvsC = "c." + hgvsChange(v.kind, i, ref, alt, (j) => String(j + 1), dup);
-  const ntPos = `${Math.min(i + 1, cds.length)}/${cds.length}`;
-
   const startIsM = !f.partial5 && f.codonStart === 1;
   const refFull = translateFrom(cds, o, f, f.except, startIsM);
   const hasStop = !f.partial3 && refFull.endsWith("*");
   const aaLen = refFull.length - (hasStop ? 1 : 0);
-  const mut = cds.slice(0, i) + alt + cds.slice(i + ref.length);
-  const net = alt.length - ref.length;
+  const ext = cds + downstream(f, seq);
+  if (v.kind === "del" && at.i <= o && at.i + v.ref.length >= L) { // all of it deleted
+    const whole = hgvsChange("del", at.i, ext.slice(at.i, at.i + v.ref.length), "", (j) => (j < L ? String(j + 1) : "*" + (j - L + 1)), false);
+    const last = minus ? at.i + v.ref.length : at.i + 1; // snpEff's cDNA.pos, as below
+    return row(f, ["transcript_ablation"], "c." + whole, "p.0?", last <= L ? `${last}/${L}` : "", "", "");
+  }
+  const { i, ref, alt } = shift3(ext, v.kind, at.i, minus ? revcomp(v.ref) : v.ref, minus ? revcomp(v.alt) : v.alt);
+  if ((v.kind === "ins" || v.kind === "del") && i >= L) return null; // the same change, written after the gene
+  const n = ref.length;
+  const net = alt.length - n;
+  const over = i + n > L; // runs over the 3' end
+  const dup = v.kind === "ins" && i >= alt.length && ext.slice(i - alt.length, i) === alt;
+  const hgvsC = "c." + hgvsChange(v.kind, i, ref, alt, (j) => (j < L ? String(j + 1) : "*" + (j - L + 1)), dup);
+  // Positions as snpEff counts them. CDS.pos: the first base of the change in the gene's
+  // direction; for an insertion the base after it on the plus strand and before it on the
+  // minus strand. cDNA.pos (Snippy's NT_POS): the gene position of the variant's first
+  // base on the sequence's forward strand, so on the minus strand the last base of a
+  // deletion or replacement. AA.pos: the codon of CDS.pos (the stop codon is length + 1).
+  const cdsAt = v.kind === "ins" && minus ? i : i + 1;
+  const ntAt = v.kind === "ins" || !minus ? cdsAt : i + n;
+  const ntPos = ntAt <= L ? `${ntAt}/${L}` : "";
+  const cdsPos = `${cdsAt}/${L}`;
+  if (cdsAt - 1 < o) return row(f, ["coding_sequence_variant"], hgvsC, "", ntPos, "", cdsPos); // before the first whole codon
+  const aaPos = `${Math.floor((cdsAt - 1 - o) / 3) + 1}/${aaLen}`;
+
+  const mut = ext.slice(0, i) + alt + ext.slice(i + n);
   // /transl_except codons keep their amino acid where the reading frame is kept
   let except = f.except;
   if (except && except.size) {
     except = new Map();
     for (const [p, aa] of f.except) {
       if (p + 3 <= i) except.set(p, aa);
-      else if (p >= i + ref.length && net % 3 === 0) except.set(p + net, aa);
+      else if (p >= i + n && net % 3 === 0) except.set(p + net, aa);
     }
   }
-  const mutFull = translateFrom(mut, o, f, except, startIsM);
+  // the new protein is read on past the old end, to the next stop (when the gene has a stop)
+  const mutFull = translateFrom(hasStop ? mut : mut.slice(0, Math.max(0, L + net)), o, f, except, startIsM);
   const cut = (p) => (p.includes("*") ? p.slice(0, p.indexOf("*") + 1) : p);
   const refP = cut(refFull);
   const mutP = cut(mutFull);
-  const aaOf = (k) => `${Math.min(Math.max(k, 0), Math.max(aaLen - 1, 0)) + 1}/${aaLen}`;
-  if (i < o) return row(f, ["coding_sequence_variant"], hgvsC, "", ntPos, ""); // before the first whole codon
+  const same = mutP === refP;
+  // snpEff names a deletion over the 3' end by the number of coding bases it removes
+  const frameshift = over && !alt.length ? (L - i) % 3 !== 0 : net % 3 !== 0;
+  const startHit = startIsM && i < 3;
+  const startLost = startHit && !startCodons(f.table).includes(mut.slice(0, 3));
+  const stopHit = hasStop && (v.kind === "ins" ? i > L - 3 : i + n > L - 3);
+  // the first amino acid that differs
+  let k = 0;
+  while (k < refP.length && k < mutP.length && refP[k] === mutP[k]) k++;
+  if (k >= refP.length) k = refP.length - 1;
+  // lost: the stop codon is changed, or is the first thing that changes, and the protein
+  // goes on past where the change alone would put its end
+  const stopLost = hasStop && !same && (over || ((stopHit || k === refP.length - 1) &&
+    (!mutP.endsWith("*") || mutP.length > refP.length + (frameshift ? 0 : Math.max(0, Math.trunc(net / 3))))));
+  const pos = (k) => `${three(refP[k] || "X")}${k + 1}`;
 
   const effects = [];
   let hgvsP = "";
-  let aaAt = Math.max(0, Math.floor((i - o) / 3));
-  const startHit = startIsM && i < 3;
-  const startLost = startHit && !startCodons(f.table).includes(mut.slice(0, 3));
-  const stopAt = cds.length - 3; // first base of the stop codon, when there is one
-  const stopHit = hasStop && (v.kind === "ins" ? i > stopAt : i + ref.length > stopAt);
-  const stopLost = stopHit && !mutP.includes("*");
-
-  if (net !== 0 && mutP === refP) {
-    // an insertion or deletion in or at the stop codon that leaves a stop there: the protein is the same
+  if (net !== 0 && same) {
+    // the stop codon is still where it was and nothing before it changed
     effects.push("stop_retained_variant");
-    aaAt = aaLen;
-  } else if (net % 3 !== 0) {
+  } else if (frameshift) {
     effects.push("frameshift_variant");
-    let k = 0;
-    while (k < refP.length && k < mutP.length && refP[k] === mutP[k]) k++;
-    if (k >= refP.length) k = refP.length - 1;
     if (startLost) effects.push("start_lost");
     else if (stopLost) effects.push("stop_lost");
     else if (mutP[k] === "*" && refP[k] !== "*") effects.push("stop_gained");
-    aaAt = k;
-    hgvsP = startLost ? "p.Met1?" : `p.${three(refP[k] || "X")}${k + 1}fs`;
-  } else if (startLost) {
-    effects.push("start_lost");
-    if (net) effects.push(net > 0 ? "disruptive_inframe_insertion" : "disruptive_inframe_deletion");
-    aaAt = 0;
-    hgvsP = "p.Met1?";
+    hgvsP = startLost ? "p.Met1?" : `p.${pos(k)}fs`;
   } else if (net === 0) {
     const c0 = Math.floor((i - o) / 3);
-    const c1 = Math.floor((i + ref.length - 1 - o) / 3);
+    const c1 = Math.min(refFull.length - 1, Math.floor((i + n - 1 - o) / 3));
     let old = refFull.slice(c0, c1 + 1);
     let now = mutFull.slice(c0, c1 + 1);
     let from = c0;
-    if (old === now && !(startHit && c0 === 0)) {
-      effects.push(hasStop && c1 === aaLen ? "stop_retained_variant" : "synonymous_variant");
+    if (startLost) {
+      effects.push("start_lost");
+      hgvsP = "p.Met1?";
+    } else if (startHit && mut.slice(0, 3) !== cds.slice(0, 3)) {
+      // one start codon to another: what comes of it is not known
+      effects.push("initiator_codon_variant");
+      hgvsP = "p.Met1?";
+    } else if (old === now) {
+      effects.push(stopHit ? "stop_retained_variant" : "synonymous_variant");
+      hgvsP = `p.${three(old)}${from + 1}${three(now)}`;
     } else {
       while (old.length > 1 && now.length > 1 && old[0] === now[0]) { old = old.slice(1); now = now.slice(1); from++; }
       while (old.length > 1 && now.length > 1 && old[old.length - 1] === now[now.length - 1]) { old = old.slice(0, -1); now = now.slice(0, -1); }
-      if (startHit && c0 === 0 && from === 0) effects.push("initiator_codon_variant");
-      else if (hasStop && old.includes("*") && !now.includes("*")) effects.push("stop_lost");
-      else if (now.includes("*") && !old.includes("*")) { effects.push("stop_gained"); now = now.slice(0, now.indexOf("*") + 1); }
-      else effects.push("missense_variant");
+      if (hasStop && old.includes("*") && !now.includes("*")) { effects.push("stop_lost"); hgvsP = `p.${three(old)}${from + 1}${three(now)}ext*?`; }
+      else if (now.includes("*") && !old.includes("*")) {
+        effects.push("stop_gained");
+        hgvsP = `p.${three(old)}${from + 1}${three(now.slice(0, now.indexOf("*") + 1), "*")}`;
+      } else { effects.push("missense_variant"); hgvsP = `p.${three(old)}${from + 1}${three(now)}`; }
     }
-    aaAt = from;
-    if (effects[0] === "initiator_codon_variant") hgvsP = "p.Met1?";
-    else if (effects[0] === "stop_lost") hgvsP = `p.${three(old)}${from + 1}${three(now)}ext*?`;
-    else hgvsP = `p.${three(old)}${from + 1}${three(now, effects[0] === "stop_gained" ? "*" : "Ter")}`;
   } else {
-    // in frame: what changed in the protein, without the amino acids both keep
+    // in frame. "Conservative" is the Sequence Ontology's: whole codons added between two
+    // codons, or whole codons removed; "disruptive" when the change lies inside a codon.
+    // what changed in the protein, without the amino acids both keep
     let pre = 0;
     while (pre < refP.length && pre < mutP.length && refP[pre] === mutP[pre]) pre++;
     let suf = 0;
     while (suf < refP.length - pre && suf < mutP.length - pre && refP[refP.length - 1 - suf] === mutP[mutP.length - 1 - suf]) suf++;
+    // A replacement of unequal length has no one place: conservative when amino acids are
+    // only removed or only added, disruptive when one changes as well.
+    const whole = v.kind === "complex" ? pre + suf === Math.min(refP.length, mutP.length) : (i - o) % 3 === 0;
+    const inframe = `${whole ? "conservative" : "disruptive"}_inframe_${net > 0 ? "insertion" : "deletion"}`;
     // a new stop before the end: the protein ends there, whatever follows
-    const gained = !stopLost && mutP.endsWith("*") && mutP.length < refP.length + net / 3;
-    if (gained) suf = 0;
-    const old = refP.slice(pre, refP.length - suf);
-    const now = mutP.slice(pre, mutP.length - suf);
-    const kind = net > 0 ? "insertion" : "deletion";
-    if (stopLost) effects.push("stop_lost");
-    if (gained) effects.push("stop_gained");
-    const clean = !gained && (net > 0 ? old.length === 0 : now.length === 0);
-    effects.push(`${clean ? "conservative" : "disruptive"}_inframe_${kind}`);
-    aaAt = pre;
-    const pos = (k) => `${three(refP[k] || "X")}${k + 1}`;
-    if (stopLost) hgvsP = `p.Ter${aaLen + 1}?`;
-    else if (gained) hgvsP = now === "*" ? `p.${pos(pre)}*` : `p.${pos(pre)}delins${three(now, "*")}`;
-    else if (!old.length && now.length) {
-      const n = now.length;
-      if (pre >= n && refP.slice(pre - n, pre) === now) hgvsP = n === 1 ? `p.${pos(pre - 1)}dup` : `p.${pos(pre - n)}_${pos(pre - 1)}dup`;
-      else hgvsP = `p.${pos(pre - 1)}_${pos(pre)}ins${three(now, "*")}`;
-      aaAt = Math.max(0, pre - 1);
-    } else if (old.length && !now.length) {
-      hgvsP = old.length === 1 ? `p.${pos(pre)}del` : `p.${pos(pre)}_${pos(pre + old.length - 1)}del`;
-    } else if (old.length) {
-      hgvsP = `p.${old.length === 1 ? pos(pre) : `${pos(pre)}_${pos(pre + old.length - 1)}`}delins${three(now, "*")}`;
+    // (not when only the old stop follows it: then amino acids were added at the end)
+    const gained = !over && !stopLost && mutP.endsWith("*") && mutP.length < refP.length + net / 3 && refP.slice(pre) !== "*";
+    if (startLost) {
+      effects.push("start_lost", inframe);
+      hgvsP = "p.Met1?";
+    } else if (startHit && mut.slice(0, 3) !== cds.slice(0, 3)) {
+      // the start codon is now another start codon, as for a substitution
+      effects.push("initiator_codon_variant", ...(gained ? ["stop_gained"] : []), inframe);
+      hgvsP = "p.Met1?";
+    } else if (stopLost) {
+      // the codons the change touches, up to the old stop, and what is read in their place
+      effects.push("stop_lost", inframe);
+      let c0 = Math.floor((i - o) / 3);
+      let old = refFull.slice(c0);
+      let now = mutFull.slice(c0, c0 + Math.round((old.length * 3 - Math.min(n, L - i) + alt.length) / 3));
+      while (old.length > 1 && now.length && old[0] === now[0]) { old = old.slice(1); now = now.slice(1); c0++; }
+      const range = old.length === 1 ? `Ter${c0 + 1}` : `${three(old[0])}${c0 + 1}_Ter${c0 + old.length}`;
+      hgvsP = `p.${range}${now.length ? "delins" + three(now) : "del"}`;
+    } else if (gained) {
+      effects.push("stop_gained", inframe);
+      const now = mutP.slice(pre);
+      // the amino acids of the codons the change touches that are replaced
+      const touched = v.kind === "ins" ? Math.ceil((i - o) / 3) : Math.floor((i + n - 1 - o) / 3) + 1;
+      const old = refP.slice(pre, Math.max(pre, touched));
+      if (now === "*") hgvsP = `p.${pos(pre)}*`;
+      else if (!old.length) hgvsP = `p.${pos(pre - 1)}_${pos(pre)}ins${three(now)}`;
+      else hgvsP = `p.${old.length === 1 ? pos(pre) : `${pos(pre)}_${pos(pre + old.length - 1)}`}delins${three(now)}`;
+    } else {
+      effects.push(inframe);
+      const old = refP.slice(pre, refP.length - suf);
+      const now = mutP.slice(pre, mutP.length - suf);
+      if (!old.length && now.length) {
+        const m = now.length;
+        if (pre >= m && refP.slice(pre - m, pre) === now) hgvsP = m === 1 ? `p.${pos(pre - 1)}dup` : `p.${pos(pre - m)}_${pos(pre - 1)}dup`;
+        else hgvsP = `p.${pos(pre - 1)}_${pos(pre)}ins${three(now)}`;
+      } else if (old.length && !now.length) {
+        hgvsP = old.length === 1 ? `p.${pos(pre)}del` : `p.${pos(pre)}_${pos(pre + old.length - 1)}del`;
+      } else if (old.length) {
+        hgvsP = `p.${old.length === 1 ? pos(pre) : `${pos(pre)}_${pos(pre + old.length - 1)}`}delins${three(now)}`;
+      }
     }
   }
-  return row(f, effects, hgvsC, hgvsP, ntPos, aaOf(aaAt));
+  return row(f, effects, hgvsC, hgvsP, ntPos, aaPos, cdsPos);
+}
+
+/**
+ * A deletion moved as far as it goes towards a feature's 3' end, on the sequence (HGVS
+ * writes a deletion at its last possible position). For one that runs over a gene's 5'
+ * end: it may be the same change as a deletion further in, or wholly inside the gene.
+ */
+function moveDeletion(f, seq, v) {
+  const n = v.ref.length;
+  let g = v.start;
+  if (f.strand === "-") while (g > 0 && seq[g - 1] === seq[g + n - 1]) g--;
+  else while (g + n < seq.length && seq[g] === seq[g + n]) g++;
+  return g === v.start ? v : { start: g, ref: seq.slice(g, g + n), alt: "", kind: "del" };
 }
 
 /** A variant in a feature that is not read as a protein here (RNA genes, pseudogenes). */
@@ -526,16 +628,22 @@ function edgeEffect(f, v, at) {
   const span = v.ref.length === 1 ? num(gFirst) : `${num(gFirst)}_${num(gLast)}`;
   const hgvs = (coding ? "c." : "n.") + span + "del" + spell(ref) + (alt ? "ins" + spell(alt) : "");
   if (!coding) return row(f, ["non_coding_transcript_variant"], hgvs, "", "", "");
+  if (at.before && at.after && !alt) return row(f, ["transcript_ablation"], hgvs, "p.0?", "", "", "");
   const effects = [];
-  if (at.before && at.after && !alt) effects.push("transcript_ablation");
-  else {
-    if (at.before && !f.partial5) effects.push("start_lost");
-    if (at.after && !f.partial3) effects.push("stop_lost");
+  if (at.before && !f.partial5) {
+    // as snpEff names a deletion over the start: by the number of coding bases it removes
+    if (alt || at.after) effects.push("start_lost");
+    else if (at.n % 3) effects.push("frameshift_variant", "start_lost");
+    else effects.push("start_lost", "conservative_inframe_deletion");
   }
+  if (at.after && !f.partial3) effects.push("stop_lost");
   if (!effects.length) effects.push("coding_sequence_variant");
   const aaLen = Math.floor((f.length - (f.codonStart - 1)) / 3) - (f.partial3 ? 0 : 1);
+  // snpEff's positions: cDNA.pos is that of the variant's first base on the forward strand, when it is in the gene
+  const gLow = toTx(f, v.start);
   return row(f, effects, hgvs, effects.includes("start_lost") ? "p.Met1?" : "",
-    at.lo >= 0 ? `${at.lo + 1}/${f.length}` : "", at.lo >= 0 && aaLen > 0 ? `${Math.min(aaLen, Math.floor(Math.max(0, at.lo - (f.codonStart - 1)) / 3) + 1)}/${aaLen}` : "");
+    gLow >= 0 ? `${gLow + 1}/${f.length}` : "", at.lo >= 0 && aaLen > 0 ? `${Math.floor(Math.max(0, at.lo - (f.codonStart - 1)) / 3) + 1}/${aaLen}` : "",
+    at.lo >= 0 ? `${at.lo + 1}/${f.length}` : "");
 }
 
 /** Where a row's most severe effect stands in EFFECT_ORDER. */
@@ -544,10 +652,16 @@ const severity = (r) => Math.min(...r.effects.map((e) => (EFFECT_ORDER.indexOf(e
 const featureName = (f) => f.gene || f.locusTag || f.product || f.type;
 
 /** A variant between genes: the nearest gene on each side. */
-function intergenic(annotation, chr, v) {
+function intergenic(annotation, chr, v, gone = []) {
   const feats = annotation.byChr.get(chr) || [];
-  const from = v.start;
-  const to = v.start + Math.max(v.ref.length, v.kind === "ins" ? 0 : 1); // exclusive
+  let from = v.start;
+  let to = v.start + Math.max(v.ref.length, v.kind === "ins" ? 0 : 1); // exclusive
+  // an insertion or deletion that is the same change as one after a gene's 3' end lies after that gene
+  for (const f of gone) {
+    const d = f.strand === "-" ? Math.min(0, f.start - to) : Math.max(0, f.end - from);
+    from += d;
+    to += d;
+  }
   // the stretches genes cover (a gene over the origin of a circular sequence covers two)
   const segs = [];
   for (const f of feats) {
@@ -571,9 +685,11 @@ function intergenic(annotation, chr, v) {
   const left = l ? l.f : null;
   const right = r0 ? r0.f : null;
   const num = (g) => String(g + 1);
-  const dupSeq = annotation.sequences.get(chr) || "";
-  const dup = v.kind === "ins" && v.start >= v.alt.length && dupSeq.slice(v.start - v.alt.length, v.start) === v.alt;
-  const r = row(null, ["intergenic_region"], "n." + hgvsChange(v.kind, v.start, v.ref, v.alt, num, dup), "", "", "");
+  // an insertion or deletion is written at its last possible position on the forward strand
+  const whole = annotation.sequences.get(chr) || "";
+  const sh = shift3(whole, v.kind, v.start, v.ref, v.alt);
+  const dup = v.kind === "ins" && sh.i >= sh.alt.length && whole.slice(sh.i - sh.alt.length, sh.i) === sh.alt;
+  const r = row(null, ["intergenic_region"], "n." + hgvsChange(v.kind, sh.i, sh.ref, sh.alt, num, dup), "", "", "");
   r.ftype = "intergenic";
   const side = (f, gap, isLeft) => {
     // a gene to the left read rightwards ends here (the variant is downstream of it), and so on
@@ -603,17 +719,29 @@ export function annotate(annotation, variant) {
   const seq = annotation.sequences.get(variant.chrom);
   const v = trimVariant(variant.pos, variant.ref, variant.alt);
   const out = [];
+  const gone = [];
   if (seq) {
     for (const f of annotation.byChr.get(variant.chrom) || []) {
       if (!f.wraps && (f.start > v.start + v.ref.length || f.end < v.start)) continue;
-      const at = place(f, v);
+      let at = place(f, v);
       if (!at) continue;
-      if (!at.inside) out.push(edgeEffect(f, v, at));
-      else if (f.type === "CDS" && !f.pseudo) out.push(codingEffect(f, seq, v, at));
-      else out.push(nonCodingEffect(f, seq, v, at));
+      const coding = f.type === "CDS" && !f.pseudo;
+      let w = v;
+      if (!at.inside && !at.gap && at.before && !at.after && v.kind === "del" && !f.wraps) {
+        w = moveDeletion(f, seq, v);
+        at = place(f, w) || at;
+      }
+      // a deletion or replacement from inside a CDS over its 3' end is read like one inside it
+      const overEnd = coding && !at.inside && !at.gap && !at.before && at.after && at.hi - at.lo + 1 === at.n;
+      let r;
+      if (coding && (at.inside || overEnd)) r = codingEffect(f, seq, w, { i: at.inside ? at.i : at.lo });
+      else if (!at.inside) r = edgeEffect(f, w, at);
+      else r = nonCodingEffect(f, seq, w, at);
+      if (r) out.push(r);
+      else gone.push(f);
     }
   }
-  if (!out.length) out.push(intergenic(annotation, variant.chrom, v));
+  if (!out.length) out.push(intergenic(annotation, variant.chrom, v, gone));
   return out.sort((a, b) => severity(a) - severity(b));
 }
 
@@ -676,7 +804,7 @@ export function annotateVcf(vcfText, annotation) {
         anns.push([alt, e.effects.join("&"), e.impact, e.gene || e.locusTag, e.locusTag || e.gene,
           e.ftype === "intergenic" ? "intergenic_region" : "transcript", e.ftype === "intergenic" ? (e.locusTag || e.gene) : e.locusTag,
           e.ftype === "intergenic" ? "" : coding ? "protein_coding" : e.feature?.pseudo ? "pseudogene" : e.ftype, e.ftype === "intergenic" ? "" : "1/1",
-          e.hgvsC, e.hgvsP, coding ? e.ntPos : "", coding ? e.ntPos : "", e.aaPos, near ? near.distance : "", ""].map(annValue).join("|"));
+          e.hgvsC, e.hgvsP, coding ? e.ntPos : "", coding ? e.cdsPos : "", e.aaPos, near ? near.distance : "", ""].map(annValue).join("|"));
       }
     }
     if (anns.length) c[7] = (c[7] && c[7] !== "." ? c[7] + ";" : "") + "ANN=" + anns.join(",");
