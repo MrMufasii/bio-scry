@@ -13,6 +13,9 @@
 #                    through Rust's wasm32-unknown-emscripten target, without threads
 #                    (stable Rust's prebuilt std has no atomics), so it runs -t 1,
 #                    which is chopper's sequential and order-preserving path.
+#   porechop         Porechop_ABI 0.5.0's adapter trimming and read splitting: our C++
+#                    driver (porechop-driver.cpp) around its own SeqAn alignment code,
+#                    threaded; output byte-identical to upstream (known-adapter mode)
 #
 # ISA-L is built without its assembly kernels (arch=noarch) on both sides, so the
 # native reference runs the same C code as the browser.
@@ -28,7 +31,7 @@ DL="$BUILD_ROOT/dl"
 SRC="$BUILD_ROOT/src/qc"
 WORK="$BUILD_ROOT/build-qc-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/qc"; else OUT="$BUILD_ROOT/dist-$TARGET/qc"; fi
-TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper)
+TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper porechop)
 NAME=qc
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
@@ -114,10 +117,29 @@ build_readstats() {
     install_bin "$O/readstats$EXE" readstats
 }
 
+# zlib-ng 2.2.5 in zlib-compatible mode for fracgather's gzip input: about twice as
+# fast as Emscripten's zlib in WebAssembly (natively it uses NEON). Not used for
+# chopper: its Rust zlib-rs decoder was already as fast (measured, no difference).
+ZNG="$PREFIX/zng"
+build_zlibng() {
+    local dir="$ZNG" flags="$OPT"
+    fetch https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.2.5.tar.gz zlib-ng-2.2.5.tar.gz
+    unpack zlib-ng-2.2.5.tar.gz zlib-ng
+    rm -rf "$WORK/zlib-ng"; mkdir -p "$WORK/zlib-ng" "$dir/lib" "$dir/include"; cd "$WORK/zlib-ng"
+    # shellcheck disable=SC2086
+    $CMAKE "$SRC/zlib-ng" -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=ON -DBUILD_SHARED_LIBS=OFF \
+        -DZLIB_ENABLE_TESTS=OFF -DZLIBNG_ENABLE_TESTS=OFF -DWITH_GTEST=OFF -DCMAKE_C_FLAGS="$flags" \
+        > cmake.log 2>&1 || { tail -20 cmake.log; die "zlib-ng cmake failed"; }
+    make -j "$JOBS" zlib > build.log 2>&1 || { grep -i error build.log | head; die "zlib-ng failed"; }
+    cp libz.a "$dir/lib/"; cp zlib.h zconf.h zlib_name_mangling.h "$dir/include/"
+}
+
 build_fracgather() {
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng
     local O="$WORK/fracgather"; mkdir -p "$O"
     # shellcheck disable=SC2086
-    $CC $OPT -O2 -Wall -ffp-contract=off "$HERE/fracgather.c" -o "$O/fracgather$EXE" $LINK -lz -lm
+    $CC $OPT -O2 -Wall -ffp-contract=off -I"$ZNG/include" "$HERE/fracgather.c" -o "$O/fracgather$EXE" \
+        "$ZNG/lib/libz.a" $LINK -lm
     install_bin "$O/fracgather$EXE" fracgather
 }
 
@@ -155,6 +177,29 @@ build_chopper() {
         CARGO_TARGET_DIR="$O" cargo build --release --locked -j "$JOBS" --target wasm32-unknown-emscripten) \
         > "$O/build.log" 2>&1 || { tail -20 "$O/build.log"; die "chopper failed"; }
     install_bin "$O/wasm32-unknown-emscripten/release/chopper.js" chopper
+}
+
+# Porechop_ABI 0.5.0's trimming and splitting: our C++ driver (porechop-driver.cpp) around
+# its own alignment code (adapter_align.cpp, alignment.cpp, SeqAn 2 headers it ships), with
+# the adapter list generated from its adapters.py.
+build_porechop() {
+    fetch https://github.com/bonsai-team/Porechop_ABI/archive/refs/tags/v0.5.0.tar.gz porechop_abi-0.5.0.tar.gz
+    unpack porechop_abi-0.5.0.tar.gz porechop_abi
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng
+    local O="$WORK/porechop" P="$SRC/porechop_abi/porechop"; mkdir -p "$O"
+    python3 -I "$HERE/porechop-adapters.py" "$SRC/porechop_abi" "$O/porechop-adapters.inc"
+    # without -msse4.1: SeqAn would take the x86 path (_mm_pause) in its spin lock
+    local f o="${OPT/-msse4.1/}"
+    for f in adapter_align alignment; do
+        # shellcheck disable=SC2086
+        $CXX $o -O3 -DNDEBUG -std=c++14 -I"$P/include" -c "$P/src/$f.cpp" -o "$O/$f.o"
+    done
+    # shellcheck disable=SC2086
+    $CXX $o -O2 -std=c++14 -I"$P/include" -I"$O" -I"$ZNG/include" -c "$HERE/porechop-driver.cpp" -o "$O/driver.o"
+    # shellcheck disable=SC2086
+    $CXX $OPT "$O/driver.o" "$O/adapter_align.o" "$O/alignment.o" -o "$O/porechop$EXE" \
+        "$ZNG/lib/libz.a" $LINK -lpthread
+    install_bin "$O/porechop$EXE" porechop
 }
 
 for t in "${TOOLS[@]}"; do

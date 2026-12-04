@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Validate the read-QC tools on WebAssembly against native builds of the same
-# sources: fastp on Illumina pairs, Filtlong and chopper on nanopore reads,
-# fracgather (species check) on both and on an assembly. Outputs are compared
+# sources: fastp on Illumina pairs, Filtlong, chopper and Porechop (our C++
+# driver of Porechop_ABI) on nanopore reads, fracgather (species check) on both
+# and on an assembly. Outputs are compared
 # after decompression; fastp's JSON report without its timing and command-line
 # fields.
 #
@@ -10,6 +11,10 @@
 # database gtdb-rs214-reps.k31, converted by make-gtdb-db.py). With
 # SOURMASH=<path to the sourmash executable> its results are also compared with
 # sourmash gather itself (needs ~10 GB of memory and a minute per sample).
+#
+# With PORECHOP_ABI=<upstream porechop_abi command> (e.g. "python porechop-runner.py")
+# the Porechop driver's reads are also compared with upstream Porechop_ABI's
+# (about 3 minutes with 8 threads on the default nanopore reads).
 #
 # (stdout goes to a file: Node's NODERAWFS drops output written to a full pipe.)
 #
@@ -63,6 +68,12 @@ chopper_run native "$N/chopper"
 chopper_run wasm node "$W/chopper.js"
 # chopper with threads (native): the same reads, in another order
 (cd "$WORK/native" && timed "chopper native -t $T" "$N/chopper" -q 10 -l 1000 -t "$T" -i "$LONG" > chopper-mt.fq 2> /dev/null)
+porechop_run() { # side exe...
+    (cd "$WORK/$1" && timed "porechop $1" "${@:2}" -i "$LONG" -t "$T" > porechop.fq 2> porechop.log) \
+        || { tail "$WORK/$1/porechop.log"; exit 1; }
+}
+porechop_run native "$N/porechop"
+porechop_run wasm node "$W/porechop.js"
 if [ ! -f "$FGDB" ]; then
     mkdir -p "$GTDB"
     [ -f "$LCA" ] || curl -fsSL -o "$LCA" https://farm.cse.ucdavis.edu/~ctbrown/sourmash-db/gtdb-rs214/gtdb-rs214-reps.k31.lca.json.gz
@@ -82,6 +93,12 @@ strip() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("co
 same "fastp.json (without command/timing)" <(strip "$WORK/native/fastp.json") <(strip "$WORK/wasm/fastp.json")
 same "filtlong log" "$WORK/native/filtlong.log" "$WORK/wasm/filtlong.log"
 for f in chopper.fq chopper.log chopper-trim.fq chopper-trim.log; do same "$f" "$WORK/native/$f" "$WORK/wasm/$f"; done
+for f in porechop.fq porechop.log; do same "$f" "$WORK/native/$f" "$WORK/wasm/$f"; done
+if [ -n "${PORECHOP_ABI:-}" ]; then # the reference: upstream Porechop_ABI (Python)
+    # shellcheck disable=SC2086
+    (cd "$WORK" && timed "porechop_abi upstream" $PORECHOP_ABI -i "$LONG" -t "$T" > porechop-upstream.fq 2> /dev/null)
+    same "porechop.fq vs upstream Porechop_ABI" "$WORK/porechop-upstream.fq" "$WORK/wasm/porechop.fq"
+fi
 sorted() { paste - - - - < "$1" | LC_ALL=C sort; }
 same "chopper -t $T (native, sorted) vs -t 1" <(sorted "$WORK/native/chopper-mt.fq") <(sorted "$WORK/native/chopper.fq")
 for f in gather-short gather-long gather-mixed; do
