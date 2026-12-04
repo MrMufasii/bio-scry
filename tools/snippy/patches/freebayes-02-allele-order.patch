@@ -1,0 +1,43 @@
+freebayes de-duplicated its registered alleles (pointers into each read's allele
+storage) by sorting them by pointer value, so their order, and from there the order
+of observations and of the genotype-combination search, depended on where malloc had
+put each read. Results changed between builds: ODDS at NC_000913.3_mut:3412874 in the
+Snippy test was 42.89 natively and in 32-bit WebAssembly but 49.45 in 64-bit
+WebAssembly. Keep the first of each in its original (read) order instead.
+--- a/src/AlleleParser.cpp
++++ b/src/AlleleParser.cpp
+@@ -6,6 +6,14 @@
+ #include "Logging.h"
+ 
+ using namespace std;
++
++// Remove duplicate pointers, keeping the first of each in place: sorting by pointer
++// value made the order (and so the results) depend on where malloc put each read.
++static void uniqueInOrder(vector<Allele*>& v) {
++    set<Allele*> seen; vector<Allele*> out; out.reserve(v.size());
++    for (Allele* a : v) if (seen.insert(a).second) out.push_back(a);
++    v.swap(out);
++}
+ 
+ namespace {  // anonymous namespace
+ 
+@@ -3410,8 +3418,7 @@
+         // if so, homogenize them, and then re-sort the alleles
+ 
+         // ensure uniqueness of registered alleles
+-        sort(registeredAlleles.begin(), registeredAlleles.end());
+-        registeredAlleles.erase(unique(registeredAlleles.begin(), registeredAlleles.end()), registeredAlleles.end());
++        uniqueInOrder(registeredAlleles);
+ 
+         removeDuplicateAlleles(samples, alleleGroups, allowedAlleleTypes, haplotypeLength, refAllele);
+ 
+@@ -3506,8 +3513,7 @@
+             addToRegisteredAlleles(haplotypeObservations);
+ 
+             // clean up potential duplicates
+-            sort(registeredAlleles.begin(), registeredAlleles.end());
+-            registeredAlleles.erase(unique(registeredAlleles.begin(), registeredAlleles.end()), registeredAlleles.end());
++            uniqueInOrder(registeredAlleles);
+ 
+             samples.clearFullObservations();
+             getAlleles(samples, allowedAlleleTypes, haplotypeLength, false, true);

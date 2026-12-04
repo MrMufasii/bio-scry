@@ -107,10 +107,11 @@ build_fastp() {
 build_filtlong() {
     fetch https://github.com/rrwick/Filtlong/archive/refs/tags/v0.3.1.tar.gz filtlong-0.3.1.tar.gz
     unpack filtlong-0.3.1.tar.gz filtlong
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng   # reads its gzip input twice
     local O="$WORK/filtlong"; mkdir -p "$O"
     # shellcheck disable=SC2086
-    $CXX $OPT -O3 -std=c++14 -w -I"$SRC/filtlong/src" "$SRC"/filtlong/src/*.cpp \
-        -o "$O/filtlong$EXE" $LINK -lz -lpthread 2> "$O/build.log" || { tail -20 "$O/build.log"; die "Filtlong failed"; }
+    $CXX $OPT -O3 -std=c++14 -w -I"$ZNG/include" -I"$SRC/filtlong/src" "$SRC"/filtlong/src/*.cpp \
+        -o "$O/filtlong$EXE" "$ZNG/lib/libz.a" $LINK -lpthread 2> "$O/build.log" || { tail -20 "$O/build.log"; die "Filtlong failed"; }
     install_bin "$O/filtlong$EXE" filtlong
 }
 
