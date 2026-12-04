@@ -42,9 +42,12 @@ ls "$BUILD_ROOT"/polish-wheels/pypolca-*.whl >/dev/null 2>&1 || { echo "run firs
 [ -f "$BUILD_ROOT/dist-web/blast/blastdbcmd.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh (blastx, tblastn, makeblastdb, blastdbcmd too)" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/amrfinder/stxtyper.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh (with StxTyper)" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,amr,pyodide,examples}
+[ -f "$BUILD_ROOT/dist-web/checkm/pplacer.wasm" ] && [ -f "$BUILD_ROOT/dist-web/checkm/checkm-py.zip" ] || {
+    echo "build first: TARGET=web tools/checkm/build.sh, TARGET=web tools/checkm/build-pplacer.sh, tools/checkm/build-py.sh" >&2; exit 1; }
+
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,amr,checkm,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
-    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing" "$VENDOR/raven" "$VENDOR/amr"
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing" "$VENDOR/raven" "$VENDOR/amr" "$VENDOR/checkm"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -228,6 +231,14 @@ fi
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
 # AMR and virulence: abricate (Perl, its BLAST databases, Path::Tiny); AMRFinderPlus is above
 cp "$BUILD_ROOT"/dist-web/amr/{abricate,perl-extra}.zip "$VENDOR/amr/"
+# Assembly quality: CheckM's tools and its Python (+ DendroPy); its data as a local
+# dev mirror (tools/checkm/make-db.sh, then make-db-mirror.sh --link)
+cp "$BUILD_ROOT"/dist-web/checkm/{prodigal,hmmsearch,hmmfetch,hmmalign,pplacer,guppy}.{js,wasm} \
+   "$BUILD_ROOT/dist-web/checkm/checkm-py.zip" "$VENDOR/checkm/"
+if [ -f "$BUILD_ROOT/checkm-db/hmms/checkm.hmm" ]; then
+    "$REPO/tools/bakta/make-db-mirror.sh" "$BUILD_ROOT/checkm-db" "$BUILD_ROOT/checkm-db-mirror-dev" --link > /dev/null
+    ln -sfn "$BUILD_ROOT/checkm-db-mirror-dev" "$VENDOR/checkm/db"
+fi
 
 P="$REPO/node_modules/pyodide"
 cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$VENDOR/pyodide/"

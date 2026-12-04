@@ -420,3 +420,7 @@ svg.chart rect.s1 { fill: var(--accent); }
 .amr-hits tr.kind-mutation td:nth-child(3) { color: var(--warn); }
 .amr-hits tr.kind-virulence td:nth-child(3) { color: var(--accent); }
 .abr-dbs { display: grid; gap: 4px; margin-top: 4px; }
+
+/* --- assembly quality --------------------------------------------------------------- */
+.quality td { white-space: nowrap; }
+.quality tr.flag td:nth-child(3), .quality tr.flag td:nth-child(4) { color: var(--warn); }
