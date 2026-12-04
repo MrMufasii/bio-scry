@@ -172,6 +172,17 @@ cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDO
 cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
 # Raven
 cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
+# Hybrid assembly: Unicycler (Python package, cpp_functions side module, racon,
+# makeblastdb, tblastn; SPAdes from vendor/spades) and Unicycler's sample data.
+U="$BUILD_ROOT/dist-web/unicycler"
+if [ -f "$U/racon.wasm" ] && [ -f "$U/cpp_functions.so" ]; then
+    rm -rf "$VENDOR/unicycler"; mkdir -p "$VENDOR/unicycler/examples"
+    cp "$U"/{racon,makeblastdb,tblastn}.{js,wasm} "$U"/cpp_functions.so "$U"/unicycler-py.zip "$VENDOR/unicycler/"
+    cp "$BUILD_ROOT"/src/unicycler/unicycler-src/sample_data/{short_reads_1,short_reads_2,long_reads_low_depth}.fastq.gz \
+        "$VENDOR/unicycler/examples/"
+else
+    echo "skipping Unicycler (build: TARGET=web tools/unicycler/build.sh)" >&2
+fi
 # Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
 

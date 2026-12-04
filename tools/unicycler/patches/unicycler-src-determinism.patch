@@ -1,0 +1,135 @@
+diff -ru a/unicycler/assembly_graph.py b/unicycler/assembly_graph.py
+--- a/unicycler/assembly_graph.py	2024-06-05 02:57:24
++++ b/unicycler/assembly_graph.py	2026-12-04 11:01:02
+@@ -2008,7 +2008,8 @@
+                         must_match[edge_2_rev].add(edge_1_rev)
+ 
+         # Now for the grouping! We order the edges for consistency from one run to the next.
+-        ordered_edges = list(all_edges)
++        # Sorted: list(set) follows tuple hashes, which differ between 64- and 32-bit Python.
++        ordered_edges = sorted(all_edges)
+         group_1 = set()
+         group_2 = set()
+         num_edges = len(ordered_edges)
+diff -ru a/unicycler/blast_func.py b/unicycler/blast_func.py
+--- a/unicycler/blast_func.py	2024-06-05 02:57:24
++++ b/unicycler/blast_func.py	2026-12-04 11:01:26
+@@ -62,7 +62,10 @@
+     replicon_fasta.close()
+ 
+     # Build the BLAST database.
+-    command = [makeblastdb_path, '-dbtype', 'nucl', '-in', replicon_fasta_filename]
++    # Version 4 database: version 5 adds an LMDB index (memory-mapped), which the
++    # WebAssembly build cannot open. The search results are the same.
++    command = [makeblastdb_path, '-dbtype', 'nucl', '-in', replicon_fasta_filename,
++               '-blastdb_version', '4']
+     log.log('  ' + ' '.join(command), 2)
+     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+     _, err = process.communicate()
+diff -ru a/unicycler/include/semi_global_align.h b/unicycler/include/semi_global_align.h
+--- a/unicycler/include/semi_global_align.h	2024-06-05 02:57:24
++++ b/unicycler/include/semi_global_align.h	2026-12-04 10:38:27
+@@ -19,6 +19,7 @@
+ #include <string>
+ #include <vector>
+ #include <unordered_set>
++#include <map>
+ #include "kmers.h"
+ #include "scoredalignment.h"
+ #include "random_alignments.h"
+@@ -30,7 +31,9 @@
+ using namespace nanoflann;
+ 
+ typedef std::pair<int, int> StartEndRange;
+-typedef std::unordered_map<std::string, std::vector<StartEndRange> > RefRangeMap;
++// Ordered by name: alignments are returned in this map's order, and an unordered map's
++// order follows std::hash<std::string>, which differs between 64- and 32-bit builds.
++typedef std::map<std::string, std::vector<StartEndRange> > RefRangeMap;
+ typedef Seed<Simple> TSeed;
+ typedef SeedSet<TSeed> TSeedSet;
+ 
+diff -ru a/unicycler/read_ref.py b/unicycler/read_ref.py
+--- a/unicycler/read_ref.py	2024-06-05 02:57:24
++++ b/unicycler/read_ref.py	2026-12-04 10:37:48
+@@ -295,8 +295,12 @@
+         This function removes alignments from the read which are likely to be spurious or
+         redundant.
+         """
++        # Ties are broken at random, as upstream, but with a generator seeded by the read's
++        # name: the global generator's state depends on the order in which threads reach
++        # this point, so upstream results could change from run to run with -t > 1.
++        rng = random.Random(self.name)
+         self.alignments = sorted(self.alignments, reverse=True,
+-                                 key=lambda x: (x.raw_score, random.random()))
++                                 key=lambda x: (x.raw_score, rng.random()))
+         kept_alignments = []
+         kept_alignment_ranges = []
+         for alignment in self.alignments:
+diff -ru a/unicycler/src/minimap/kthread.cpp b/unicycler/src/minimap/kthread.cpp
+--- a/unicycler/src/minimap/kthread.cpp	2024-06-05 02:57:24
++++ b/unicycler/src/minimap/kthread.cpp	2026-12-04 10:37:48
+@@ -45,6 +45,26 @@
+ 	pthread_exit(0);
+ }
+ 
++#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
++// WebAssembly without threads (Pyodide side module): run the same work in order on
++// this thread. Output is the same: work items are independent, and the pipeline's
++// steps run in input order as with threads.
++void kt_for(int, void (*func)(void*,long,int), void *data, long n)
++{
++	for (long i = 0; i < n; ++i) func(data, i, 0);
++}
++
++void kt_pipeline(int, void *(*func)(void*, int, void*), void *shared_data, int n_steps)
++{
++	for (;;) {
++		void *d = 0;
++		for (int step = 0; step < n_steps; ++step) {
++			d = func(shared_data, step, step ? d : 0);
++			if (!d && step < n_steps - 1) return;
++		}
++	}
++}
++#else
+ void kt_for(int n_threads, void (*func)(void*,long,int), void *data, long n)
+ {
+ 	int i;
+@@ -144,3 +164,4 @@
+ 	pthread_mutex_destroy(&aux.mutex);
+ 	pthread_cond_destroy(&aux.cv);
+ }
++#endif
+diff -ru a/unicycler/src/random_alignments.cpp b/unicycler/src/random_alignments.cpp
+--- a/unicycler/src/random_alignments.cpp	2024-06-05 02:57:24
++++ b/unicycler/src/random_alignments.cpp	2026-12-04 10:37:47
+@@ -31,8 +31,7 @@
+                                         int matchScore, int mismatchScore, int gapOpenScore, int gapExtensionScore) {
+     std::vector<double> scores;
+ 
+-    std::random_device rd;
+-    std::mt19937 gen(rd());
++    std::mt19937 gen(0);  // fixed seed: reproducible results
+     std::uniform_int_distribution<int> dist(0, 3);
+ 
+     for (int i = 0; i < n; ++i) {
+@@ -62,8 +61,7 @@
+     std::vector<double> scores;
+     std::vector<double> alignmentLengths;
+ 
+-    std::random_device rd;
+-    std::mt19937 gen(rd());
++    std::mt19937 gen(0);  // fixed seed: reproducible results
+     std::uniform_int_distribution<int> dist(0, 3);
+ 
+     for (int i = 0; i < n; ++i) {
+@@ -254,8 +252,7 @@
+                              std::vector<int> * minDepthCounts, std::vector<int> * maxDepthCounts,
+                              std::mutex * mut) {
+ 
+-    std::random_device rd;
+-    std::mt19937 gen(rd());
++    std::mt19937 gen(0);  // fixed seed: reproducible results
+     std::uniform_int_distribution<int> dist(0, refLength-1);
+ 
+     for (int i = 0; i < iterations; ++i) {
