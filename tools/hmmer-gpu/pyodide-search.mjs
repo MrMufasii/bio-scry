@@ -1,6 +1,6 @@
 // pyhmmer in Pyodide (the web app's Bakta path: WebAssembly, one thread), timed.
 //   node pyodide-search.mjs <hmmdb> <seqs.fa> <out.tbl> [survivors.bin]
-import { loadPyodide } from '/Users/alex/Bioinformatics Universal Porting/node_modules/pyodide/pyodide.mjs';
+import { loadPyodide } from 'pyodide';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
