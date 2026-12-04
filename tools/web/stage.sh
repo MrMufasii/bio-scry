@@ -36,6 +36,8 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/typing/mlst.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/polish/polypolish.wasm" ] || { echo "build first: TARGET=web tools/polish/build.sh" >&2; exit 1; }
+ls "$BUILD_ROOT"/polish-wheels/pypolca-*.whl >/dev/null 2>&1 || { echo "run first: tools/polish/setup-python.sh" >&2; exit 1; }
 
 rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
@@ -172,6 +174,10 @@ cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDO
 cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
 # Raven
 cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
+# Polishing: Polypolish (WebAssembly); pypolca, click and loguru wheels for Pyodide
+rm -rf "$VENDOR/polish"; mkdir -p "$VENDOR/polish/wheels"
+cp "$BUILD_ROOT"/dist-web/polish/polypolish.{js,wasm} "$VENDOR/polish/"
+cp "$BUILD_ROOT"/polish-wheels/*.whl "$VENDOR/polish/wheels/"
 # Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
 
