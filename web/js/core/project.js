@@ -2,7 +2,7 @@
 // that turn reads into an assembly and an assembly into results. Each step takes
 // its input from the sample or from the step before it, so nothing is added twice.
 import { WORKFLOWS } from "../workflows/index.js";
-import { createStep, onChange as onStepChange } from "./runner.js";
+import { createStep, outputName, onChange as onStepChange } from "./runner.js";
 import { guessReadType } from "../lib/reads.js";
 import { nx } from "../lib/assembly.js";
 import { summarizeSpecies, parseCsv } from "../workflows/qc.js";
@@ -230,7 +230,7 @@ function assembled(s) {
   const st = peekStep(s, "assemble");
   if (!doneOk(st)) return null;
   const primary = st.wf.outputs.find((o) => o.primary);
-  return st.outputs[primary.name] || null;
+  return st.outputs[outputName(primary, st.outputs)] || null; // (a name, or a suffix: ref-asm)
 }
 
 /** The sample's best assembly: polished, else assembled, else the one that was added. */

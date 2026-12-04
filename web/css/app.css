@@ -721,3 +721,16 @@ svg.chart rect.s1 { fill: var(--accent); }
 .about-notes p { color: var(--ink-2); font-size: 13.5px; }
 .note-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
 .credit .terms { color: var(--ink-2); }
+/* --- reference-guided assembly ------------------------------------------------------ */
+figure.ra-figure { margin: 0 0 14px; }
+figure.ra-figure .sub-head { margin-bottom: 4px; font-family: var(--mono); font-weight: 500; font-size: 13px; }
+figure.ra-figure svg.chart { width: 100%; height: auto; display: block; }
+#ra-plots { margin-bottom: 20px; }
+#ra-plots:empty, .ra-wrap:has(table:empty), .sub-head:empty { display: none; }
+svg.chart .ra-min { stroke: var(--ink-3); stroke-width: 1; stroke-dasharray: 4 3; }
+svg.chart .ra-low { fill: var(--warn); }
+svg.chart .ra-gap { fill: var(--rule); }
+svg.chart .ra-fwd { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
+svg.chart .ra-fwd.alt { fill: color-mix(in srgb, var(--accent) 30%, transparent); }
+svg.chart .ra-rev { fill: var(--accent); }
+svg.chart .ra-rev.alt { fill: color-mix(in srgb, var(--accent) 80%, var(--ink)); }

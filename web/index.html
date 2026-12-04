@@ -1088,6 +1088,137 @@
     </section>
   </template>
 
+  <template id="tpl-refasm">
+    <section class="wf-head">
+      <p class="eyebrow">Reference-guided assembly</p>
+      <h2>Build a genome along a reference</h2>
+      <p class="lede">From reads: maps them to a reference genome (minimap2 for long reads, bwa mem for short reads) and writes the consensus with samtools; positions without enough reads become N. From contigs: orders and orients a draft assembly along the reference with RagTag, without changing its sequence.</p>
+      <p class="note">The result follows the reference: sequence the sample has and the reference lacks (a new plasmid, an inserted island) is not in a consensus, and large rearrangements are not found. Use a close reference, and a de novo assembly when the structure matters.</p>
+    </section>
+
+    <form id="refasm-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Reference and sample</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fna,.fa,.fas,.fsa,.fasta.gz,.fna.gz,.fa.gz" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop the reference genome and the reads, or the reference and a draft assembly</strong> or click to choose<br><small>reference and contigs as FASTA, reads as FASTQ (gzipped or not); Illumina pairs are matched by name</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+        <span class="hint" id="ra-detected"></span>
+      </div>
+
+      <div class="field">
+        <label class="label" for="ra-mode">What to build</label>
+        <select id="ra-mode">
+          <option value="consensus">Consensus genome from reads</option>
+          <option value="scaffold">Scaffolds from contigs</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="ref-pick">Reference genome</label>
+        <select id="ref-pick" disabled><option value="">Add files first</option></select>
+      </div>
+
+      <div class="field" data-ra-mode="scaffold">
+        <label class="label" for="ra-draft">Draft assembly (contigs)</label>
+        <select id="ra-draft" disabled><option value="">Add files first</option></select>
+      </div>
+
+      <div class="field" data-ra-mode="consensus">
+        <label class="label" for="ra-platform">Read type</label>
+        <select id="ra-platform">
+          <option value="illumina">Illumina (short reads)</option>
+          <option value="ont-r10">Nanopore R10.4, high-accuracy basecalling</option>
+          <option value="ont">Nanopore, older or fast basecalling</option>
+          <option value="hifi">PacBio HiFi</option>
+          <option value="clr">PacBio CLR</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="ra-name">Sample name <small>(names the output files)</small></label>
+        <input id="ra-name" type="text" placeholder="sample" spellcheck="false">
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced" data-ra-mode="consensus">
+        <summary>Advanced</summary>
+        <label class="label" for="ra-mindepth">Minimum depth <small>(positions with fewer reads become N; empty = 10 for Illumina, 5 for long reads)</small></label>
+        <input id="ra-mindepth" type="number" min="1" max="1000" placeholder="auto">
+        <label class="label" for="ra-minmapq">Minimum mapping quality <small>(0 keeps reads in repeats, placed at one copy at random)</small></label>
+        <input id="ra-minmapq" type="number" min="0" max="60" value="0">
+        <label class="label" for="ra-indels">Insertions and deletions</label>
+        <select id="ra-indels">
+          <option value="apply">Apply them: the consensus is the sample's sequence</option>
+          <option value="ignore">Leave insertions out and write deleted bases as N: the reference's coordinates are kept</option>
+        </select>
+        <label class="label" for="ra-ambig">Mixed positions <small>(reads disagree: a mixed culture, or copies of a repeat)</small></label>
+        <select id="ra-ambig">
+          <option value="n">Write N</option>
+          <option value="iupac">Write an ambiguity code (R, Y, …)</option>
+        </select>
+        <label class="label" for="ra-config">Error model of samtools consensus</label>
+        <select id="ra-config">
+          <option value="auto">From the read type</option>
+          <option value="none">None (general)</option>
+          <option value="hiseq">Illumina (hiseq)</option>
+          <option value="r10.4_sup">Nanopore R10.4 sup (r10.4_sup)</option>
+          <option value="r10.4_dup">Nanopore R10.4 duplex (r10.4_dup)</option>
+          <option value="hifi">PacBio HiFi (hifi)</option>
+          <option value="ultima">Ultima (ultima)</option>
+        </select>
+        <p class="hint">Deleted bases are removed from the consensus only when the reads over them reach the minimum depth; a stretch with no reads is written as N, since an unsequenced region and a deletion look the same.</p>
+      </details>
+
+      <details class="field advanced" data-ra-mode="scaffold">
+        <summary>Advanced</summary>
+        <label class="check"><input type="checkbox" id="ra-correct"> Break contigs where they disagree with the reference first (RagTag correct). Only for a very close reference: a real rearrangement in the sample is broken as well.</label>
+        <label class="check"><input type="checkbox" id="ra-infer-gaps"> Size the gaps from the reference (otherwise every gap is 100 N)</label>
+        <label class="label" for="ra-min-unique">Minimum unique alignment length <small>(bp; shorter alignments are not used to place a contig)</small></label>
+        <input id="ra-min-unique" type="number" min="100" max="100000" step="100" value="1000">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Build consensus</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Genome</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <h4 class="sub-head" id="ra-h1"></h4>
+      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table"></table></div>
+      <div id="ra-plots"></div>
+      <h4 class="sub-head" id="ra-h2"></h4>
+      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table2"></table></div>
+      <h4 class="sub-head" id="ra-h3"></h4>
+      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table3"></table></div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
+
   <template id="tpl-quality">
     <section class="wf-head">
       <p class="eyebrow">Assembly quality</p>
