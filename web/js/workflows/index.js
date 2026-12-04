@@ -10,12 +10,14 @@ import { qc } from "./qc.js";
 import { typing } from "./typing.js";
 import { raven } from "./raven.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
+import { polish } from "./polish.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
   raven,
   spades,
+  polish,
   bakta,
   typing,
   { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
