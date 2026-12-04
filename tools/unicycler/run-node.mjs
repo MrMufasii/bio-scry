@@ -25,12 +25,13 @@ function findPyodide() {
   throw new Error("node_modules/pyodide not found (npm install)");
 }
 
+const SPADES_DIST = process.env.SPADES_DIST || path.join(DIST, "spades"); // (to try another build)
 const TOOLS = {
   racon: path.join(DIST, "unicycler/racon.js"),
   makeblastdb: path.join(DIST, "unicycler/makeblastdb.js"),
   tblastn: path.join(DIST, "unicycler/tblastn.js"),
-  "spades-hammer": path.join(DIST, "spades/spades-hammer.js"),
-  "spades-core": path.join(DIST, "spades/spades-core.js"),
+  "spades-hammer": path.join(SPADES_DIST, "spades-hammer.js"),
+  "spades-core": path.join(SPADES_DIST, "spades-core.js"),
 };
 
 const argv = process.argv.slice(2);
@@ -59,7 +60,9 @@ function runTool(name, args, stdin, cwd) {
       const stdout = new Uint8Array(fs.readFileSync(outPath));
       const stderr = new Uint8Array(fs.readFileSync(errPath));
       fs.rmSync(dir, { recursive: true, force: true });
-      toolTimes[name] = (toolTimes[name] || 0) + (Date.now() - t0) / 1000;
+      const secs = (Date.now() - t0) / 1000;
+      toolTimes[name] = (toolTimes[name] || 0) + secs;
+      if (name.startsWith("spades")) process.stderr.write(`[run-node] ${name} ${secs.toFixed(1)} s\n`);
       const combined = new Uint8Array(stdout.length + stderr.length);
       combined.set(stdout); combined.set(stderr, stdout.length);
       resolve({ code: code ?? 1, stdout, stderr, combined });
