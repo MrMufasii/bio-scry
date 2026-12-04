@@ -1,63 +1,25 @@
 // What the genome view shows, read from local files: the reference, feature tracks
 // (GFF3, BED), signal (wig, bedGraph), variants (VCF) and alignments (BAM).
-import { parseGff3 } from "../seqtools.js";
+import { openReference } from "../data/reference.js";
+import { openFeatures } from "../data/features.js";
 
-/** A FASTA file as { contigs: [{ name, length }], seq(chr, start, end) }, held in memory (bacterial genomes are small). */
+/** A FASTA file as { contigs: [{ name, length }], seq(chr, start, end) } (data/reference.js). */
 export async function readReference(blob) {
-  const text = await blob.text();
-  const seqs = new Map();
-  const contigs = [];
-  let pos = text.indexOf(">");
-  while (pos >= 0 && pos < text.length) {
-    let nl = text.indexOf("\n", pos);
-    if (nl < 0) nl = text.length;
-    const name = text.slice(pos + 1, nl).trim().split(/\s+/)[0];
-    let next = text.indexOf("\n>", nl);
-    if (next < 0) next = text.length;
-    const seq = text.slice(nl + 1, next).replace(/[\s\d]+/g, "");
-    if (name && seq.length && !seqs.has(name)) { seqs.set(name, seq); contigs.push({ name, length: seq.length }); }
-    pos = next < text.length ? next + 1 : -1;
-  }
-  return { contigs, seq: async (chr, start, end) => (seqs.get(chr) || "").slice(Math.max(0, start), end) };
+  return openReference(blob);
 }
 
-/** Features of a GFF3 or BED file in the model of tracks.js FeatureTrack. */
-export async function readFeatures(blob, kind) {
-  const text = await blob.text();
-  if (kind === "bed") return parseBed(text);
-  const all = parseGff3(text);
-  // a gene and its CDS (or RNA) cover the same span: show the one that says what it is
-  const key = (f) => `${f.chr}\t${f.start}\t${f.end}\t${f.strand}`;
-  const genes = new Map();
-  for (const f of all) if (f.type === "gene" || f.type === "pseudogene") genes.set(key(f), f);
-  const covered = new Set();
-  for (const f of all) {
-    if (f.type === "gene" || f.type === "pseudogene") continue;
-    const g = genes.get(key(f));
-    if (!g) continue;
-    covered.add(g);
-    if (!f.gene && g.gene) f.gene = g.gene;
-    if (!f.locusTag && g.locusTag) f.locusTag = g.locusTag;
-  }
-  return all.filter((f) => !covered.has(f) && f.type !== "exon");
-}
-
-function parseBed(text) {
-  const out = [];
-  for (const line of text.split("\n")) {
-    if (!line || line.startsWith("#") || line.startsWith("track") || line.startsWith("browser")) continue;
-    const c = line.split("\t").length > 2 ? line.split("\t") : line.trim().split(/\s+/);
-    const start = Number(c[1]), end = Number(c[2]);
-    if (c.length < 3 || !(end > start)) continue;
-    const f = { chr: c[0], start, end, name: c[3] && c[3] !== "." ? c[3] : "", strand: c[5] === "+" || c[5] === "-" ? c[5] : ".", type: "interval" };
-    if (c[8] && /^\d+,\d+,\d+$/.test(c[8]) && c[8] !== "0,0,0") f.color = `rgb(${c[8]})`;
-    if (Number(c[9]) > 1 && c[10] && c[11]) {
-      const sizes = c[10].split(",").filter(Boolean).map(Number), starts = c[11].split(",").filter(Boolean).map(Number);
-      f.blocks = sizes.map((sz, i) => [start + starts[i], start + starts[i] + sz]);
-    }
-    out.push(f);
-  }
-  return out;
+/**
+ * Features of a GFF3 or BED file in the model of tracks.js FeatureTrack (data/features.js).
+ * A gene and the CDS or RNA under it are one thing to look at: it is drawn once, as what it makes.
+ */
+export async function readFeatures(blob) {
+  const set = await openFeatures(blob);
+  return set.features.map((f) => {
+    const kid = f.children?.length ? f.children.find((c) => c.type !== "exon") || f.children[0] : null;
+    if (!kid || (f.type !== "gene" && f.type !== "pseudogene")) return f;
+    return { ...f, type: f.type === "pseudogene" ? "pseudogene" : kid.type, product: f.product || kid.product,
+      blocks: kid.blocks || f.blocks, attributes: { ...f.attributes, ...kid.attributes } };
+  });
 }
 
 /** Points { chr, start, end, value } of a wiggle (fixedStep, variableStep) or bedGraph file. */

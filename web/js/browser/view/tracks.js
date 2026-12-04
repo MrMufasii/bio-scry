@@ -523,6 +523,7 @@ export class AlignmentTrack extends Track {
     this.cov = null; this.covBusy = false;
     this.reads = null; this.readsBusy = null;
     this.scroll = 0;
+    this.profiling = new Set();
     this.error = "";
     this.note = cfg.note || "";
   }
@@ -537,6 +538,13 @@ export class AlignmentTrack extends Track {
 
   want(v) {
     const span = v.end - v.start;
+    // with a ready-made index the first coverage is an estimate; the exact depth of the
+    // sequence is worked out once behind it and takes its place
+    if (this.src.hasProfile && this.src.buildProfile && !this.src.hasProfile(v.chr) && !this.profiling.has(v.chr)) {
+      this.profiling.add(v.chr);
+      const chr = v.chr;
+      this.src.buildProfile(chr).then(() => { if (this.cov && this.cov.chr === chr && !this.cov.exact) this.cov = null; v.redraw(); }, (e) => console.warn(e));
+    }
     const c = this.cov;
     const exact = span <= PILEUP_MAX_SPAN;
     const covOk = c && c.chr === v.chr && c.start <= Math.max(0, v.start) && c.end >= Math.min(v.len, v.end) &&
