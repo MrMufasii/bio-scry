@@ -12,6 +12,8 @@
 # HMMER's tables (run date, command line) and the gzip headers of *.pkl.gz (mtime).
 # storage/bin_stats*.tsv are compared sorted: one line per bin, which native CheckM
 # writes in the order its parallel bin processes finish (differs run to run).
+# pplacer's .json (jplace) is compared with placements sorted and without its own
+# command line, pplacer.out without the WebAssembly build's "cannot fork" notes.
 #
 # Usage: [LINEAGE=1] tools/checkm/test-node.sh [threads] [genome.fna ...]
 #   needs: tools/checkm/build.sh (native, node), build-pplacer.sh (native, node),
@@ -32,14 +34,17 @@ WORK="$BUILD_ROOT/test-checkm-node"
 export PYODIDE_DIR="${PYODIDE_DIR:-$REPO/node_modules/pyodide}"
 [ -d "$PYODIDE_DIR" ] || PYODIDE_DIR="$(cd "$REPO/../../.." 2>/dev/null && pwd)/node_modules/pyodide" # worktree
 
-rm -rf "$WORK"; mkdir -p "$WORK/native/in" "$WORK/wasm/in"
-for g in "${GENOMES[@]}"; do
-    n="$(basename "$g")"; n="${n%.*}.fna"
-    cp "$g" "$WORK/native/in/$n"; cp "$g" "$WORK/wasm/in/$n"
-done
+if [ "${COMPARE_ONLY:-0}" != 1 ]; then   # COMPARE_ONLY=1: compare the last run's outputs
+    rm -rf "$WORK"; mkdir -p "$WORK/native/in" "$WORK/wasm/in"
+    for g in "${GENOMES[@]}"; do
+        n="$(basename "$g")"; n="${n%.*}.fna"
+        cp "$g" "$WORK/native/in/$n"; cp "$g" "$WORK/wasm/in/$n"
+    done
+fi
 
 run() { # side name args...
     local side="$1" name="$2"; shift 2
+    [ "${COMPARE_ONLY:-0}" = 1 ] && return
     local start; start=$(date +%s)
     if [ "$side" = native ]; then
         (cd "$WORK/native" && CHECKM_DATA_PATH="$DB" PATH="$BUILD_ROOT/native/checkm:$PATH" \
@@ -53,6 +58,13 @@ run() { # side name args...
     echo "[test] $name $side: $(( $(date +%s) - start )) s"
 }
 
+jplace_norm() { # jplace with placements sorted by name, without the invocation
+    python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); d["metadata"].pop("invocation", None)
+d["placements"].sort(key=lambda p: json.dumps(p.get("nm") or p.get("n")))
+print(json.dumps(d, sort_keys=True, indent=1))' "$1"
+}
+
 compare() { # out dir
     local n=0 bad=0 f a b
     while IFS= read -r f; do
@@ -63,6 +75,11 @@ compare() { # out dir
             *.pkl.gz) cmp -s <(gzip -dc "$a") <(gzip -dc "$b") || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
             storage/bin_stats*.tsv)   # one line per bin; native writes them in completion order
                 cmp -s <(sort "$a") <(sort "$b") || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
+            *.pplacer.json)   # placements in the order pplacer's forked children finish
+                              # (WebAssembly cannot fork: one process); its argv[0]
+                cmp -s <(jplace_norm "$a") <(jplace_norm "$b") || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
+            */pplacer.out)    # WebAssembly: pplacer's "trying to fork" fallback messages
+                cmp -s <(grep -v fork "$a") <(grep -v fork "$b") || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
             */hmmer.*.txt) cmp -s <(grep -v '^#' "$a") <(grep -v '^#' "$b") || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
             *) cmp -s "$a" "$b" || { echo "[test]   DIFFERS: $f"; bad=$((bad + 1)); } ;;
         esac
