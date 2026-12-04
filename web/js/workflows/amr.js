@@ -106,7 +106,7 @@ export function groupInputs(paths) {
 }
 
 /** Rows of a TSV with a header line, as objects keyed by column name. */
-function parseTsv(text) {
+export function parseTsv(text) {
   const lines = text.split("\n").filter(Boolean);
   if (!lines.length) return [];
   const head = lines[0].replace(/^#/, "").split("\t");
@@ -117,7 +117,7 @@ function parseTsv(text) {
 }
 
 /** One row of the combined table from an AMRFinderPlus hit. */
-function fromAmrfinder(r) {
+export function fromAmrfinder(r) {
   const point = r.Subtype === "POINT" || r.Subtype === "POINT_DISRUPT";
   const kind = r.Type === "AMR" ? (point ? "mutation" : "resistance")
     : r.Type === "VIRULENCE" ? "virulence" : "stress";
@@ -132,7 +132,7 @@ function fromAmrfinder(r) {
 }
 
 /** One row of the combined table from an abricate hit. */
-function fromAbricate(r, genomeOf) {
+export function fromAbricate(r, genomeOf) {
   const db = r.DATABASE;
   const kind = /vf|victors/.test(db) ? "virulence" : db === "plasmidfinder" ? "plasmid" : "resistance";
   return {
@@ -414,7 +414,7 @@ export const amr = {
 };
 
 /** Drug classes (AMRFinderPlus AMR genes and mutations) -> genes per genome. */
-function drugClasses(rows, genomes) {
+export function drugClasses(rows, genomes) {
   const byClass = new Map();
   for (const r of rows) {
     if (r.db !== "AMRFinderPlus" || (r.kind !== "resistance" && r.kind !== "mutation") || !r.cls) continue;

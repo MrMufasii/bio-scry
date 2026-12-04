@@ -63,6 +63,16 @@ compare() { # label native wasm
     else echo "  $1: DIFFERENT"; diff "$2" "$3" | head -10; ok=0; fi
 }
 
+echo "== StxTyper 1.0.45 on its own test genomes (runs makeblastdb + tblastn)"
+X="$BUILD_ROOT/src/amrfinder-tools/stxtyper/test"
+for t in basic cases synthetics virulence_ecoli; do
+    "$NA/stx/stxtyper" -n "$X/$t.fa" -o "$W/native/stx.$t.tsv" --threads "$THREADS" > /dev/null 2>&1
+    STXTYPER_EXEC_DIR="$W/bin/stx" PATH="$WPATH" "$W/bin/stx/stxtyper" -n "$X/$t.fa" -o "$W/wasm/stx.$t.tsv" \
+        --threads "$THREADS" > "$W/wasm/stx.$t.log" 2>&1 || { tail "$W/wasm/stx.$t.log"; exit 1; }
+    compare "stxtyper $t" "$W/native/stx.$t.tsv" "$W/wasm/stx.$t.tsv"
+    cmp -s "$W/native/stx.$t.tsv" "$X/$t.expected" || echo "  (native differs from StxTyper's expected output)"
+done
+
 echo "== AMRFinderPlus, nucleotide mode (--plus, --organism, $THREADS threads)"
 tn=0; tw=0
 for arg in "$@"; do
