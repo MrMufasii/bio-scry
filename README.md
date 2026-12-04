@@ -590,10 +590,16 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
    `web/js/lib/variant-effects.js` fills Snippy's FTYPE, STRAND, NT_POS, AA_POS, EFFECT
    (snpEff's effect names, HGVS `c.`/`p.`), LOCUS_TAG, GENE and PRODUCT, names the
    nearest genes for intergenic variants, and writes `snps.annotated.tab` and
-   `snps.annotated.vcf` (ANN field). It is this project's code, not snpEff, and has not
-   been compared with snpEff's output. Tests: `node web/js/lib/test/variant-effects.test.mjs`
-   (hand-checked cases; 4,300 MG1655 proteins equal the GenBank `/translation`; Bakta
-   `.gbff` and `.gff3` agree).
+   `snps.annotated.vcf` (ANN field). It is this project's code, not snpEff. It has been
+   compared with snpEff 4.3t (the version Snippy uses) and 5.2 on 14,379 made-up variants
+   against E. coli K-12 MG1655 (`node tools/snippy/long/snpeff/compare.mjs`, needs Java
+   and snpEff in the build cache): substitutions, insertions and deletions inside genes
+   get the same effect, notation and positions, and every remaining difference is listed
+   there with the reason (no `splice_region_variant`, `p.Met1?` for start codons,
+   pseudogenes not translated, HGVS's 3' rule at gene ends). Tests:
+   `node web/js/lib/test/variant-effects.test.mjs` (hand-checked cases; a sample of
+   snpEff's rows; 4,300 MG1655 proteins equal the GenBank `/translation`; Bakta `.gbff`
+   and `.gff3` agree).
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
 8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.
