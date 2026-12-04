@@ -150,6 +150,7 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     { suffix: ".svg", label: "Genome plot (SVG)" },
     { suffix: ".txt", label: "Summary" },
   ],
+  browse: [{ suffix: ".fna" }, { suffix: ".gff3" }],
 
   buildEnv() {
     return {};

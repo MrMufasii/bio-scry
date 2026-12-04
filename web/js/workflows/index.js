@@ -9,6 +9,7 @@ import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
 import { typing } from "./typing.js";
 import { raven } from "./raven.js";
+import { genomeBrowser } from "../browser/genome-browser.js";
 
 export const WORKFLOWS = [
   qc,
@@ -20,4 +21,5 @@ export const WORKFLOWS = [
   { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
   snippy,
   phylo,
+  genomeBrowser,
 ];

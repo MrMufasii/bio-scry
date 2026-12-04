@@ -380,3 +380,22 @@ svg.chart rect.s1 { fill: var(--accent); }
 .mlst td.allele { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
 .mlst td.allele.inexact { color: var(--warn); }
 .mlst small.tie { color: var(--warn); }
+
+/* --- genome browser ------------------------------------------------------------------ */
+.gb-inputs .actions { justify-content: space-between; }
+.gb-clear { margin-left: auto; }
+#gb-status.err, .picked span.err { color: var(--bad); }
+.picked span b { font-weight: 600; font-family: var(--mono); font-size: 12.5px; }
+.gb-empty { color: var(--ink-3); font-size: 14.5px; }
+.gb-igv-panel { padding: 10px; overflow-x: auto; }
+.gb-igv { min-height: 120px; background: #fff; border-radius: 6px; color: #1d1b16; color-scheme: light; }
+.gb-graph-panel { --graph-seg: var(--accent); --graph-hot: var(--ink); --graph-text: var(--ink-2); }
+.gb-graph { display: block; width: 100%; height: 440px; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; cursor: grab; touch-action: none; }
+.gb-graph:active { cursor: grabbing; }
+.gb-graph-info { font: 500 13px var(--mono); color: var(--ink-2); margin: 10px 0 0; min-height: 1.4em; }
+.downloads button.browse {
+  display: inline-flex; gap: 8px; align-items: center; color: var(--accent); cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 9px; padding: 10px 14px;
+  font: 600 14px var(--sans);
+}
+.downloads button.browse:hover { filter: brightness(1.04); }

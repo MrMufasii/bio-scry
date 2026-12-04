@@ -212,3 +212,6 @@ EOF
 cp "$DIST/flye/tests/data/ecoli_500kb_reads.fastq.gz" "$VENDOR/examples/"
 
 du -sh "$VENDOR"/*
+
+# igv.js for the genome browser view (web/vendor/igv)
+"$REPO/tools/igv/fetch.sh"

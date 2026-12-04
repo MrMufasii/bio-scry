@@ -66,6 +66,7 @@ export const spades = {
     { name: "assembly_graph_with_scaffolds.gfa", label: "Assembly graph (GFA)" },
     { name: "spades.log", label: "Full log" },
   ],
+  browse: [{ name: "contigs.fasta" }, { name: "assembly_graph_with_scaffolds.gfa" }],
   circularity: false,
   coverageLabel: "Mean k-mer coverage",
 
