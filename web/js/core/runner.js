@@ -3,7 +3,7 @@
 // page's tool hosts), whether the step is on screen or not.
 import { checkCapabilities } from "../lib/compat.js";
 import { summarize, formatBp } from "../lib/assembly.js";
-import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles } from "../engine/tools.js";
+import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles, stopAll } from "../engine/tools.js";
 import * as datastore from "../engine/datastore.js";
 import { servePython } from "../engine/pool.js";
 
@@ -122,6 +122,11 @@ export function createStep(wf, { fixedInputs = false } = {}) {
       });
     },
     execute: () => execute(step),
+    /** Stop the step: out of the queue, or end the run (its partial results are dropped). */
+    stop() {
+      if (step.state === "queued") cancelQueued(step);
+      else if (step.state === "running") step.abort?.();
+    },
   };
 
   function renderPicked() {
@@ -210,6 +215,17 @@ function execute(step) {
   step.startedAt = Date.now();
   step.setState("running");
 
+  let stopBtn = $(".stop", progress);
+  if (!stopBtn) {
+    stopBtn = document.createElement("button");
+    stopBtn.type = "button";
+    stopBtn.className = "stop";
+    stopBtn.textContent = "Stop";
+    stopBtn.addEventListener("click", () => step.stop());
+    elapsed.before(stopBtn);
+  }
+  stopBtn.hidden = false;
+
   gel.style.setProperty("--lanes", wf.stages.length);
   gel.replaceChildren(...wf.stages.map((s) => {
     const li = document.createElement("li");
@@ -281,7 +297,11 @@ function execute(step) {
   let worker = null;
   let pool = { terminate() {} };
 
+  let over = false; // a stopped run's late results are ignored
   function finish() {
+    over = true;
+    step.abort = null;
+    stopBtn.hidden = true;
     clearInterval(timer);
     tick();
     stamp(current);
@@ -291,6 +311,7 @@ function execute(step) {
     delete document.body.dataset.running;
   }
   async function done(code, outputs) {
+    if (over) return;
     finish();
     const ok = code === 0 && !!outputName(wf.outputs.find((o) => o.primary), outputs);
     [...gel.children].forEach((l) => {
@@ -307,17 +328,27 @@ function execute(step) {
     step.setState(ok ? "done" : "failed");
     resolve({ ok, outputs });
   }
-  function failed(message) {
+  function failed(message, stopped = false) {
+    if (over) return;
     finish();
     appendLog(message);
-    $("h3", progress).textContent = "Stopped with an error";
+    $("h3", progress).textContent = stopped ? "Stopped" : "Stopped with an error";
     progress.classList.add("bad");
-    $(".log-wrap", progress)?.setAttribute("open", "");
+    if (!stopped) $(".log-wrap", progress)?.setAttribute("open", "");
     if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
     step.outputs = {};
+    step.stopped = stopped;
     step.setState("failed");
     resolve({ ok: false, outputs: {} });
   }
+
+  step.stopped = false;
+  step.abort = () => {
+    const w = worker;
+    failed("Stopped.", true); // (ends the driver and the helper Pythons)
+    w?.terminate();
+    stopAll(); // the tools themselves
+  };
 
   // Drivers that are themselves page tools (Snippy: Perl) run here, no worker.
   if (wf.runOnPage) {

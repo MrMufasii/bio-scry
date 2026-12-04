@@ -275,6 +275,19 @@ function newHost(pipe = false) {
   return h;
 }
 
+/**
+ * Stop everything that is running: every host is ended and its pending runs fail
+ * with "Stopped". Hosts start again on demand (registered tools are replayed).
+ */
+export function stopAll() {
+  for (const h of hosts) h.worker.terminate();
+  hosts.length = 0;
+  for (const [id, call] of hostCalls) {
+    hostCalls.delete(id);
+    call.reject(new Error("Stopped"));
+  }
+}
+
 function firstHost() {
   return hosts[0] || newHost();
 }

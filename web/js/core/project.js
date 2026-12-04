@@ -310,6 +310,7 @@ export async function runPipeline(s) {
         continue;
       }
       await runStep(s, def.key);
+      if (peekStep(s, def.key)?.stopped) break; // stopping a step stops the pipeline
     }
   } finally {
     s.pipeline = false;

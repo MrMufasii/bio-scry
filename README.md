@@ -403,7 +403,7 @@ whose steps feed each other:
   its own under Tools, and databases are managed under Databases & storage.
 
 Samples and results are kept in memory: reloading the page clears them (downloads are
-the record). There is no way yet to stop a step once it has started.
+the record). A running step has a Stop button; stopping it also stops its pipeline.
 
 ## How the browser version works
 

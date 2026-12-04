@@ -450,7 +450,8 @@ const VIEWS = {
           const step = project.peekStep(s, d.key);
           const sub = st === "running" ? `${step.stage || "starting"} · ${clock(step.seconds)}`
             : st === "skipped" ? s.skipped[d.key]
-              : st === "done" ? (s.facts.notes?.[d.key] || "Done") : st === "ready" ? "" : STATUS[st];
+              : st === "done" ? (s.facts.notes?.[d.key] || "Done") : st === "ready" ? ""
+                : st === "failed" && step.stopped ? "Stopped" : STATUS[st];
           return h("a.rail-item", { href: `#/s/${s.id}/${d.key}`, "aria-current": r.key === d.key ? "page" : null, "data-st": st },
             h("span.dot", { "data-st": st }), h("span.rail-label", d.label), sub ? h("span.rail-sub", sub) : null);
         }));
