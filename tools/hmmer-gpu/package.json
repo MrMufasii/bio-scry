@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "WebGPU HMMER MSV filter trial: Node benchmarks run on Dawn (npm install here)",
+  "devDependencies": {
+    "webgpu": "0.6.2"
+  }
+}
