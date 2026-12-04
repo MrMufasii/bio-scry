@@ -10,7 +10,12 @@
 // or programs run through ctx.run (WebAssembly tools and scripts).
 //
 // ctx = { FS, cwd, env, has(name) -> bool, run(name, argv, stdinBytes, cwd) ->
-//         Promise<{code, stdout, stderr}> }
+//         Promise<{code, stdout, stderr}>,
+//         runPipe?(stages) -> Promise<[{code, stdout, stderr}] | null> }
+// With runPipe, a pipeline of programs runs its stages at the same time, connected
+// by pipes, as a real shell does (see tools.js: runPipedChildren); otherwise, or
+// when runPipe answers null, one after another, each given all of the output of
+// the one before.
 // Returns { code, stdout: Uint8Array, stderr: Uint8Array }.
 
 const enc = new TextEncoder();
@@ -371,9 +376,28 @@ const toBytes = (x) => (x == null ? new Uint8Array(0) : typeof x === "string" ? 
 
 // --- execution -------------------------------------------------------------------------------
 async function runCommand(cmd, stdin, state, ctx) {
+  const spec = prepareCommand(cmd, stdin, state, ctx);
+  if (!spec) { Object.assign(state.env, cmd.assigns); return { code: 0, stdout: new Uint8Array(0), stderr: new Uint8Array(0) }; }
+  const FS = ctx.FS;
+  const { argv, env, input, name, base } = spec;
+  let res;
+  if (isBuiltin(base)) {
+    res = await BUILTINS[base](argv.slice(1), {
+      FS, cwd: state.cwd, stdin: input, env, ctx, setCwd: (d) => { state.cwd = d; },
+    });
+  } else if (ctx.has(base)) {
+    res = await ctx.run(base, argv.slice(1), input, state.cwd, env);
+  } else {
+    res = { code: 127, stderr: `sh: ${name}: command not found\n` };
+  }
+  return finishCommand(spec, res, ctx);
+}
+
+/** A command's words and redirections resolved (null: only VAR=value). */
+function prepareCommand(cmd, stdin, state, ctx) {
   const FS = ctx.FS;
   const env = { ...state.env, ...cmd.assigns };
-  if (!cmd.argv.length) { Object.assign(state.env, cmd.assigns); return { code: 0, stdout: new Uint8Array(0), stderr: new Uint8Array(0) }; }
+  if (!cmd.argv.length) return null;
   const argv = [];
   for (const w of cmd.argv) argv.push(...(w.glob ? expandGlob(FS, state.cwd, w.value) : [w.value]));
   // redirections
@@ -392,16 +416,14 @@ async function runCommand(cmd, stdin, state, ctx) {
   }
   const name = argv[0];
   const base = name.slice(name.lastIndexOf("/") + 1);
-  let res;
-  if (isBuiltin(base)) {
-    res = await BUILTINS[base](argv.slice(1), {
-      FS, cwd: state.cwd, stdin: input, env, ctx, setCwd: (d) => { state.cwd = d; },
-    });
-  } else if (ctx.has(base)) {
-    res = await ctx.run(base, argv.slice(1), input, state.cwd, env);
-  } else {
-    res = { code: 127, stderr: `sh: ${name}: command not found\n` };
-  }
+  return { argv, env, input, name, base, outTarget, outAppend, errTarget, errAppend, errToOut, outToErr,
+    readsFile: cmd.redirs.some((r) => r.op === "<") };
+}
+
+/** Apply a command's output redirections to its result. */
+function finishCommand(spec, res, ctx) {
+  const FS = ctx.FS;
+  const { outTarget, outAppend, errTarget, errAppend, errToOut, outToErr } = spec;
   let out = toBytes(res.stdout);
   let err = toBytes(res.stderr);
   // a program's stderr was already shown live; keep it only where it is redirected
@@ -435,7 +457,33 @@ export async function runShell(cmdline, ctx) {
   // Background jobs (cmd &): run concurrently, each a separate tool instance, as
   // the processes of a real shell are; "wait" (and the end of the line) awaits them.
   const jobs = [];
+  // A pipeline of programs whose middle stages read and write only the pipe
+  // (no builtins, no "<" after the first, no ">" or 2>&1 before the last).
+  const streamable = (pipeline) => {
+    if (!ctx.runPipe || pipeline.length < 2) return null;
+    const specs = [];
+    for (let i = 0; i < pipeline.length; i++) {
+      const spec = prepareCommand(pipeline[i], i ? null : ctx.stdin || null, state, ctx);
+      if (!spec || isBuiltin(spec.base) || !ctx.has(spec.base)) return null;
+      if (i > 0 && spec.readsFile) return null;
+      if (i < pipeline.length - 1 && (spec.outTarget || spec.errToOut || spec.outToErr)) return null;
+      specs.push(spec);
+    }
+    return specs;
+  };
   const runPipeline = async (pipeline) => {
+    const specs = streamable(pipeline);
+    const piped = specs && await ctx.runPipe(specs.map((sp) => ({
+      name: sp.base, argv: sp.argv.slice(1), stdin: sp.input, cwd: state.cwd, env: sp.env })));
+    if (piped) {
+      const err = [];
+      let last = null;
+      for (let i = 0; i < specs.length; i++) { // redirections in stage order, as before
+        last = finishCommand(specs[i], piped[i], ctx);
+        if (last.stderr.length) err.push(last.stderr);
+      }
+      return { code: last.code, stdout: last.stdout, stderr: err };
+    }
     let data = ctx.stdin || null;
     let rc = 0;
     const err = [];
