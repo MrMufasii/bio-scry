@@ -1,0 +1,937 @@
+# snpEff 4.3t (run as Snippy 4.6.0 runs it) against web/js/lib/variant-effects.js on NC_000913.3:
+# a sample of tools/snippy/long/snpeff/compare.mjs --fixture, a few rows per category and class of difference.
+# class: empty when every field is the same; otherwise the classes of difference (compare.mjs: CLASSES).
+# The our_ columns are '=' where equal to snpEff's; a row that one side does not have is '-' in its columns.
+pos	ref	alt	category	gene	class	snpeff_effects	snpeff_c	snpeff_p	snpeff_nt	snpeff_cds	snpeff_aa	our_effects	our_c	our_p	our_nt	our_cds	our_aa
+1	A	AACG	ins_origin	intergenic		intergenic_region	n.1_2insACG					=	=	=	=	=	=
+1	A	G	snp_origin	intergenic		intergenic_region	n.1A>G					=	=	=	=	=	=
+7	T	C	snp_origin	intergenic		intergenic_region	n.7T>C					=	=	=	=	=	=
+29	T	A	snp_origin	intergenic		intergenic_region	n.29T>A					=	=	=	=	=	=
+29	T	TC	ins_origin	intergenic		intergenic_region	n.29_30insC					=	=	=	=	=	=
+31	T	C	snp_origin	intergenic		intergenic_region	n.31T>C					=	=	=	=	=	=
+31	TG	T	del_origin	intergenic		intergenic_region	n.32delG					=	=	=	=	=	=
+32	G	GGCCT	ins_origin	intergenic		intergenic_region	n.32_33insGCCT					=	=	=	=	=	=
+34	CTCT	C	del_origin	intergenic		intergenic_region	n.35_37delTCT					=	=	=	=	=	=
+59	T	TGGGA	ins_origin	intergenic		intergenic_region	n.59_60insGGGA					=	=	=	=	=	=
+61	TG	T	del_origin	intergenic		intergenic_region	n.62delG					=	=	=	=	=	=
+74	T	TG	ins_origin	intergenic	placement_intergenic	intergenic_region	n.74_75insG					=	n.75dupG	=	=	=	=
+74	TGAA	T	del_origin	intergenic		intergenic_region	n.75_77delGAA					=	=	=	=	=	=
+101	TA	T	del_origin	intergenic	placement_intergenic	intergenic_region	n.102delA					=	n.105delA	=	=	=	=
+134	T	TAC	ins_origin	intergenic	placement_intergenic	intergenic_region	n.134_135insAC					=	n.135_136insCA	=	=	=	=
+135	AACC	A	del_origin	intergenic	placement_intergenic	intergenic_region	n.136_138delACC					=	n.137_139delCCA	=	=	=	=
+190	A	AGTGC	ins_origin	b0001	start_codon_p	frameshift_variant&start_lost	c.1_2insGTGC	p.Met1fs	2/66	2/66	1/21	=	=	p.Met1?	=	=	=
+268	A	G	snp_intergenic	intergenic		intergenic_region	n.268A>G					=	=	=	=	=	=
+270	A	AT	ins_intergenic	intergenic		intergenic_region	n.270_271insT					=	=	=	=	=	=
+273	G	GAAA	ins_intergenic_dup	intergenic	placement_intergenic	intergenic_region	n.273_274insAAA					=	n.277_279dupAAA	=	=	=	=
+273	GAAA	G	del_intergenic	intergenic	placement_intergenic	intergenic_region	n.274_276delAAA					=	n.277_279delAAA	=	=	=	=
+5405	A	C	snp_cds_plus_codon1	b0005		missense_variant	c.172A>C	p.Lys58Gln	172/297	172/297	58/98	=	=	=	=	=	=
+5406	A	G	snp_cds_plus_codon2	b0005		missense_variant	c.173A>G	p.Lys58Arg	173/297	173/297	58/98	=	=	=	=	=	=
+5407	A	C	snp_cds_plus_codon3	b0005		missense_variant	c.174A>C	p.Lys58Asn	174/297	174/297	58/98	=	=	=	=	=	=
+5809	A	C	snp_cds_minus_codon3	b0006		synonymous_variant	c.651T>G	p.Arg217Arg	651/777	651/777	217/258	=	=	=	=	=	=
+6499	A	G	snp_intergenic	intergenic		intergenic_region	n.6499A>G					=	=	=	=	=	=
+6500	A	AAC	ins_intergenic	intergenic	placement_intergenic	intergenic_region	n.6500_6501insAC					=	n.6501_6502insCA	=	=	=	=
+6612	GC	T	complex_cds_frameshift_minus	b0007	complex_extra	frameshift_variant&missense_variant	c.1347_1348delGCinsA	p.Arg450fs	1348/1431	1347/1431	449/476	frameshift_variant	=	=	=	=	=
+11596	A	T	snp_stop_gained	b0013		stop_gained	c.191T>A	p.Leu64*	191/405	191/405	64/134	=	=	=	=	=	=
+13970	AG	TA	mnp_in_codon_2_plus	b0014		missense_variant	c.1808_1809delAGinsTA	p.Gln603Leu	1808/1917	1808/1917	603/638	=	=	=	=	=	=
+13975	CAA	TTC	mnp_in_codon_3_plus	b0014		missense_variant	c.1813_1815delCAAinsTTC	p.Gln605Phe	1813/1917	1813/1917	605/638	=	=	=	=	=	=
+13983	CC	TA	mnp_across_codons_2_plus	b0014		missense_variant	c.1821_1822delCCinsTA	p.Gln608Lys	1821/1917	1821/1917	607/638	=	=	=	=	=	=
+13992	GAC	TGT	mnp_across_codons_3_plus	b0014		missense_variant	c.1830_1832delGACinsTGT	p.GlnThr610HisVal	1830/1917	1830/1917	610/638	=	=	=	=	=	=
+13999	GGTGC	CCTAA	mnp_across_codons_long_plus	b0014		missense_variant	c.1837_1841delGGTGCinsCCTAA	p.GlyAla613ProAsn	1837/1917	1837/1917	613/638	=	=	=	=	=	=
+15035	A	T	snp_stop_gained	b0015		stop_gained	c.868A>T	p.Lys290*	868/1131	868/1131	290/376	=	=	=	=	=	=
+16791	T	TGGCCAGTTCG	ins_cds_dup_10_minus	b4412		frameshift_variant	c.103_112dupCGAACTGGCC	p.Gln38fs	112/153	112/153	38/50	=	=	=	=	=	=
+16791	T	TGGCCAGTTCG	ins_cds_dup_10_minus	b0018		frameshift_variant	c.160_169dupCGAACTGGCC	p.Gln57fs	169/210	169/210	57/69	=	=	=	=	=	=
+16842	G	GCCACTACGGC	ins_cds_dup_after_10_minus	b4412		frameshift_variant	c.52_61dupGCCGTAGTGG	p.Ala21fs	61/153	61/153	21/50	=	=	=	=	=	=
+16842	G	GCCACTACGGC	ins_cds_dup_after_10_minus	b0018		frameshift_variant	c.109_118dupGCCGTAGTGG	p.Ala40fs	118/210	118/210	40/69	=	=	=	=	=	=
+16867	CGAT	ACTA	mnp_across_codons_long_minus	b4412		stop_gained	c.34_37delATCGinsTAGT	p.IleVal12*	37/153	34/153	12/50	=	=	=	=	=	=
+16867	CGAT	ACTA	mnp_across_codons_long_minus	b0018		stop_gained	c.91_94delATCGinsTAGT	p.IleVal31*	94/210	91/210	31/69	=	=	=	=	=	=
+16876	CGA	AGG	mnp_across_codons_3_minus	b4412		missense_variant	c.26_28delTCGinsCCT	p.ValAla9AlaSer	28/153	26/153	9/50	=	=	=	=	=	=
+16876	CGA	AGG	mnp_across_codons_3_minus	b0018		missense_variant	c.83_85delTCGinsCCT	p.ValAla28AlaSer	85/210	83/210	28/69	=	=	=	=	=	=
+16892	ATG	TTA	mnp_in_codon_3_minus	b4412		stop_gained	c.10_12delCATinsTAA	p.His4*	12/153	10/153	4/50	=	=	=	=	=	=
+16892	ATG	TTA	mnp_in_codon_3_minus	b0018		stop_gained	c.67_69delCATinsTAA	p.His23*	69/210	67/210	23/69	=	=	=	=	=	=
+16959	A	G	snp_ncRNA	b0018		start_lost	c.2T>C	p.Met1?	2/210	2/210	1/69	=	=	=	=	=	=
+16959	A	G	snp_ncRNA	b4413	rna_gene	non_coding_transcript_variant						=	n.8A>G	=	8/59	8/59	=
+16960	T	TAGTA	ins_ncRNA	b4413	rna_gene	non_coding_transcript_variant						=	n.10_11insGTAA	=	11/59	11/59	=
+16963	AGGAG	A	del_ncRNA	b4413	rna_gene	non_coding_transcript_variant						=	n.14_17delGAGG	=	14/59	14/59	=
+20232	GT	G	del_overlap_same_strand	b0021		frameshift_variant	c.82delA	p.Thr28fs	82/504	82/504	28/167	=	=	=	=	=	=
+20232	GT	G	del_overlap_same_strand	b0022	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.276delA	p.Ter92fs	276/276	276/276	92/91	frameshift_variant&stop_lost	=	=	=	=	=
+20233	T	A	snp_overlap_same_strand	b0022	splice_region	stop_lost&splice_region_variant	c.276A>T	p.Ter92Tyrext*?	276/276	276/276	92/91	stop_lost	=	=	=	=	=
+20233	T	A	snp_overlap_same_strand	b0021		missense_variant	c.82A>T	p.Thr28Ser	82/504	82/504	28/167	=	=	=	=	=	=
+20233	T	TGA	ins_overlap_same_strand	b0021		frameshift_variant	c.81_82insTC	p.Thr28fs	81/504	81/504	27/167	=	=	=	=	=	=
+20233	T	TGA	ins_overlap_same_strand	b0022	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.275_276insTC	p.Ter92fs	275/276	275/276	92/91	frameshift_variant&stop_lost	=	=	=	=	=
+20234	T	A	snp_overlap_same_strand	b0022	splice_region	stop_lost&splice_region_variant	c.275A>T	p.Ter92Leuext*?	275/276	275/276	92/91	stop_lost	=	=	=	=	=
+20234	T	A	snp_overlap_same_strand	b0021		synonymous_variant	c.81A>T	p.Val27Val	81/504	81/504	27/167	=	=	=	=	=	=
+20235	A	T	snp_overlap_same_strand	b0021		missense_variant	c.80T>A	p.Val27Glu	80/504	80/504	27/167	=	=	=	=	=	=
+20236	C	T	snp_overlap_same_strand	b0021		missense_variant	c.79G>A	p.Val27Ile	79/504	79/504	27/167	=	=	=	=	=	=
+20310	GGCA	G	del_overlap_same_strand	b0021	start_codon_p	start_lost&disruptive_inframe_deletion	c.2_4delTGC	p.Met1_Pro2delinsThr	4/504	2/504	1/167	=	=	p.Met1?	=	=	=
+20310	GGCA	G	del_overlap_same_strand	b0022		conservative_inframe_deletion	c.196_198delTGC	p.Cys66del	198/276	196/276	66/91	=	=	=	=	=	=
+20508	C	T	snp_start_other_to_atg	b0022	start_codon_p	initiator_codon_variant	c.1G>A	p.Val1?	1/276	1/276	1/91	=	=	p.Met1?	=	=	=
+25371	CGCGGC	AACCGA	mnp_across_codons_long_plus	b0027		missense_variant	c.165_170delCGCGGCinsAACCGA	p.AlaAla56ThrGlu	165/495	165/495	55/164	=	=	=	=	=	=
+26274	AAC	A	del_before_start_plus	b0028	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.450_*1delAC	p.Ter150fs	450/450	450/450	150/149	-	-	-	-	-	-
+26274	AAC	A	del_before_start_plus	intergenic	moved_past_end	-	-	-	-	-	-	intergenic_region	n.26276_26277delCA				
+26274	AACATGCAG	A	del_over_start_plus	b0028	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.450_*7delACATGCAG	p.Ter150fs	450/450	450/450	150/149	-	-	-	-	-	-
+26274	AACATGCAG	A	del_over_start_plus	b0029	placement_into_start	start_lost&conservative_inframe_deletion	c.-2_6delACATGCAG	p.Met1_Gln2del		1/951	1/316	frameshift_variant&start_lost	c.-1_7delCATGCAGA	p.Met1?	=	=	=
+26279	G	GAACA	ins_start_codon_plus	b0029		frameshift_variant	c.3_4insAACA	p.Gln2fs	4/951	4/951	2/316	=	=	=	=	=	=
+26279	GCA	G	del_start_codon_plus	b0029		frameshift_variant	c.4_5delCA	p.Gln2fs	4/951	4/951	2/316	=	=	=	=	=	=
+27220	TCGATTAAGTC	T	del_over_stop_plus	b0029	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.945_*3delCGATTAAGTC	p.Val315fs	945/951	945/951	315/316	frameshift_variant&stop_lost	=	p.Asp316fs	=	=	=
+27220	TCGATTAAGTC	T	del_over_stop_plus	intergenic	intergenic_row_extra	intergenic_region	n.27221_27230delCGATTAAGTC					-	-	-	-	-	-
+27224	TTA	T	del_stop_codon_plus	b0029	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.949_950delTA	p.Ter317fs	949/951	949/951	317/316	frameshift_variant&stop_lost	=	=	=	=	=
+27225	T	TGTACG	ins_stop_codon_plus	b0029	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.949_950insGTACG	p.Ter317fs	950/951	950/951	317/316	frameshift_variant&stop_lost	=	=	=	=	=
+27226	A	AATG	ins_stop_codon_plus	b0029	moved_past_end	disruptive_inframe_insertion	c.940_941insTGA	p.Glu314delinsValLys	941/951	941/951	314/316	-	-	-	-	-	-
+27226	A	AATG	ins_stop_codon_plus	intergenic	moved_past_end	-	-	-	-	-	-	intergenic_region	n.27227_27228insTGA				
+27227	AGT	A	del_after_stop_plus	intergenic		intergenic_region	n.27228_27229delGT					=	=	=	=	=	=
+29651	T	A	snp_start_codon_plus	b0032	start_codon_p	initiator_codon_variant	c.1T>A	p.Leu1?	1/1149	1/1149	1/382	=	=	p.Met1?	=	=	=
+29651	T	C	snp_start_codon_plus	b0032	start_retained+start_codon_p	initiator_codon_variant&non_canonical_start_codon	c.1T>C	p.Leu1?	1/1149	1/1149	1/382	initiator_codon_variant	=	p.Met1?	=	=	=
+29651	T	G	snp_start_codon_plus	b0032	start_codon_p	initiator_codon_variant	c.1T>G	p.Leu1?	1/1149	1/1149	1/382	=	=	p.Met1?	=	=	=
+29654	A	T	snp_second_codon_plus	b0032		missense_variant	c.4A>T	p.Ile2Phe	4/1149	4/1149	2/382	=	=	=	=	=	=
+29655	T	G	snp_second_codon_plus	b0032		missense_variant	c.5T>G	p.Ile2Ser	5/1149	5/1149	2/382	=	=	=	=	=	=
+29656	T	A	snp_second_codon_plus	b0032		synonymous_variant	c.6T>A	p.Ile2Ile	6/1149	6/1149	2/382	=	=	=	=	=	=
+30794	A	T	snp_last_codon_plus	b0032		stop_gained	c.1144A>T	p.Lys382*	1144/1149	1144/1149	382/382	=	=	=	=	=	=
+30795	A	C	snp_last_codon_plus	b0032		missense_variant	c.1145A>C	p.Lys382Thr	1145/1149	1145/1149	382/382	=	=	=	=	=	=
+30796	G	T	snp_last_codon_plus	b0032		missense_variant	c.1146G>T	p.Lys382Asn	1146/1149	1146/1149	382/382	=	=	=	=	=	=
+30797	T	A	snp_stop_codon_plus	b0032	splice_region	stop_lost&splice_region_variant	c.1147T>A	p.Ter383Lysext*?	1147/1149	1147/1149	383/382	stop_lost	=	=	=	=	=
+30797	T	C	snp_stop_codon_plus	b0032	splice_region	stop_lost&splice_region_variant	c.1147T>C	p.Ter383Glnext*?	1147/1149	1147/1149	383/382	stop_lost	=	=	=	=	=
+34253	C	A	snp_intergenic	intergenic		intergenic_region	n.34253C>A					=	=	=	=	=	=
+34255	A	ATG	ins_intergenic	intergenic		intergenic_region	n.34255_34256insTG					=	=	=	=	=	=
+34257	ACGAGT	A	del_intergenic	intergenic	placement_intergenic	intergenic_region	n.34258_34262delCGAGT					=	n.34259_34263delGAGTC	=	=	=	=
+35077	T	TCCCGACC	ins_cds_dup_7_minus	b0035		frameshift_variant	c.288_294dupGGTCGGG	p.Met99fs	294/591	294/591	98/196	=	=	=	=	=	=
+35123	T	TCCGTGCC	ins_cds_dup_after_7_minus	b0035		frameshift_variant	c.242_248dupGGCACGG	p.Ile85fs	248/591	248/591	83/196	=	=	=	=	=	=
+36200	A	G	snp_intergenic	intergenic		intergenic_region	n.36200A>G					=	=	=	=	=	=
+37896	GTTT	G	del_over_stop_minus	b0038	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1217_*1delAAA	p.Ter406fs		1217/1218	406/405	frameshift_variant&stop_lost	=	=	=	=	=
+37896	GTTT	G	del_over_stop_minus	intergenic	intergenic_row_extra	intergenic_region	n.37897_37899delTTT					-	-	-	-	-	-
+37897	T	TTCC	ins_stop_codon_minus	b0038	boundary_insertion	conservative_inframe_insertion&splice_region_variant	c.1218_*1insGGA		1218/1218	1218/1218	406/405	-	-	-	-	-	-
+37897	T	TTCC	ins_stop_codon_minus	intergenic	boundary_insertion	-	-	-	-	-	-	intergenic_region	n.37898_37899insCCT				
+37897	TTTA	T	del_whole_stop_codon_minus	b0038	splice_region	stop_lost&conservative_inframe_deletion&splice_region_variant	c.1216_1218delTAA	p.Ter406del	1218/1218	1216/1218	406/405	stop_lost&conservative_inframe_deletion	=	=	=	=	=
+37898	TTAGTC	T	del_stop_codon_minus	b0038	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1213_1217delGACTA	p.Asp405fs	1217/1218	1213/1218	405/405	frameshift_variant&stop_lost	=	=	=	=	=
+37900	A	AC	ins_stop_codon_minus	b0038	stop_lost_by_position	frameshift_variant	c.1215_1216insG	p.Ter406fs	1215/1218	1215/1218	405/405	frameshift_variant&stop_lost	=	=	=	=	=
+39110	ATCCAT	A	del_start_codon_minus	b0038	start_codon_p	frameshift_variant&start_lost	c.1_5delATGGA	p.Met1fs	5/1218	1/1218	1/405	=	=	p.Met1?	=	=	=
+39110	ATCCATT	A	del_over_start_minus	b0038	start_codon_p	frameshift_variant&start_lost	c.-1_5delAATGGA	p.Met1fs	5/1218	1/1218	1/405	=	=	p.Met1?	=	=	=
+39110	ATCCATT	A	del_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.39111_39116delTCCATT					-	-	-	-	-	-
+39112	C	CCA	ins_start_codon_minus	b0038		frameshift_variant	c.2_3dupTG	p.Asp2fs	3/1218	3/1218	1/405	=	=	=	=	=	=
+39114	ATTA	TGTG	mnp_over_start_minus	b0038		start_lost	c.-2_2delTAATinsCACA	p.Met1?	2/1218	1/1218	1/405	=	=	=	=	=	=
+39114	ATTA	TGTG	mnp_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.39114_39117delATTAinsTGTG					-	-	-	-	-	-
+39114	ATTATT	A	del_before_start_minus	b0038	start_codon_p	frameshift_variant&start_lost	c.-4_1delAATAA	p.Met1fs	1/1218	1/1218	1/405	=	=	p.Met1?	=	=	=
+39114	ATTATT	A	del_before_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.39115_39119delTTATT					-	-	-	-	-	-
+42401	C	T	snp_before_gene	intergenic		intergenic_region	n.42401C>T					=	=	=	=	=	=
+43176	A	T	snp_after_gene	intergenic		intergenic_region	n.43176A>T					=	=	=	=	=	=
+43891	A	ATCGTTAGG	ins_cds_8_plus_codon3	b0042	frameshift_stop_gained	frameshift_variant&stop_gained	c.704_705insTCGTTAGG	p.Glu235fs	705/942	705/942	235/313	frameshift_variant	=	=	=	=	=
+43921	GTATCTCCA	G	del_cds_8_plus_codon3	b0042		frameshift_variant	c.735_742delTATCTCCA	p.Ile246fs	735/942	735/942	245/313	=	=	=	=	=	=
+44148	C	CCGTAG	ins_intergenic	intergenic		intergenic_region	n.44148_44149insCGTAG					=	=	=	=	=	=
+44151	T	TTTG	ins_intergenic_dup	intergenic	placement_intergenic	intergenic_region	n.44151_44152insTTG					=	n.44152_44154dupTTG	=	=	=	=
+44151	TTTGGC	T	del_intergenic	intergenic		intergenic_region	n.44152_44156delTTGGC					=	=	=	=	=	=
+47898	T	TG	ins_cds_run_1_plus	b0047		frameshift_variant	c.135dupG	p.Leu46fs	136/1863	136/1863	46/620	=	=	=	=	=	=
+47898	T	TGGG	ins_cds_run_3_plus	b0047		conservative_inframe_insertion	c.133_135dupGGG	p.Gly45dup	136/1863	136/1863	46/620	=	=	=	=	=	=
+47898	TG	T	del_cds_run_1_plus	b0047		frameshift_variant	c.135delG	p.Leu46fs	135/1863	135/1863	45/620	=	=	=	=	=	=
+47898	TGGG	T	del_cds_run_3_plus	b0047		conservative_inframe_deletion	c.133_135delGGG	p.Gly45del	133/1863	133/1863	45/620	=	=	=	=	=	=
+48442	T	AGAA	complex_cds_inframe_plus	b0047	complex_extra+stop_gained_p	stop_gained&missense_variant&disruptive_inframe_insertion	c.674delTinsAGAA	p.Phe225delinsTerAsn	674/1863	674/1863	225/620	stop_gained&conservative_inframe_insertion	=	p.Phe225*	=	=	=
+51312	AGTGACC	A	del_cds_6_minus_codon1	b0050		conservative_inframe_deletion	c.289_294delGGTCAC	p.Gly97_His98del	294/378	289/378	97/125	=	=	=	=	=	=
+51346	G	GACGTAA	ins_cds_6_minus_codon1	b0050		disruptive_inframe_insertion	c.260_261insTTACGT	p.Ile87_Ile88insTyrVal	260/378	260/378	87/125	=	=	=	=	=	=
+51624	AGGCGCGTTCTCC	A	del_cds_12_minus_codon2	b0051		disruptive_inframe_deletion	c.795_806delGGAGAACGCGCC	p.Glu266_Pro269del	806/822	795/822	265/273	=	=	=	=	=	=
+51666	C	CGCGTGGCAGTGT	ins_cds_12_minus_codon2	b0051		disruptive_inframe_insertion	c.764_765insACACTGCCACGC	p.Ala255_Gln256insHisCysHisAla	764/822	764/822	255/273	=	=	=	=	=	=
+59120	CG	C	del_overlap_same_strand	b0056	stop_lost_by_position	frameshift_variant	c.648delG	p.Ter217fs	648/651	648/651	216/216	frameshift_variant&stop_lost	=	=	=	=	=
+59120	CG	C	del_overlap_same_strand	b0057	start_codon_p	frameshift_variant&start_lost	c.1delG	p.Met1fs	1/159	1/159	1/52	=	=	p.Met1?	=	=	=
+59121	G	GTAT	ins_overlap_same_strand	b0057	start_codon_p	start_lost&disruptive_inframe_insertion	c.2_3insATT	p.Met1_Asn2insLeu	3/159	3/159	1/52	=	=	p.Met1?	=	=	=
+59121	G	GTAT	ins_overlap_same_strand	b0056	splice_region	disruptive_inframe_insertion&splice_region_variant	c.649_650insATT	p.Pro216_Ter217insTyr	650/651	650/651	217/216	disruptive_inframe_insertion	=	=	=	=	=
+59121	G	T	snp_overlap_same_strand	b0057	start_codon_p	initiator_codon_variant	c.1G>T	p.Val1?	1/159	1/159	1/52	=	=	p.Met1?	=	=	=
+59122	T	G	snp_overlap_same_strand	b0057	start_codon_p	start_lost	c.2T>G	p.Val1?	2/159	2/159	1/52	=	=	p.Met1?	=	=	=
+60170	CGAT	A	complex_cds_inframe_minus	b0058	complex_extra	disruptive_inframe_deletion&synonymous_variant	c.174_177delATCGinsT	p.Glu58_Ser59delinsAsp	177/660	174/660	58/219	disruptive_inframe_deletion	=	=	=	=	=
+71653	T	TACCC	ins_cds_4_plus_codon1	b0065		frameshift_variant	c.303_304insACCC	p.Glu102fs	304/765	304/765	102/254	=	=	=	=	=	=
+71683	CACCA	C	del_cds_4_plus_codon1	b0065		frameshift_variant	c.334_337delACCA	p.Thr112fs	334/765	334/765	112/254	=	=	=	=	=	=
+75258	T	TACCTCA	ins_cds_6_minus_codon1	b0068	stop_gained_p	stop_gained&conservative_inframe_insertion	c.222_223insTGAGGT	p.Ser74_Lys75insTerGly	222/984	222/984	74/327	=	=	p.Lys75*	=	=	=
+77363	TAACGATGA	T	del_over_edge_ncRNA	intergenic	intergenic_row_extra	intergenic_region	n.77364_77371delAACGATGA					-	-	-	-	-	-
+77363	TAACGATGA	T	del_over_edge_ncRNA	b4577	rna_gene	non_coding_transcript_variant						=	n.-2_6delACGATGAA	=	=	=	=
+77556	A	G	snp_ncRNA	b4577	rna_gene	non_coding_transcript_variant						=	n.190A>G	=	190/227	190/227	=
+77558	T	TGC	ins_ncRNA	b4577	rna_gene	non_coding_transcript_variant						=	n.192_193insGC	=	193/227	193/227	=
+77560	ACC	A	del_ncRNA	b4577	rna_gene	non_coding_transcript_variant						=	n.196_197delCC	=	196/227	196/227	=
+77983	G	GC	ins_cds_1_plus_codon2	b0070		frameshift_variant	c.365dupC	p.Gln123fs	366/1179	366/1179	122/392	=	=	=	=	=	=
+78801	GACGTGGACGAT	G	del_cds_11_plus_codon3	intergenic	placement_intergenic	intergenic_region	n.78802_78812delACGTGGACGAT					=	n.78803_78813delCGTGGACGATA	=	=	=	=
+82008	CTTTT	ACTCA	mnp_across_codons_long_minus	b0074	mnp_stop_p	stop_gained	c.1518_1522delAAAAGinsTGAGT	p.GluLysGlu506*	1522/1572	1518/1572	506/523	=	=	p.GluLysGlu506AspGlu*	=	=	=
+84057	T	TAA	ins_intergenic	intergenic		intergenic_region	n.84057_84058insAA					=	=	=	=	=	=
+84368	A	C	snp_start_codon_plus	b0076		initiator_codon_variant	c.1A>C	p.Met1?	1/945	1/945	1/314	=	=	=	=	=	=
+84368	A	G	snp_start_codon_plus	b0076		initiator_codon_variant	c.1A>G	p.Met1?	1/945	1/945	1/314	=	=	=	=	=	=
+84368	A	T	snp_start_codon_plus	b0076		initiator_codon_variant	c.1A>T	p.Met1?	1/945	1/945	1/314	=	=	=	=	=	=
+84369	T	A	snp_start_codon_plus	b0076		start_lost	c.2T>A	p.Met1?	2/945	2/945	1/314	=	=	=	=	=	=
+84371	C	G	snp_second_codon_plus	b0076		missense_variant	c.4C>G	p.Pro2Ala	4/945	4/945	2/314	=	=	=	=	=	=
+85307	C	G	snp_last_codon_plus	b0076		missense_variant	c.940C>G	p.Arg314Gly	940/945	940/945	314/314	=	=	=	=	=	=
+91033	T	A	snp_stop_codon_plus	b0083		start_lost	c.2T>A	p.Met1?	2/366	2/366	1/121	=	=	=	=	=	=
+91033	T	C	snp_stop_codon_plus	b0083		start_lost	c.2T>C	p.Met1?	2/366	2/366	1/121	=	=	=	=	=	=
+91033	T	G	snp_stop_codon_plus	b0083		start_lost	c.2T>G	p.Met1?	2/366	2/366	1/121	=	=	=	=	=	=
+91034	G	A	snp_stop_codon_plus	b0083		initiator_codon_variant	c.3G>A	p.Met1?	3/366	3/366	1/121	=	=	=	=	=	=
+91319	G	GTGA	ins_cds_stop_at_codon_edge	b0083	stop_gained_p	stop_gained&conservative_inframe_insertion	c.288_289insTGA	p.Arg96_Val97insTer	289/366	289/366	97/121	=	=	p.Val97*	=	=	=
+91330	T	TTGA	ins_cds_stop_in_codon	b0083		disruptive_inframe_insertion	c.299_300insTGA	p.Ile100_Ala101insAsp	300/366	300/366	100/121	=	=	=	=	=	=
+91337	G	GAGATGA	ins_cds_stop_6	b0083		stop_gained&conservative_inframe_insertion	c.306_307insAGATGA	p.Thr102_Glu103insArgTer	307/366	307/366	103/121	=	=	=	=	=	=
+92483	GA	G	del_overlap_same_strand	b0084		frameshift_variant	c.1073delA	p.Lys358fs	1073/1767	1073/1767	358/588	=	=	=	=	=	=
+92485	A	AC	ins_overlap_same_strand	b0084		frameshift_variant	c.1073_1074insC	p.Lys358fs	1074/1767	1074/1767	358/588	=	=	=	=	=	=
+92485	A	AC	ins_overlap_same_strand	b4810	rna_gene	non_coding_transcript_variant						=	n.1_2insC	=	2/174	2/174	=
+92485	A	T	snp_overlap_same_strand	b4810	rna_gene	non_coding_transcript_variant						=	n.1A>T	=	1/174	1/174	=
+92486	G	C	snp_overlap_same_strand	b4810	rna_gene	non_coding_transcript_variant						=	n.2G>C	=	2/174	2/174	=
+92599	A	G	snp_ncRNA	b0084		missense_variant	c.1187A>G	p.Glu396Gly	1187/1767	1187/1767	396/588	=	=	=	=	=	=
+92600	A	ACG	ins_ncRNA	b0084		frameshift_variant	c.1190_1191dupGC	p.Ser398fs	1192/1767	1192/1767	398/588	=	=	=	=	=	=
+92604	AGT	A	del_ncRNA	b0084		frameshift_variant	c.1194_1195delTG	p.Ser398fs	1194/1767	1194/1767	398/588	=	=	=	=	=	=
+92653	CCTT	C	del_overlap_same_strand	b0084		disruptive_inframe_deletion	c.1244_1246delTCT	p.Phe415del	1244/1767	1244/1767	415/588	=	=	=	=	=	=
+92653	CCTT	C	del_overlap_same_strand	b4810	rna_gene	non_coding_transcript_variant						=	n.172_174delTCT	=	172/174	172/174	=
+96002	A	ACC	ins_overlap_same_strand	b0086		frameshift_variant	c.1353_1354insCC	p.Cys452fs	1354/1359	1354/1359	452/452	=	=	=	=	=	=
+96002	A	ACC	ins_overlap_same_strand	b0087	start_codon_p	frameshift_variant&start_lost	c.1_2insCC	p.Met1fs	2/1083	2/1083	1/360	=	=	p.Met1?	=	=	=
+96702	G	GAC	ins_cds_dup_2_plus	b0087		frameshift_variant	c.704_705dupAC	p.Ala236fs	706/1083	706/1083	236/360	=	=	=	=	=	=
+96746	G	GCA	ins_cds_dup_after_2_plus	b0087		frameshift_variant	c.746_747dupCA	p.Gly250fs	748/1083	748/1083	250/360	=	=	=	=	=	=
+98402	G	GA	ins_overlap_same_strand	b0089	boundary_insertion	frameshift_variant&start_lost	c.1dupA	p.Met1fs	2/1245	2/1245	1/414	-	-	-	-	-	-
+98402	G	GA	ins_overlap_same_strand	GENE_b0088	structural_rows	intragenic_variant	n.98403dupA					-	-	-	-	-	-
+98402	G	GA	ins_overlap_same_strand	intergenic	structural_rows	-	-	-	-	-	-	intergenic_region	n.98403dupA				
+99643	G	GACA	ins_overlap_same_strand	b0090	boundary_insertion	start_lost&disruptive_inframe_insertion	c.1_2insCAA		2/1068	2/1068	1/355	-	-	-	-	-	-
+99643	GA	G	del_overlap_same_strand	b0089	stop_lost_by_position	frameshift_variant	c.1242delA	p.Ter415fs	1242/1245	1242/1245	414/414	frameshift_variant&stop_lost	=	=	=	=	=
+104947	AG	A	del_overlap_opposite_strand	b0094		frameshift_variant	c.970delG	p.Val324fs	970/1263	970/1263	324/420	=	=	=	=	=	=
+104947	AG	A	del_overlap_opposite_strand	b4840	rna_gene	non_coding_transcript_variant						=	n.552delC	=	552/552	552/552	=
+104948	G	A	snp_overlap_opposite_strand	b0094		missense_variant	c.967G>A	p.Gly323Arg	967/1263	967/1263	323/420	=	=	=	=	=	=
+104948	G	A	snp_overlap_opposite_strand	b4840	rna_gene	non_coding_transcript_variant						=	n.552C>T	=	552/552	552/552	=
+104948	G	GGTT	ins_overlap_opposite_strand	b0094		disruptive_inframe_insertion	c.968_969insTTG	p.Gly323_Val324insTrp	969/1263	969/1263	323/420	=	=	=	=	=	=
+104948	G	GGTT	ins_overlap_opposite_strand	b4840	rna_gene	non_coding_transcript_variant						=	n.551_552insAAC	=	552/552	552/552	=
+104949	G	A	snp_overlap_opposite_strand	b0094		missense_variant	c.968G>A	p.Gly323Glu	968/1263	968/1263	323/420	=	=	=	=	=	=
+104949	G	A	snp_overlap_opposite_strand	b4840	rna_gene	non_coding_transcript_variant						=	n.551C>T	=	551/552	551/552	=
+104950	G	T	snp_overlap_opposite_strand	b0094		synonymous_variant	c.969G>T	p.Gly323Gly	969/1263	969/1263	323/420	=	=	=	=	=	=
+104951	G	A	snp_overlap_opposite_strand	b0094		missense_variant	c.970G>A	p.Val324Ile	970/1263	970/1263	324/420	=	=	=	=	=	=
+105240	TTTA	T	del_overlap_opposite_strand	b0094	splice_region	stop_lost&disruptive_inframe_deletion&splice_region_variant	c.1260_1262delTTA	p.Phe420_Ter421delinsLeu	1260/1263	1260/1263	420/420	stop_lost&disruptive_inframe_deletion	=	=	=	=	=
+105240	TTTA	T	del_overlap_opposite_strand	b4840	rna_gene	non_coding_transcript_variant						=	n.257_259delTAA	=	257/552	257/552	=
+105244	A	C	snp_overlap_opposite_strand	b0094	splice_region	stop_lost&splice_region_variant	c.1263A>C	p.Ter421Tyrext*?	1263/1263	1263/1263	421/420	stop_lost	=	=	=	=	=
+105326	A	G	snp_cds_plus_codon1	b4840	rna_gene	non_coding_transcript_variant						=	n.174T>C	=	174/552	174/552	=
+105327	C	T	snp_cds_plus_codon2	b4840	rna_gene	non_coding_transcript_variant						=	n.173G>A	=	173/552	173/552	=
+115320	GGTCAGTTCACCC	G	del_cds_12_minus_codon2	b0106	protein_3prime	disruptive_inframe_deletion	c.393_404delGGGTGAACTGAC	p.Gly132_Thr135del	404/1203	393/1203	131/400	=	=	p.Glu133_Gly136del	=	=	=
+135596	CCTT	TGTG	mnp_over_stop_minus	b0121	splice_region	stop_lost&splice_region_variant	c.866_*2delAAGGinsCACA	p.Ter289Serext*?		866/867	289/288	stop_lost	=	=	=	=	=
+135596	CCTT	TGTG	mnp_over_stop_minus	intergenic	intergenic_row_extra	intergenic_region	n.135596_135599delCCTTinsTGTG					-	-	-	-	-	-
+135596	CCTTAGGA	C	del_over_stop_minus	b0121	splice_region	stop_lost&conservative_inframe_deletion&splice_region_variant	c.862_*1delTCCTAAG	p.Ser288_Ter289del		862/867	288/288	stop_lost&conservative_inframe_deletion	=	=	=	=	=
+135599	T	TAATCGA	ins_stop_codon_minus	b0121	splice_region+minus_insertion_codon_position	conservative_inframe_insertion&splice_region_variant	c.865_866insTCGATT	p.Ser288_Ter289insPheAsp	865/867	865/867	289/288	disruptive_inframe_insertion	=	=	=	=	=
+135600	A	AATC	ins_stop_codon_minus	b0121		conservative_inframe_insertion	c.864_865insGAT	p.Ser288_Ter289insAsp	864/867	864/867	288/288	=	=	=	=	=	=
+135601	G	GCA	ins_stop_codon_minus	b0121	stop_lost_by_position	frameshift_variant	c.863_864insTG	p.Ter289fs	863/867	863/867	288/288	frameshift_variant&stop_lost	=	=	=	=	=
+136458	CGGCCATGG	C	del_over_start_minus	b0121	start_codon_p	start_lost&conservative_inframe_deletion	c.-2_6delCCATGGCC	p.Met1_Ala2del	6/867	1/867	1/288	=	=	p.Met1?	=	=	=
+136458	CGGCCATGG	C	del_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.136459_136466delGGCCATGG					-	-	-	-	-	-
+136459	GGCCAT	G	del_start_codon_minus	b0121	start_codon_p	frameshift_variant&start_lost	c.1_5delATGGC	p.Met1fs	5/867	1/867	1/288	=	=	p.Met1?	=	=	=
+136461	C	CG	ins_start_codon_minus	b0121		frameshift_variant	c.3_4insC	p.Ala2fs	3/867	3/867	1/288	=	=	=	=	=	=
+136462	C	CATCAT	ins_start_codon_minus	b0121		frameshift_variant&stop_gained	c.2_3insATGAT	p.Ala2fs	2/867	2/867	1/288	=	=	=	=	=	=
+136463	A	AGC	ins_start_codon_minus	b0121	start_codon_p	frameshift_variant&start_lost	c.1_2insGC	p.Met1fs	1/867	1/867	1/288	=	=	p.Met1?	=	=	=
+136463	A	ATT	ins_start_codon_minus	b0121	start_codon_p	frameshift_variant&start_lost	c.1_2insAA	p.Met1fs	1/867	1/867	1/288	=	=	p.Met1?	=	=	=
+136464	TGGGTTG	T	del_before_start_minus	intergenic		intergenic_region	n.136465_136470delGGGTTG					=	=	=	=	=	=
+137387	G	GGCACGGGCTGGA	ins_cds_dup_12_plus	b0123	protein_dup	disruptive_inframe_insertion	c.306_317dupGCACGGGCTGGA	p.Glu106_Val107insHisGlyLeuGlu	318/1551	318/1551	106/516	=	=	p.His103_Glu106dup	=	=	=
+143696	TCGCG	T	del_before_start_plus	b0127		frameshift_variant	c.920_923delGCGC	p.Arg307fs	920/927	920/927	307/308	=	=	=	=	=	=
+143697	CGCGCA	C	del_over_start_plus	b0127		frameshift_variant	c.920_924delGCGCA	p.Arg307fs	920/927	920/927	307/308	=	=	=	=	=	=
+143699	C	CGCTTT	ins_start_codon_plus	b0127	stop_lost_by_position	frameshift_variant	c.923_924insTTTGC	p.Ter309fs	924/927	924/927	308/308	frameshift_variant&stop_lost	=	=	=	=	=
+143701	CATG	C	del_whole_start_codon_plus	b0127	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.927_*2delATG	p.Ter309fs	927/927	927/927	309/308	frameshift_variant&stop_lost	=	=	=	=	=
+143701	CATG	C	del_whole_start_codon_plus	b0128		conservative_inframe_deletion	c.4_6delATG	p.Met2del	4/771	4/771	2/256	=	=	=	=	=	=
+143702	A	ATAT	ins_start_codon_plus	b0127	splice_region	disruptive_inframe_insertion&splice_region_variant	c.925_926insATT	p.Ala308_Ter309insTyr	926/927	926/927	309/308	disruptive_inframe_insertion	=	=	=	=	=
+143702	A	ATAT	ins_start_codon_plus	b0128	start_codon_indel+start_codon_p	disruptive_inframe_insertion	c.2_3insATT	p.Met1delinsIleLeu	3/771	3/771	1/256	initiator_codon_variant&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+143702	ATGAT	A	del_start_codon_plus	b0127	splice_region	stop_lost&conservative_inframe_deletion&splice_region_variant	c.925_*1delTGAT	p.Ter309del	925/927	925/927	309/308	stop_lost&conservative_inframe_deletion	=	=	=	=	=
+143704	G	GGC	ins_start_codon_plus	b0127	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.926_927insGC	p.Ter309fs	927/927	927/927	309/308	frameshift_variant&stop_lost	=	=	=	=	=
+144465	GTAGCTAAGGCTATT	G	del_over_stop_plus	b0128	splice_region+placement_over_end	frameshift_variant&stop_lost&splice_region_variant	c.765_*7delTAGCTAAGGCTATT	p.Arg255fs	765/771	765/771	255/256	stop_lost&conservative_inframe_deletion	c.766_*8delAGCTAAGGCTATTT	p.Ser256_Ter257del	766/771	766/771	256/256
+144468	G	GATT	ins_stop_codon_plus	b0128		disruptive_inframe_insertion	c.767_768insATT	p.Ser256delinsArgPhe	768/771	768/771	256/256	=	=	=	=	=	=
+144470	T	TAGTG	ins_stop_codon_plus	b0128	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.770_771insGTGA		771/771	771/771	257/256	stop_retained_variant	=	=	=	=	=
+144471	AAGG	TCGA	mnp_over_stop_plus	b0128	splice_region	stop_lost&splice_region_variant	c.770_*2delAAGGinsTCGA	p.Ter257Pheext*?	770/771	770/771	257/256	stop_lost	=	=	=	=	=
+144471	AAGG	TCGA	mnp_over_stop_plus	intergenic	intergenic_row_extra	intergenic_region	n.144471_144474delAAGGinsTCGA					-	-	-	-	-	-
+144472	A	AAAGG	ins_stop_codon_plus	intergenic		intergenic_region	n.144472_144473insAAGG					=	=	=	=	=	=
+148807	T	TCAAGC	ins_stop_codon_minus	b0134	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.794_795insGCTTG		794/795	794/795	265/264	stop_retained_variant	=	=	=	=	=
+148808	T	TACCGCC	ins_stop_codon_minus	b0134	splice_region+minus_insertion_codon_position	conservative_inframe_insertion&splice_region_variant	c.793_794insGGCGGT	p.His264_Ter265insTrpArg	793/795	793/795	265/264	disruptive_inframe_insertion	=	=	=	=	=
+149597	TTCA	T	del_whole_start_codon_minus	b0134	start_codon_p	start_lost&disruptive_inframe_deletion	c.2_4delTGA	p.Met1del	4/795	2/795	1/264	=	=	p.Met1?	=	=	=
+149601	TAACGTA	T	del_before_start_minus	intergenic		intergenic_region	n.149602_149607delAACGTA					=	=	=	=	=	=
+150266	T	A	snp_stop_gained	b0135		stop_gained	c.688A>T	p.Lys230*	688/1239	688/1239	230/412	=	=	=	=	=	=
+157617	G	T	snp_stop_gained	b0142		stop_gained	c.116C>A	p.Ser39*	116/480	116/480	39/159	=	=	=	=	=	=
+159126	T	C	snp_start_other	b0143	start_codon_p	start_lost	c.1A>G	p.Ile1?	1/1398	1/1398	1/465	=	=	p.Met1?	=	=	=
+167321	C	CTTG	ins_intergenic	intergenic	placement_intergenic	intergenic_region	n.167321_167322insTTG					=	n.167322_167323insTGT	=	=	=	=
+167324	AGATAT	A	del_intergenic	intergenic		intergenic_region	n.167325_167329delGATAT					=	=	=	=	=	=
+168016	C	CTGGCGG	ins_cds_dup_after_6_plus	b0150	protein_dup	disruptive_inframe_insertion	c.534_539dupTGGCGG	p.Gly180_Leu181insGlyGly	540/2244	540/2244	180/747	=	=	p.Gly179_Gly180dup	=	=	=
+183898	A	ATAACCC	ins_cds_dup_6_minus	b0163	stop_gained_p	stop_gained&disruptive_inframe_insertion	c.192_197dupGGGTTA	p.Gly65_Tyr66insTerGly	197/387	197/387	66/128	=	=	p.Tyr66*	=	=	=
+183945	G	GATATTT	ins_cds_dup_after_6_minus	b0163	protein_dup	conservative_inframe_insertion	c.145_150dupAAATAT	p.Tyr50_Pro51insLysTyr	150/387	150/387	50/128	=	=	p.Lys49_Tyr50dup	=	=	=
+189708	GCGCCGGAC	G	del_over_edge_ncRNA	intergenic	intergenic_row_extra	intergenic_region	n.189709_189716delCGCCGGAC					-	-	-	-	-	-
+189708	GCGCCGGAC	G	del_over_edge_ncRNA	b4414	rna_gene	non_coding_transcript_variant						=	n.-3_5delCGCCGGAC	=	=	=	=
+194903	G	A	snp_start_other_to_atg	b0174	start_codon_p	initiator_codon_variant	c.1G>A	p.Val1?	1/762	1/762	1/253	=	=	p.Met1?	=	=	=
+194903	G	C	snp_start_other	b0174	start_codon_p	initiator_codon_variant	c.1G>C	p.Val1?	1/762	1/762	1/253	=	=	p.Met1?	=	=	=
+204493	A	AT	ins_overlap_same_strand	b0183		frameshift_variant	c.2dupT	p.Ile2fs	3/597	3/597	1/198	=	=	=	=	=	=
+213798	G	GAACAGCCGC	ins_cds_9_minus_codon2	b0189	protein_3prime	disruptive_inframe_insertion	c.134_135insGCGGCTGTT	p.Ser45_Arg46insArgLeuPhe	134/255	134/255	45/84	=	=	p.Arg46_Lys47insLeuPheArg	=	=	=
+213924	AT	A	del_overlap_same_strand	b4406	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.201delA	p.Ter67fs	201/201	201/201	67/66	frameshift_variant&stop_lost	=	=	=	=	=
+214476	T	TGCCGATGATG	ins_cds_dup_10_plus	b0190	frameshift_stop_gained	frameshift_variant&stop_gained	c.187_196dupGCCGATGATG	p.Glu66fs	197/546	197/546	66/181	frameshift_variant	=	=	=	=	=
+214526	A	ATTTGTGGATT	ins_cds_dup_after_10_plus	b0190	frameshift_stop_gained	frameshift_variant&stop_gained	c.237_246dupTTTGTGGATT	p.Glu83fs	247/546	247/546	83/181	frameshift_variant	=	=	=	=	=
+216090	ATGGTG	A	del_intergenic	intergenic		intergenic_region	n.216091_216095delTGGTG					=	=	=	=	=	=
+222957	T	TA	ins_cds_run_1_plus	b0200		frameshift_variant	c.133dupA	p.Met45fs	134/576	134/576	45/191	=	=	=	=	=	=
+222957	T	TAAA	ins_cds_run_3_plus	b0200		disruptive_inframe_insertion	c.131_133dupAAA	p.Lys44dup	134/576	134/576	45/191	=	=	=	=	=	=
+222957	TA	T	del_cds_run_1_plus	b0200		frameshift_variant	c.133delA	p.Met45fs	133/576	133/576	45/191	=	=	=	=	=	=
+222957	TAAA	T	del_cds_run_3_plus	b0200		disruptive_inframe_deletion	c.131_133delAAA	p.Lys44del	131/576	131/576	44/191	=	=	=	=	=	=
+225139	C	A	snp_rRNA	b0201	rna_gene	non_coding_transcript_variant						=	n.1369C>A	=	1369/1542	1369/1542	=
+225140	G	GGCTT	ins_rRNA	b0201	rna_gene	non_coding_transcript_variant						=	n.1371_1372insCTTG	=	1372/1542	1372/1542	=
+225144	AAT	A	del_rRNA	b0201	rna_gene	non_coding_transcript_variant						=	n.1376_1377delTA	=	1376/1542	1376/1542	=
+226909	A	C	snp_rRNA	b0204	rna_gene	non_coding_transcript_variant						=	n.1151A>C	=	1151/2904	1151/2904	=
+226911	C	CATG	ins_rRNA	b0204	rna_gene	non_coding_transcript_variant						=	n.1153_1154insATG	=	1154/2904	1154/2904	=
+226914	AG	A	del_rRNA	b0204	rna_gene	non_coding_transcript_variant						=	n.1157delG	=	1157/2904	1157/2904	=
+228923	TCGGTGGAG	T	del_over_edge_tRNA	intergenic	intergenic_row_extra	intergenic_region	n.228924_228931delCGGTGGAG					-	-	-	-	-	-
+228923	TCGGTGGAG	T	del_over_edge_tRNA	b0206	rna_gene	non_coding_transcript_variant						=	n.1_8delGGAGCGGT	=	1/77	1/77	=
+228983	T	C	snp_tRNA	b0206	rna_gene	non_coding_transcript_variant						=	n.56T>C	=	56/77	56/77	=
+228985	G	GGGT	ins_tRNA	b0206	rna_gene	non_coding_transcript_variant						=	n.58_59insGGT	=	59/77	59/77	=
+228988	TC	T	del_tRNA	b0206	rna_gene	non_coding_transcript_variant						=	n.64delC	=	64/77	64/77	=
+229063	TGCCAGA	T	del_intergenic	intergenic		intergenic_region	n.229064_229069delGCCAGA					=	=	=	=	=	=
+231328	T	TGCCCAC	ins_cds_6_plus_codon1	b0209	protein_dup	disruptive_inframe_insertion	c.209_210insCCACGC	p.Ala70_His71insHisAla	210/801	210/801	70/266	=	=	p.Ala70_His71dup	=	=	=
+235078	ATAAATCCG	A	del_cds_8_plus_codon3	b0213	frameshift_stop_gained	frameshift_variant	c.265_272delAAATCCGT	p.Lys89fs	265/723	265/723	89/240	frameshift_variant&stop_gained	=	=	=	=	=
+236951	T	C	snp_tRNA	b0216	rna_gene	non_coding_transcript_variant						=	n.21T>C	=	21/77	21/77	=
+236953	G	GCCTT	ins_tRNA	b0216	rna_gene	non_coding_transcript_variant						=	n.23_24insCCTT	=	24/77	24/77	=
+236956	TA	T	del_tRNA	b0216	rna_gene	non_coding_transcript_variant						=	n.27delA	=	27/77	27/77	=
+237977	GTGAAT	G	del_cds_5_plus_codon3	b0217	frameshift_stop_gained	frameshift_variant	c.645_649delGAATT	p.Asn216fs	645/786	645/786	215/261	frameshift_variant&stop_gained	=	=	=	=	=
+238767	A	G	snp_pseudo_gene	intergenic	pseudo_gene_row	intergenic_region	n.238767A>G					-	-	-	-	-	-
+238767	A	G	snp_pseudo_gene	b0218	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.318T>C		318/339	318/339	
+238771	A	ATC	ins_pseudo_gene	intergenic	pseudo_gene_row	intergenic_region	n.238771_238772insTC					-	-	-	-	-	-
+238771	A	ATC	ins_pseudo_gene	b0218	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.313_314insGA		314/339	314/339	
+238774	TAC	T	del_pseudo_gene	intergenic	pseudo_gene_row	intergenic_region	n.238775_238776delAC					-	-	-	-	-	-
+238774	TAC	T	del_pseudo_gene	b0218	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.309_310delGT		309/339	309/339	
+246238	ATATT	A	del_over_stop_minus	b0225	start_codon_p	frameshift_variant&start_lost	c.-3_1delAATA	p.Met1fs	1/279	1/279	1/92	=	=	p.Met1?	=	=	=
+246240	A	ATTAGAG	ins_stop_codon_minus	intergenic	placement_intergenic	intergenic_region	n.246240_246241insTTAGAG					=	n.246242_246243insAGAGTT	=	=	=	=
+246241	TTTA	T	del_whole_stop_codon_minus	b0226	splice_region	stop_lost&conservative_inframe_deletion&splice_region_variant	c.259_261delTAA	p.Ter87del	261/261	259/261	87/86	stop_lost&conservative_inframe_deletion	=	=	=	=	=
+246242	T	TCATG	ins_stop_codon_minus	b0226	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.260_261insCATG	p.Ter87fs	260/261	260/261	87/86	frameshift_variant&stop_lost	=	=	=	=	=
+246244	A	ACCCAAC	ins_stop_codon_minus	b0226		conservative_inframe_insertion	c.258_259insGTTGGG	p.Ile86_Ter87insValGly	258/261	258/261	86/86	=	=	=	=	=	=
+246245	AAT	A	del_stop_codon_minus	b0226		frameshift_variant	c.256_257delAT	p.Ile86fs	257/261	256/261	86/86	=	=	=	=	=	=
+246497	AGC	A	del_start_codon_minus	b0226		frameshift_variant	c.4_5delGC	p.Ala2fs	5/261	4/261	2/86	=	=	=	=	=	=
+246499	CCAT	C	del_whole_start_codon_minus	b0226	start_codon_p	start_lost&conservative_inframe_deletion	c.1_3delATG	p.Met1del	3/261	1/261	1/86	=	=	p.Met1?	=	=	=
+246502	T	TTG	ins_start_codon_minus	intergenic	placement_intergenic	intergenic_region	n.246502_246503insTG					=	n.246503_246504dupTG	=	=	=	=
+257835	T	A	snp_pseudo_cds_join	b0240	pseudo_cds	missense_variant	c.7T>A	p.Leu3Ile	7/400	7/400	3/132	non_coding_transcript_variant	n.7T>A		7/402	7/402	
+257836	T	C	snp_pseudo_cds_join	b0240	pseudo_cds	missense_variant	c.8T>C	p.Leu3Ser	8/400	8/400	3/132	non_coding_transcript_variant	n.8T>C		8/402	8/402	
+257839	C	CAAT	ins_pseudo_cds_join	b0240	pseudo_cds	disruptive_inframe_insertion	c.11_12insAAT	p.Pro4_Ser5insMet	12/400	12/400	4/132	non_coding_transcript_variant	n.11_12insAAT		12/402	12/402	
+257842	GT	G	del_pseudo_cds_join	b0240	pseudo_cds	frameshift_variant	c.15delT	p.Ser5fs	15/400	15/400	5/132	non_coding_transcript_variant	n.15delT		15/402	15/402	
+257897	TCGTGA	T	del_pseudo_cds_join_edge	b0240	pseudo_cds	frameshift_variant&splice_donor_variant&splice_region_variant&intron_variant	c.70_71+3delCGTGA	p.Arg24fs	70/400	70/400	24/132	non_coding_transcript_variant	n.70_?delCGTGA				
+258620	C	T	snp_start_other_to_atg	b0240	pseudo_cds	intron_variant	c.72-58C>T					non_coding_transcript_variant		=	=	=	=
+258626	C	G	snp_pseudo_cds_join_gap	b0240	pseudo_cds	intron_variant	c.72-52C>G					non_coding_transcript_variant		=	=	=	=
+258826	T	TAAC	ins_pseudo_cds_join	b0240	pseudo_cds	stop_gained&disruptive_inframe_insertion	c.220_221insAAC	p.Ser74delinsTerPro	221/400	221/400	74/132	non_coding_transcript_variant	n.222_223insAAC		223/402	223/402	
+258829	GT	G	del_pseudo_cds_join	b0240	pseudo_cds	frameshift_variant	c.225delT	p.Arg76fs	225/400	225/400	75/132	non_coding_transcript_variant	n.227delT		227/402	227/402	
+265150	C	CAG	ins_cds_dup_after_2_minus	b0248	frameshift_stop_gained	frameshift_variant	c.55_56dupCT	p.Thr20fs	56/459	56/459	19/152	frameshift_variant&stop_gained	=	=	=	=	=
+265611	ATAC	A	del_after_stop_minus	intergenic	placement_intergenic	intergenic_region	n.265612_265614delTAC					=	n.265617_265619delCTA	=	=	=	=
+265621	CAGT	C	del_stop_codon_minus	b0250	splice_region+stop_lost_by_position	stop_lost&disruptive_inframe_deletion&splice_region_variant	c.464_466delACT	p.Asp155_Ter156delinsGly	466/468	464/468	155/155	disruptive_inframe_deletion	=	p.Asp155delinsGly	=	=	=
+266553	T	G	snp_overlap_same_strand	b4627	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.222A>C		222/222	222/222	
+266553	T	TGG	ins_overlap_same_strand	intergenic	pseudo_gene_row	intergenic_region	n.266553_266554insGG					-	-	-	-	-	-
+266553	T	TGG	ins_overlap_same_strand	b4627	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.221_222insCC		222/222	222/222	
+270537	CTACTG	C	del_pseudo_cds_join_edge	b4587	pseudo_cds	splice_donor_variant&disruptive_inframe_deletion&splice_region_variant&intron_variant	c.261_263+2delTACTG	p.Thr88del	261/688	261/688	87/228	non_coding_transcript_variant	n.261_?delTACTG				
+270940	C	G	snp_pseudo_cds_join_gap	b0256		missense_variant	c.338C>G	p.Ala113Gly	338/1152	338/1152	113/383	=	=	=	=	=	=
+270940	C	G	snp_pseudo_cds_join_gap	b4587	pseudo_cds	intron_variant	c.263+400C>G					non_coding_transcript_variant		=	=	=	=
+271002	C	CGCCTCTTTCAA	ins_cds_11_plus_codon2	b4587	pseudo_cds	intron_variant	c.263+462_263+463insGCCTCTTTCAA					-	-	-	-	-	-
+271032	TCTCCAGAGCAA	T	del_cds_11_plus_codon2	b4587	pseudo_cds	intron_variant	c.263+493_263+503delCTCCAGAGCAA					non_coding_transcript_variant		=	=	=	=
+271568	G	GTGA	ins_cds_stop_at_codon_edge	b0256	stop_gained_p	stop_gained&conservative_inframe_insertion	c.966_967insTGA	p.Gln322_Arg323insTer	967/1152	967/1152	323/383	=	=	p.Arg323*	=	=	=
+271568	G	GTGA	ins_cds_stop_at_codon_edge	b4587	pseudo_cds	intron_variant	c.264-198_264-197insTGA					-	-	-	-	-	-
+271578	A	AATG	ins_cds_stop_in_codon	b0256		disruptive_inframe_insertion	c.978_980dupTGA	p.Asn326_Glu327insAsp	981/1152	981/1152	327/383	=	=	=	=	=	=
+271578	A	AATG	ins_cds_stop_in_codon	b4587	pseudo_cds	intron_variant	c.264-186_264-184dupTGA					-	-	-	-	-	-
+271586	T	TGGTTGA	ins_cds_stop_6	b0256		stop_gained&conservative_inframe_insertion	c.984_985insGGTTGA	p.Asn328_Thr329insGlyTer	985/1152	985/1152	329/383	=	=	=	=	=	=
+271586	T	TGGTTGA	ins_cds_stop_6	b4587	pseudo_cds	intron_variant	c.264-180_264-179insGGTTGA					-	-	-	-	-	-
+271665	G	GTC	ins_cds_2_plus_codon2	b4587	pseudo_cds	intron_variant	c.264-101_264-100insTC					-	-	-	-	-	-
+271694	GAC	G	del_cds_2_plus_codon2	b4587	pseudo_cds	intron_variant	c.264-69_264-68delAC					non_coding_transcript_variant		=	=	=	=
+272847	T	C	snp_start_other	b0258	start_retained+start_codon_p	initiator_codon_variant&non_canonical_start_codon	c.1T>C	p.Leu1?	1/1146	1/1146	1/381	initiator_codon_variant	=	p.Met1?	=	=	=
+279482	C	CGGTTAA	ins_cds_6_minus_codon2	b0264	minus_insertion_codon_position	conservative_inframe_insertion	c.199_200insTTAACC	p.Leu66_Arg67insLeuAsn	199/504	199/504	67/167	disruptive_inframe_insertion	=	=	=	=	=
+279620	T	TT	ins_cds_run_unaligned_minus	b0264	placement_minus_unaligned	frameshift_variant	c.61dupA	p.Leu22fs	61/504	61/504	21/167	=	c.63dupA	=	63/504	63/504	=
+279620	T	TT	ins_cds_run_unaligned_minus	b0265	placement_minus_unaligned	frameshift_variant	c.255dupA	p.Asn86fs	255/276	255/276	85/91	=	c.257dupA	=	257/276	257/276	86/91
+279620	TT	T	del_cds_run_unaligned_minus	b0264	placement_minus_unaligned	frameshift_variant	c.61delA	p.Lys21fs	61/504	61/504	21/167	=	c.63delA	=	63/504	63/504	=
+279620	TT	T	del_cds_run_unaligned_minus	b0265	placement_minus_unaligned	frameshift_variant	c.255delA	p.Asn86fs	255/276	255/276	85/91	=	c.257delA	=	257/276	257/276	86/91
+280731	T	TTGC	ins_start_codon_minus	b0266	minus_insertion_codon_position	conservative_inframe_insertion	c.4_5insGCA	p.Met1_Asn2insSer	4/351	4/351	2/116	disruptive_inframe_insertion	=	=	=	=	=
+280786	CTG	AAT	mnp_intergenic	intergenic		intergenic_region	n.280786_280788delCTGinsAAT					=	=	=	=	=	=
+290845	C	CAAA	ins_cds_3_minus_codon3	b0274	minus_insertion_codon_position	conservative_inframe_insertion	c.307_308insTTT	p.Gly102_Trp103insPhe	307/504	307/504	103/167	disruptive_inframe_insertion	=	=	=	=	=
+316449	CT	C	del_overlap_opposite_strand	b0299	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.865delT	p.Ter289fs	865/867	865/867	289/288	frameshift_variant&stop_lost	=	=	=	=	=
+316449	CT	C	del_overlap_opposite_strand	b0300	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.687delA		687/687	687/687	
+316450	T	G	snp_overlap_opposite_strand	b0300	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.687A>C		687/687	687/687	
+316450	T	TC	ins_overlap_opposite_strand	b0299	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.864_865insC	p.Ter289fs	865/867	865/867	289/288	frameshift_variant&stop_lost	=	=	=	=	=
+316450	T	TC	ins_overlap_opposite_strand	b0300	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.686_687insG		687/687	687/687	
+316451	T	C	snp_overlap_opposite_strand	b0299	splice_region	stop_lost&splice_region_variant	c.865T>C	p.Ter289Glnext*?	865/867	865/867	289/288	stop_lost	=	=	=	=	=
+316451	T	C	snp_overlap_opposite_strand	b0300	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.686A>G		686/687	686/687	
+329437	AGT	CTG	mnp_intergenic	intergenic		intergenic_region	n.329437_329439delAGTinsCTG					=	=	=	=	=	=
+335278	G	A	snp_before_gene	intergenic		intergenic_region	n.335278G>A					=	=	=	=	=	=
+335887	C	G	snp_after_gene	intergenic		intergenic_region	n.335887C>G					=	=	=	=	=	=
+343726	CCT	ATA	mnp_across_codons_3_plus	b0325	mnp_stop_p	stop_gained	c.843_845delCCTinsATA	p.AsnLeu281*	843/1050	843/1050	281/349	=	=	p.AsnLeu281Lys*	=	=	=
+352705	T	G	snp_before_gene	intergenic		intergenic_region	n.352705T>G					=	=	=	=	=	=
+354595	T	G	snp_after_gene	intergenic		intergenic_region	n.354595T>G					=	=	=	=	=	=
+359994	GC	G	del_start_codon_plus	b0341		frameshift_variant	c.4delC	p.Leu2fs	4/1155	4/1155	2/384	=	=	=	=	=	=
+360655	T	TTAG	ins_cds_stop_in_codon	b0341		disruptive_inframe_insertion	c.665_666insAGT	p.Phe222delinsLeuVal	666/1155	666/1155	222/384	=	=	=	=	=	=
+360663	T	TATCTAG	ins_cds_stop_6	b0341		stop_gained&conservative_inframe_insertion	c.672_673insATCTAG	p.Ile224_Glu225insIleTer	673/1155	673/1155	225/384	=	=	=	=	=	=
+361142	CATG	C	del_whole_stop_codon_plus	b0341	snpeff_wrong_position	disruptive_inframe_deletion	c.1142_1144delTGA	p.Val381_Lys382delinsGlu	1142/1155	1142/1155	381/384	frameshift_variant&stop_lost	c.1155_*2delATG	p.Ter385fs	1155/1155	1155/1155	385/384
+381674	G	A	snp_start_other_to_atg	b0360		synonymous_variant	c.324G>A	p.Lys108Lys	324/366	324/366	108/121	=	=	=	=	=	=
+381674	G	A	snp_start_other_to_atg	b4579	pseudo_cds	intron_variant	c.283-414C>T					non_coding_transcript_variant		=	=	=	=
+381674	G	C	snp_start_other	b0360		missense_variant	c.324G>C	p.Lys108Asn	324/366	324/366	108/121	=	=	=	=	=	=
+381674	G	C	snp_start_other	b4579	pseudo_cds	intron_variant	c.283-414C>G					non_coding_transcript_variant		=	=	=	=
+382498	G	C	snp_pseudo_cds_join_gap	b0361		synonymous_variant	c.825G>C	p.Ala275Ala	825/906	825/906	275/301	=	=	=	=	=	=
+382731	CTTTAACATTAAG	C	del_over_stop_minus	GENE_b4579	structural_rows	gene_fusion	n.382743_382732delCTTAATGTTAAA					-	-	-	-	-	-
+382731	CTTTAACATTAAG	C	del_over_stop_minus	b0363	structural_rows	-	-	-	-	-	-	frameshift_variant&stop_lost	c.1193_*7delCTTAATGTTAAA	p.Ala398fs		1193/1197	398/398
+382732	TTTAACA	T	del_after_stop_minus	b4579	pseudo_cds	disruptive_inframe_deletion	c.135_140delTGTTAA	p.Asn45_Val46del	140/699	135/699	45/232	non_coding_transcript_variant	n.135_140delTGTTAA		135/699	=	
+382738	A	ATAGC	ins_stop_codon_minus	b4579	pseudo_cds	frameshift_variant	c.134_135insGCTA	p.Asn45fs	134/699	134/699	45/232	non_coding_transcript_variant	n.134_135insGCTA		135/699	135/699	
+382738	ATTAAG	A	del_stop_codon_minus	b4579	pseudo_cds	frameshift_variant	c.130_134delCTTAA	p.Leu44fs	134/699	130/699	44/232	non_coding_transcript_variant	n.130_134delCTTAA		130/699	=	
+382739	T	TCC	ins_pseudo_cds_join	b0363	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.1196_1197insGG		1196/1197	1196/1197	399/398	stop_retained_variant	=	=	=	=	=
+382740	T	TATTC	ins_stop_codon_minus	b4579	pseudo_cds	frameshift_variant	c.132_133insGAAT	p.Asn45fs	132/699	132/699	44/232	non_coding_transcript_variant	n.132_133insGAAT		133/699	133/699	
+382742	AG	A	del_pseudo_cds_join	b0363		frameshift_variant	c.1193delC	p.Ala398fs	1193/1197	1193/1197	398/398	=	=	=	=	=	=
+383934	ATGCAAT	A	del_before_start_minus	b0363	start_codon_p	frameshift_variant&start_lost	c.-5_1delATTGCA	p.Met1fs	1/1197	1/1197	1/398	=	=	p.Met1?	=	=	=
+383934	ATGCAAT	A	del_before_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.383935_383940delTGCAAT					-	-	-	-	-	-
+391922	G	T	snp_cds_minus_codon3	b4580	pseudo_cds	intron_variant	c.1458+214G>T					non_coding_transcript_variant		=	=	=	=
+391923	G	A	snp_cds_minus_codon2	b4580	pseudo_cds	intron_variant	c.1458+215G>A					non_coding_transcript_variant		=	=	=	=
+392415	T	C	snp_pseudo_cds_join_gap	b0372		missense_variant	c.191A>G	p.Tyr64Cys	191/867	191/867	64/288	=	=	=	=	=	=
+395128	AATC	A	del_whole_stop_codon_minus	b0375	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.624_*2delATC	p.Ter208fs	624/624	624/624	208/207	-	-	-	-	-	-
+395128	AATC	GATA	mnp_over_stop_minus	b0375	splice_region+mnp_synonymous_p	splice_region_variant&stop_retained_variant	c.623_*2delAATCinsGATA	p.209	623/624	623/624	208/207	stop_retained_variant	=	p.Ter208Ter	=	=	=
+396286	A	AATC	ins_start_codon_minus	b0376	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insGAT		1/1158	1/1158	1/385	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+396286	AACG	GGCA	mnp_over_start_minus	b0376	start_codon_p	start_lost	c.-2_2delCGTTinsTGCC	p.Leu1?	2/1158	1/1158	1/385	=	=	p.Met1?	=	=	=
+396286	AACG	GGCA	mnp_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.396286_396289delAACGinsGGCA					-	-	-	-	-	-
+401738	GAAAATA	G	del_before_start_plus	intergenic	placement_intergenic	intergenic_region	n.401739_401744delAAAATA					=	n.401741_401746delAATAAA	=	=	=	=
+401744	AAAGTG	A	del_start_codon_plus	b0383	placement_into_start	start_lost&conservative_inframe_deletion	c.-2_3delAAGTG	p.Met1del		1/1416	1/471	frameshift_variant&start_lost	c.1_5delGTGAA	p.Met1?	1/1416	=	=
+401744	AAAGTG	A	del_start_codon_plus	intergenic	intergenic_row_extra	intergenic_region	n.401745_401749delAAGTG					-	-	-	-	-	-
+401745	AAGTG	A	del_over_start_plus	b0383	placement_into_start	start_lost&conservative_inframe_deletion	c.-1_3delAGTG	p.Met1del		1/1416	1/471	frameshift_variant&start_lost	c.1_4delGTGA	p.Met1?	1/1416	=	=
+401746	A	ATTCT	ins_start_codon_plus	b0383	boundary_insertion	frameshift_variant&start_lost	c.-1_1insTTCT	p.Met1fs	1/1416	1/1416	1/471	-	-	-	-	-	-
+401746	A	ATTCT	ins_start_codon_plus	intergenic	boundary_insertion	-	-	-	-	-	-	intergenic_region	n.401746_401747insTTCT				
+401878	T	TGAATGAATTCG	ins_cds_11_plus_codon1	b0383	frameshift_stop_gained	frameshift_variant&stop_gained	c.132_133insGAATGAATTCG	p.Arg45fs	133/1416	133/1416	45/471	frameshift_variant	=	=	=	=	=
+403156	GAAATA	G	del_stop_codon_plus	b0383	snpeff_wrong_position	frameshift_variant	c.1396_1400delAATAA	p.Ala466fs	1396/1416	1396/1416	466/471	stop_lost&conservative_inframe_deletion	c.1414_*2delTAAAA	p.Ter472del	1414/1416	1414/1416	472/471
+403162	AAACCGC	A	del_after_stop_plus	intergenic		intergenic_region	n.403163_403168delAACCGC					=	=	=	=	=	=
+407427	A	C	snp_before_gene	intergenic		intergenic_region	n.407427A>C					=	=	=	=	=	=
+408108	T	A	snp_after_gene	intergenic		intergenic_region	n.408108T>A					=	=	=	=	=	=
+409819	G	GCAGATAACAATT	ins_cds_dup_12_minus	b0393	stop_gained_p	stop_gained&disruptive_inframe_insertion	c.189_200dupAATTGTTATCTG	p.Ile66_Cys67insTerIleValIle	200/912	200/912	67/303	=	=	p.Cys67*	=	=	=
+409871	C	CCCATCGGAGGAA	ins_cds_dup_after_12_minus	b0393	minus_insertion_codon_position	conservative_inframe_insertion	c.137_148dupTTCCTCCGATGG	p.Val46_Met49dup	148/912	148/912	50/303	disruptive_inframe_insertion	=	=	=	=	=
+424966	CCG	TCT	mnp_intergenic	intergenic		intergenic_region	n.424966_424968delCCGinsTCT					=	=	=	=	=	=
+425001	AGTCAGT	A	del_before_start_plus	intergenic	placement_intergenic	intergenic_region	n.425002_425007delGTCAGT					=	n.425006_425011delGTGTCA	=	=	=	=
+435017	A	AAGCGAT	ins_cds_dup_6_plus	b0415	protein_dup	disruptive_inframe_insertion	c.372_377dupAGCGAT	p.Ile126_Glu127insAlaIle	378/471	378/471	126/156	=	=	p.Ala125_Ile126dup	=	=	=
+441101	T	TAAC	ins_overlap_same_strand	b0422	splice_region+protein_unchanged	disruptive_inframe_insertion&splice_region_variant	c.242_243insGTT		242/243	242/243	81/80	stop_retained_variant	=	=	=	=	=
+443601	TCACTACC	T	del_over_stop_minus	b0424		frameshift_variant	c.34_40delGGTAGTG	p.Gly12fs	40/591	34/591	12/196	=	=	=	=	=	=
+443606	AC	A	del_stop_codon_minus	b0424		frameshift_variant	c.35delG	p.Gly12fs	35/591	35/591	12/196	=	=	=	=	=	=
+443606	AC	A	del_stop_codon_minus	b0425		frameshift_variant	c.909delG	p.Trp303fs	909/912	909/912	303/303	=	=	=	=	=	=
+444514	ATTG	GTTA	mnp_over_start_minus	b0425		start_lost	c.-2_2delCAATinsTAAC	p.Met1?	2/912	1/912	1/303	=	=	=	=	=	=
+447763	GA	CT	mnp_in_codon_2_minus	b0429	mnp_synonymous_p	synonymous_variant	c.283_284delTCinsAG	p.96	284/330	283/330	95/109	=	=	p.Ser95Ser	=	=	=
+468837	AATAA	GATAT	mnp_across_codons_long_plus	b0447	snpeff_wrong_position	missense_variant	c.439_443delAATAAinsGATAT	p.ThrSer147AspIle	439/459	439/459	147/152	stop_lost	c.455_459delAATAAinsGATAT	p.GluTer152GlyTyrext*?	455/459	455/459	152/152
+470631	CGTCGATGCGT	C	del_over_start_plus	b0448	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1762_1771delGTCGATGCGT	p.Val588fs	1762/1773	1762/1773	588/590	frameshift_variant&stop_lost	=	=	=	=	=
+470634	CGAT	TGAG	mnp_over_start_plus	b0449		start_lost	c.-2_2delCGATinsTGAG	p.Met1?		1/1782	1/593	=	=	=	=	=	=
+470634	CGAT	TGAG	mnp_over_start_plus	b0448		missense_variant	c.1764_1767delCGATinsTGAG	p.Asp589Glu	1764/1773	1764/1773	588/590	=	=	=	=	=	=
+470636	A	ATTG	ins_overlap_same_strand	b0449	start_codon_indel+start_codon_p	disruptive_inframe_insertion	c.2_3insTGT	p.Met1delinsIleVal	3/1782	3/1782	1/593	initiator_codon_variant&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+470637	TGC	T	del_start_codon_plus	b0448		frameshift_variant	c.1769_1770delCG	p.Ala590fs	1769/1773	1769/1773	590/590	=	=	=	=	=	=
+470637	TGC	T	del_start_codon_plus	b0449	frameshift_stop_gained	frameshift_variant	c.4_5delCG	p.Arg2fs	4/1782	4/1782	2/593	frameshift_variant&stop_gained	=	=	=	=	=
+472409	AGC	A	del_stop_codon_plus	b0449		frameshift_variant	c.1777_1778delGC	p.Ala593fs	1777/1782	1777/1782	593/593	=	=	=	=	=	=
+474973	GT	TCGCAA	complex_cds_frameshift_minus	b0452	frameshift_stop_gained	frameshift_variant&stop_gained	c.188_189delACinsTTGCGA	p.Tyr63fs	189/861	188/861	63/286	frameshift_variant	=	=	=	=	=
+476073	A	AAATCCGGTCCGG	ins_cds_dup_12_minus	b0454	minus_insertion_codon_position	conservative_inframe_insertion	c.287_298dupCCGGACCGGATT	p.Asp99_Leu100insSerGlyProAsp	298/390	298/390	100/129	disruptive_inframe_insertion	=	=	=	=	=
+476715	A	AA	ins_cds_run_unaligned_plus	b0456		frameshift_variant	c.47dupA	p.Asp17fs	48/354	48/354	16/117	=	=	=	=	=	=
+476715	AA	A	del_cds_run_unaligned_plus	b0456		frameshift_variant	c.47delA	p.Lys16fs	47/354	47/354	16/117	=	=	=	=	=	=
+477065	A	ATTCGAT	ins_stop_codon_minus	intergenic	placement_intergenic	intergenic_region	n.477065_477066insTTCGAT					=	n.477068_477069insGATTTC	=	=	=	=
+477065	ATTC	TATT	mnp_over_stop_minus	b0457	splice_region+mnp_synonymous_p	splice_region_variant&stop_retained_variant	c.1550_*2delGAATinsAATA	p.518		1550/1551	517/516	stop_retained_variant	=	p.Ter517Ter	=	=	=
+478903	T	TTTATGA	ins_cds_stop_6	b0458		stop_gained&conservative_inframe_insertion	c.348_349insTCATAA	p.Ala116_Ile117insSerTer	348/471	348/471	116/156	=	=	=	=	=	=
+478909	C	CATT	ins_cds_stop_in_codon	b0458		conservative_inframe_insertion	c.342_343insAAT	p.Val114_Glu115insAsn	342/471	342/471	114/156	=	=	=	=	=	=
+490099	CCATTTATTTCT	C	del_cds_11_minus_codon3	b0466	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.162_*10delAGAAATAAATG	p.Ter54fs		162/162	54/53	frameshift_variant&stop_lost	=	=	=	=	=
+490099	CCATTTATTTCT	C	del_cds_11_minus_codon3	intergenic	intergenic_row_extra	intergenic_region	n.490100_490110delCATTTATTTCT					-	-	-	-	-	-
+490144	T	TTTCACC	ins_cds_stop_6	b0466	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.127_128insGGTGAA	p.Glu42_Lys43insArgTer	127/162	127/162	43/53	stop_gained&disruptive_inframe_insertion	=	p.Lys43delinsArgTer	=	=	=
+491410	T	TTGTACC	ins_start_codon_plus	intergenic	placement_intergenic	intergenic_region	n.491410_491411insTGTACC					=	n.491411_491412insGTACCT	=	=	=	=
+492088	G	A	snp_join_edge	intergenic		intergenic_region	n.492088G>A					=	=	=	=	=	=
+492089	C	T	snp_join_edge	intergenic		intergenic_region	n.492089C>T					=	=	=	=	=	=
+492089	CCAAT	C	del_join_edge	b0470	shared_locus_tag	frameshift_variant&start_lost	c.-2_2delCAAT	p.Met1fs		1/1932	1/643	=	=	p.Met1?	=	1/1296	1/431
+492089	CCAAT	C	del_join_edge	intergenic	intergenic_row_extra	intergenic_region	n.492090_492093delCAAT					-	-	-	-	-	-
+492090	C	A	snp_join_edge	intergenic		intergenic_region	n.492090C>A					=	=	=	=	=	=
+492091	A	ACG	ins_join_edge	b0470	shared_locus_tag	frameshift_variant&start_lost	c.-1_1insCG	p.Met1fs	1/1932	1/1932	1/643	-	-	-	-	-	-
+492091	A	ACG	ins_join_edge	intergenic	boundary_insertion	-	-	-	-	-	-	intergenic_region	n.492091_492092insCG				
+492091	A	G	snp_join_edge	intergenic		intergenic_region	n.492091A>G					=	=	=	=	=	=
+492092	A	C	snp_join_edge	b0470	shared_locus_tag	initiator_codon_variant	c.1A>C	p.Met1?	1/1932	1/1932	1/643	=	=	=	1/1296	1/1296	1/431
+492093	T	G	snp_join_edge	b0470	shared_locus_tag	start_lost	c.2T>G	p.Met1?	2/1932	2/1932	1/643	=	=	=	2/1296	2/1296	1/431
+492192	T	G	snp_join	b0470	shared_locus_tag	stop_gained	c.101T>G	p.Leu34*	101/1932	101/1932	34/643	=	=	=	101/1296	101/1296	34/431
+492309	G	C	snp_join	b0470	shared_locus_tag	missense_variant	c.218G>C	p.Cys73Ser	218/1932	218/1932	73/643	=	=	=	218/1296	218/1296	73/431
+492538	C	CGA	ins_join	b0470	shared_locus_tag	frameshift_variant	c.448_449insAG	p.Val150fs	449/1932	449/1932	150/643	=	=	=	449/1296	449/1296	150/431
+492539	GT	G	del_join	b0470	shared_locus_tag	frameshift_variant	c.450delT	p.Lys151fs	450/1932	450/1932	150/643	=	=	=	450/1296	450/1296	150/431
+492554	G	GTA	ins_cds_2_plus_codon2	b0470	shared_locus_tag	frameshift_variant	c.463_464insTA	p.Ala155fs	464/1932	464/1932	155/643	=	=	=	464/1296	464/1296	155/431
+492584	ACG	A	del_cds_2_plus_codon2	b0470	shared_locus_tag	frameshift_variant	c.494_495delCG	p.Thr165fs	494/1932	494/1932	165/643	=	=	=	494/1296	494/1296	165/431
+492758	C	CA	ins_join	b0470	shared_locus_tag	frameshift_variant	c.668dupA	p.Ala224fs	669/1932	669/1932	223/643	=	=	=	669/1296	669/1296	223/431
+492759	AG	A	del_join	b0470	shared_locus_tag	frameshift_variant	c.670delG	p.Ala224fs	670/1932	670/1932	224/643	=	=	=	670/1296	670/1296	224/431
+493370	AAAGC	A	del_join_edge	b0470	shared_locus_tag	frameshift_variant	c.1282_1285delGCAA	p.Ala428fs	1282/1932	1282/1932	428/643	=	=	=	1282/1296	1282/1296	428/431
+493373	G	GCC	ins_join_edge	b0470	shared_locus_tag	frameshift_variant	c.1283_1284insCC	p.Lys429fs	1284/1932	1284/1932	428/643	=	=	=	1284/1296	1284/1296	428/431
+493373	GCAAA	G	del_join_edge	b0470		frameshift_variant	c.1283_1286delCAAA	p.Ala428fs	1283/1932	1283/1932	428/643	=	=	=	=	=	=
+493374	CAAA	C	del_join	b0470		disruptive_inframe_deletion	c.1287_1289delAAA	p.Lys430del	1287/1932	1287/1932	429/643	=	=	=	=	=	=
+493375	A	ATT	ins_join_edge	b0470		frameshift_variant	c.1284_1285insTT	p.Lys429fs	1285/1932	1285/1932	429/643	=	=	=	=	=	=
+493383	G	A	snp_join	b0470		missense_variant	c.1292G>A	p.Ser431Asn	1292/1932	1292/1932	431/643	=	=	=	=	=	=
+493384	T	TA	ins_join	b0470		frameshift_variant	c.1293_1294insA	p.Glu432fs	1294/1932	1294/1932	432/643	=	=	=	=	=	=
+493385	G	T	snp_join	b0470		stop_gained	c.1294G>T	p.Glu432*	1294/1932	1294/1932	432/643	=	=	=	=	=	=
+493386	A	ACG	ins_join_edge	b0470		frameshift_variant	c.1295_1296insCG	p.Glu432fs	1296/1932	1296/1932	432/643	=	=	=	=	=	=
+495118	AC	A	del_before_start_plus	intergenic		intergenic_region	n.495119delC					=	=	=	=	=	=
+496988	TTCCTGATGTAA	T	del_over_stop_plus	b0473	splice_region+placement_over_end	stop_lost&conservative_inframe_deletion&splice_region_variant	c.1870_*5delTCCTGATGTAA	p.Ser624_Ter625del	1870/1875	1870/1875	624/624	frameshift_variant&stop_lost	c.1871_*6delCCTGATGTAAT	p.Ser624fs	1871/1875	1871/1875	=
+496991	CTGA	C	del_whole_stop_codon_plus	b0473	snpeff_wrong_position	conservative_inframe_deletion	c.1862_1864delTGA	p.Leu622del	1862/1875	1862/1875	621/624	frameshift_variant&stop_lost	c.1875_*2delATG	p.Ter625fs	1875/1875	1875/1875	625/624
+500816	TTG	GACGAT	complex_cds_inframe_plus	b0477	complex_extra+stop_gained_p	stop_gained&disruptive_inframe_insertion	c.692_694delTTGinsGACGAT	p.Phe231_Val232delinsTerArgPhe	692/1305	692/1305	231/434	stop_gained&conservative_inframe_insertion	=	p.Phe231*	=	=	=
+511165	GGTTT	G	del_join_edge	b0484		frameshift_variant	c.211_214delAAAC	p.Lys71fs	214/2505	211/2505	71/834	=	=	=	=	=	=
+511166	G	GT	ins_join	b0484		frameshift_variant	c.213dupA	p.Pro72fs	213/2505	213/2505	71/834	=	=	=	=	=	=
+511166	GTT	G	del_join	b0484		frameshift_variant	c.212_213delAA	p.Lys71fs	213/2505	212/2505	71/834	=	=	=	=	=	=
+511167	T	TAG	ins_join_edge	b0484		frameshift_variant	c.212_213insCT	p.Lys71fs	212/2505	212/2505	71/834	=	=	=	=	=	=
+511167	T	TG	ins_join	b0484		frameshift_variant	c.212_213insC	p.Lys71fs	212/2505	212/2505	71/834	=	=	=	=	=	=
+511168	T	C	snp_join	b0484		missense_variant	c.212A>G	p.Lys71Arg	212/2505	212/2505	71/834	=	=	=	=	=	=
+511168	T	TA	ins_join	b0484		frameshift_variant	c.211_212insT	p.Lys71fs	211/2505	211/2505	71/834	=	=	=	=	=	=
+511168	TTA	T	del_join	b0484		frameshift_variant	c.210_211delTA	p.Lys71fs	211/2505	210/2505	70/834	=	=	=	=	=	=
+511169	T	A	snp_join	b0484		stop_gained	c.211A>T	p.Lys71*	211/2505	211/2505	71/834	=	=	=	=	=	=
+511170	AG	A	del_join	b0484		frameshift_variant	c.209delC	p.Ala70fs	209/2505	209/2505	70/834	=	=	=	=	=	=
+511173	CTTTG	C	del_join_edge	b0484		frameshift_variant	c.203_206delCAAA	p.Pro68fs	206/2505	203/2505	68/834	=	=	=	=	=	=
+511174	TTTGG	T	del_join_edge	b0484		frameshift_variant	c.202_205delCCAA	p.Pro68fs	205/2505	202/2505	68/834	=	=	=	=	=	=
+511175	T	TGG	ins_join_edge	b0484		frameshift_variant	c.204_205insCC	p.Lys69fs	204/2505	204/2505	68/834	=	=	=	=	=	=
+511377	CATAA	C	del_join_edge	intergenic	intergenic_row_extra	intergenic_region	n.511378_511381delATAA					-	-	-	-	-	-
+533625	CGTAGATAA	C	del_over_edge_ncRNA	b0506		frameshift_variant	c.616_623delGTAGATAA	p.Val206fs	616/816	616/816	206/271	=	=	=	=	=	=
+533649	A	AGGTCTGAAT	ins_cds_dup_after_9_plus	b4831	rna_gene	non_coding_transcript_variant						=	n.22_30dupGGTCTGAAT	=	31/235	31/235	=
+533704	G	A	snp_ncRNA	b0506		missense_variant	c.694G>A	p.Ala232Thr	694/816	694/816	232/271	=	=	=	=	=	=
+533706	T	TCTGA	ins_ncRNA	b0506		frameshift_variant	c.696_697insCTGA	p.Ile233fs	697/816	697/816	233/271	=	=	=	=	=	=
+533708	TCTC	T	del_ncRNA	b0506		conservative_inframe_deletion	c.700_702delTCC	p.Ser234del	700/816	700/816	234/271	=	=	=	=	=	=
+533827	T	G	snp_after_gene	b4831	rna_gene	non_coding_transcript_variant						=	n.199T>G	=	199/235	199/235	=
+545636	G	GGTAAGCCGA	ins_cds_dup_9_minus	b0517	minus_insertion_codon_position	conservative_inframe_insertion	c.719_727dupTCGGCTTAC	p.Leu240_Leu242dup	727/1050	727/1050	243/349	disruptive_inframe_insertion	=	=	=	=	=
+552591	T	C	snp_second_codon_minus	b0523	splice_region	stop_lost&splice_region_variant	c.510A>G	p.Ter170Trpext*?	510/510	510/510	170/169	stop_lost	=	=	=	=	=
+552592	C	A	snp_start_codon_minus	b0523	splice_region	stop_lost&splice_region_variant	c.509G>T	p.Ter170Leuext*?	509/510	509/510	170/169	stop_lost	=	=	=	=	=
+552592	C	G	snp_start_codon_minus	b0523	splice_region	stop_lost&splice_region_variant	c.509G>C	p.Ter170Serext*?	509/510	509/510	170/169	stop_lost	=	=	=	=	=
+564071	C	CTTT	ins_cds_run_3_minus	b0535	minus_insertion_codon_position	conservative_inframe_insertion	c.407_409dupAAA	p.Lys136dup	409/633	409/633	137/210	disruptive_inframe_insertion	=	=	=	=	=
+566890	C	T	snp_pseudo_cds_join_gap	b0540		missense_variant	c.49C>T	p.Pro17Ser	49/300	49/300	17/99	=	=	=	=	=	=
+567135	GA	G	del_overlap_same_strand	b0542	pseudo_cds	intron_variant	c.93+362delA					non_coding_transcript_variant		=	=	=	=
+567138	A	ACGG	ins_overlap_same_strand	b0542	pseudo_cds	intron_variant	c.93+362_93+363insCGG					-	-	-	-	-	-
+567138	A	T	snp_overlap_same_strand	b0542	pseudo_cds	intron_variant	c.93+362A>T					non_coding_transcript_variant		=	=	=	=
+567139	T	C	snp_overlap_same_strand	b0542	pseudo_cds	intron_variant	c.93+363T>C					non_coding_transcript_variant		=	=	=	=
+571366	C	CCGTTAGCTG	ins_cds_9_plus_codon1	b0545	stop_gained_p	stop_gained&conservative_inframe_insertion	c.474_475insCGTTAGCTG	p.Ser158_Gly159insArgTerLeu	475/552	475/552	159/183	=	=	p.Ser158_Gly159insArgTer	=	=	=
+578325	TGATGCGAA	T	del_over_start_plus	b0556		frameshift_variant	c.220_227delGATGCGAA	p.Asp74fs	220/462	220/462	74/153	=	=	=	=	=	=
+578506	CTGA	C	del_whole_stop_codon_plus	b0556		disruptive_inframe_deletion	c.402_404delGAT	p.Ile135del	402/462	402/462	134/153	=	=	=	=	=	=
+578507	T	TGA	ins_stop_codon_plus	GENE_b4510	structural_rows	intragenic_variant	n.578508_578509dupGA					-	-	-	-	-	-
+578508	GATCACT	G	del_over_stop_plus	b0556		disruptive_inframe_deletion	c.405_410delCACTAT	p.Ile135_Thr136del	405/462	405/462	135/153	=	=	=	=	=	=
+581353	AG	A	del_overlap_same_strand	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.1delG		1/309	1/309	
+581354	G	C	snp_overlap_same_strand	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.1G>C		1/309	1/309	
+581369	A	C	snp_pseudo_gene	b0560		missense_variant	c.536A>C	p.Gln179Pro	536/546	536/546	179/181	=	=	=	=	=	=
+581370	G	A	snp_pseudo_gene	b0560		synonymous_variant	c.537G>A	p.Gln179Gln	537/546	537/546	179/181	=	=	=	=	=	=
+581371	T	A	snp_pseudo_gene	b0560		missense_variant	c.538T>A	p.Ser180Thr	538/546	538/546	180/181	=	=	=	=	=	=
+581371	T	TCAG	ins_pseudo_gene	b0560		disruptive_inframe_insertion	c.539_541dupCAG	p.Ser180_Gly181insAla	542/546	542/546	181/181	=	=	=	=	=	=
+581375	GTTA	G	del_overlap_same_strand	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.23_25delTTA		23/309	23/309	
+581376	TTAA	T	del_pseudo_gene	b0560	snpeff_wrong_position	disruptive_inframe_deletion	c.533_535delTAA	p.Gln179del	533/546	533/546	178/181	stop_lost&conservative_inframe_deletion	c.544_546delTAA	p.Ter182del	544/546	544/546	182/181
+581529	CCAT	C	del_before_start_plus	intergenic	pseudo_gene_row	intergenic_region	n.581530_581532delCAT					-	-	-	-	-	-
+581529	CCAT	C	del_before_start_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.180_182delCAT		180/309	180/309	
+581531	ATCATGAAT	A	del_over_start_plus	intergenic	pseudo_gene_row	intergenic_region	n.581532_581539delTCATGAAT					-	-	-	-	-	-
+581531	ATCATGAAT	A	del_over_start_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.179_186delTCATGAAT		179/309	179/309	
+581532	TCAT	GCTG	mnp_over_start_plus	intergenic	pseudo_gene_row	intergenic_region	n.581532_581535delTCATinsGCTG					-	-	-	-	-	-
+581532	TCAT	GCTG	mnp_over_start_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.179_182delTCATinsGCTG		179/309	179/309	
+581533	C	CCCTGTA	ins_start_codon_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.180_181insCCTGTA		181/309	181/309	
+581533	CATG	C	del_start_codon_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.182_184delTGA		182/309	182/309	
+581534	A	AT	ins_start_codon_plus	b4634	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.182dupT		183/309	183/309	
+582094	GTAA	G	del_stop_codon_plus	b0561	snpeff_wrong_position	disruptive_inframe_deletion	c.551_553delTAA	p.Pro184_Val185delinsLeu	551/564	551/564	184/187	frameshift_variant&stop_lost	c.563_*1delAAT	p.Ter188fs	563/564	563/564	188/187
+583059	GAAA	G	del_cds_3_plus_codon3	b0563	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.186_*2delAAA	p.Ter62fs	186/186	186/186	62/61	-	-	-	-	-	-
+583059	GAAA	G	del_cds_3_plus_codon3	intergenic	placement_intergenic	intergenic_region	n.583060_583062delAAA					=	n.583063_583065delAAA	=	=	=	=
+586212	T	TA	ins_cds_run_1_minus	b0566	frameshift_stop_gained	frameshift_variant	c.696dupT	p.Lys233fs	696/762	696/762	232/253	frameshift_variant&stop_gained	=	=	=	=	=
+590941	T	TC	ins_overlap_same_strand	b0569	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.2237_2238insG		2237/2238	2237/2238	746/745	stop_retained_variant	=	=	=	=	=
+598534	G	GATCTGA	ins_cds_stop_6	b0574	stop_gained_p	stop_gained&disruptive_inframe_insertion	c.1057_1058insTCTGAA	p.Pro352_Lys353insIleTer	1058/1224	1058/1224	353/407	=	=	p.Lys353delinsIleTer	=	=	=
+604766	GAGA	G	del_after_stop_minus	intergenic	placement_intergenic	intergenic_region	n.604767_604769delAGA					=	n.604768_604770delGAA	=	=	=	=
+605422	C	CATGAAG	ins_start_codon_minus	b0578	start_codon_indel+start_codon_p	disruptive_inframe_insertion	c.2_3insCTTCAT		2/654	2/654	1/217	initiator_codon_variant&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+619384	T	TA	ins_overlap_opposite_strand	b0587	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1131_1132insA	p.Ter378fs	1132/1134	1132/1134	378/377	frameshift_variant&stop_lost	=	=	=	=	=
+620195	GTCAT	G	del_start_codon_minus	b0589	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.990_993delATGA	p.Lys330fs	993/993	990/993	330/330	frameshift_variant&stop_lost	=	=	=	=	=
+620196	TCATTTTTTG	T	del_over_start_minus	b0589	splice_region	stop_lost&disruptive_inframe_deletion&splice_region_variant	c.984_992delCAAAAAATG	p.Lys329_Ter331del	992/993	984/993	328/330	stop_lost&disruptive_inframe_deletion	=	=	=	=	=
+620198	A	ATGT	ins_start_codon_minus	b0588	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insACA		1/816	1/816	1/271	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+620198	ATTT	GTAC	mnp_over_start_minus	b0589	splice_region	stop_lost&splice_region_variant	c.988_991delAAATinsGTAC	p.LysTer330ValArgext*?	991/993	988/993	330/330	stop_lost	=	=	=	=	=
+641433	TGGCAA	T	del_after_stop_minus	intergenic		intergenic_region	n.641434_641438delGGCAA					=	=	=	=	=	=
+650487	T	A	snp_second_codon_minus	b0617	splice_region	stop_lost&splice_region_variant	c.297A>T	p.Ter99Cysext*?	297/297	297/297	99/98	stop_lost	=	=	=	=	=
+657871	C	CTTA	ins_cds_stop_in_codon	b0624	minus_insertion_codon_position	conservative_inframe_insertion	c.65_67dupTAA	p.Leu22_Ser23insIle	67/384	67/384	23/127	disruptive_inframe_insertion	=	=	=	=	=
+657880	C	CATT	ins_cds_stop_at_codon_edge	b0624	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.58_59insAAT	p.Arg19_Trp20insTer	58/384	58/384	20/127	stop_gained&disruptive_inframe_insertion	=	p.Trp20*	=	=	=
+661372	T	TATCCGA	ins_start_codon_minus	b0629	protein_dup	conservative_inframe_insertion	c.6_7insTCGGAT	p.Asp2_Ser3insSerAsp	6/954	6/954	2/317	=	=	p.Asp2_Ser3dup	=	=	=
+677413	CTATGA	C	del_stop_codon_plus	b0646	start_codon_p	frameshift_variant&start_lost	c.-1_4delTATGA	p.Met1fs		1/1428	1/475	=	=	p.Met1?	=	=	=
+686838	AT	A	del_overlap_same_strand	b4763	rna_gene	non_coding_transcript_variant						=	n.5delA	=	5/163	5/163	=
+686839	T	TCAA	ins_overlap_same_strand	b4763	rna_gene	non_coding_transcript_variant						=	n.4_5insTTG	=	5/163	5/163	=
+696538	AAATTGGCT	A	del_over_edge_tRNA	intergenic	intergenic_row_extra	intergenic_region	n.696539_696546delAATTGGCT					-	-	-	-	-	-
+696538	AAATTGGCT	A	del_over_edge_tRNA	b0665	rna_gene	non_coding_transcript_variant						=	n.71_*3delAGCCAATT	=	=	=	=
+699437	GTGA	CTGC	mnp_intergenic	intergenic		intergenic_region	n.699437_699440delGTGAinsCTGC					=	=	=	=	=	=
+701600	CTCTTAT	C	del_over_stop_minus	b0677	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.1146_*2delATAAGA	p.Gln382fs		1146/1149	382/382	frameshift_variant&stop_lost	=	p.Ter383fs	=	=	=
+702747	T	TTAGATG	ins_start_codon_minus	b0677	minus_insertion_codon_position	conservative_inframe_insertion	c.4_5insCATCTA	p.Tyr2delinsSerSerAsn	4/1149	4/1149	2/382	disruptive_inframe_insertion	=	=	=	=	=
+721733	C	G	snp_start_other	b0695		missense_variant	c.2682G>C	p.Met894Ile	2682/2685	2682/2685	894/894	=	=	=	=	=	=
+721733	C	T	snp_start_other_to_atg	b0695		missense_variant	c.2682G>A	p.Met894Ile	2682/2685	2682/2685	894/894	=	=	=	=	=	=
+745165	A	ATCC	ins_overlap_same_strand	b0713	start_codon_indel+start_codon_p	disruptive_inframe_insertion	c.2_3insCCT	p.Met1delinsIleLeu	3/735	3/735	1/244	initiator_codon_variant&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+765983	AATGGT	A	del_start_codon_plus	b0731	start_lost_by_position	frameshift_variant&start_lost	c.3_7delGGTAT	p.Phe4fs	3/1977	3/1977	1/658	frameshift_variant	=	=	=	=	=
+775153	G	A	snp_start_other_to_atg	b0736		synonymous_variant	c.402G>A	p.Gln134Gln	402/405	402/405	134/134	=	=	=	=	=	=
+775153	G	T	snp_start_other	b0736		missense_variant	c.402G>T	p.Gln134His	402/405	402/405	134/134	=	=	=	=	=	=
+776757	CGA	GGT	mnp_across_codons_3_plus	b0739	mnp_stop_p	stop_gained	c.416_418delCGAinsGGT	p.AlaLys139*	416/1266	416/1266	139/421	=	=	p.AlaLys139Gly*	=	=	=
+820054	CT	C	del_cds_run_1_plus	b0786	frameshift_stop_gained	frameshift_variant	c.176delT	p.Leu59fs	176/705	176/705	59/234	frameshift_variant&stop_gained	=	=	=	=	=
+837434	T	TTCCACG	ins_stop_codon_plus	b4814	rna_gene	non_coding_transcript_variant						-	-	-	-	-	-
+837434	TA	T	del_stop_codon_plus	b0801	moved_past_end	frameshift_variant	c.1075delA	p.Leu359fs	1075/1086	1075/1086	359/361	-	-	-	-	-	-
+837434	TA	T	del_stop_codon_plus	zbiJ	structural_rows	intragenic_variant	n.837425delA					-	-	-	-	-	-
+837434	TA	T	del_stop_codon_plus	b4814	structural_rows	-	-	-	-	-	-	non_coding_transcript_variant	n.97delT		97/97	97/97	
+837434	TAAAAAAA	T	del_over_stop_plus	b4814	rna_gene	non_coding_transcript_variant						=	n.91_97delTTTTTTT	=	91/97	91/97	=
+837435	A	AGACG	ins_stop_codon_plus	b4814	rna_gene	non_coding_transcript_variant						=	n.96_97insCGTC	=	97/97	97/97	=
+837662	GAA	G	del_after_stop_minus	intergenic		intergenic_region	n.837663_837664delAA					=	=	=	=	=	=
+837663	AATT	A	del_whole_stop_codon_minus	intergenic	intergenic_row_extra	intergenic_region	n.837664_837666delATT					-	-	-	-	-	-
+837922	T	TA	ins_start_codon_minus	b0802	frameshift_stop_gained	frameshift_variant	c.3_4insT	p.Lys2fs	3/261	3/261	1/86	frameshift_variant&stop_gained	=	=	=	=	=
+846463	C	A	snp_start_other	b0810		synonymous_variant	c.657G>T	p.Leu219Leu	657/660	657/660	219/219	=	=	=	=	=	=
+846463	C	T	snp_start_other_to_atg	b0810		synonymous_variant	c.657G>A	p.Leu219Leu	657/660	657/660	219/219	=	=	=	=	=	=
+864639	A	AACT	ins_cds_stop_at_codon_edge	b0826	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.490_491insAGT	p.Val163_Phe164insTer	490/750	490/750	164/249	stop_gained&disruptive_inframe_insertion	=	p.Phe164*	=	=	=
+867529	AGTG	A	del_overlap_same_strand	b0828	splice_region+protein_unchanged	stop_lost&disruptive_inframe_deletion&splice_region_variant	c.963_965delGTG	p.Ter322del	963/966	963/966	321/321	stop_retained_variant	=		=	=	=
+878642	G	GGAGAAAGC	ins_cds_dup_after_8_plus	intergenic	placement_intergenic	intergenic_region	n.878642_878643insGAGAAAGC					=	n.878644_878651dupAGAAAGCG	=	=	=	=
+879853	A	AT	ins_overlap_opposite_strand	b0838	boundary_insertion	frameshift_variant&splice_region_variant	c.627dupA		627/627	627/627	209/208	-	-	-	-	-	-
+880728	TG	T	del_start_codon_plus	b0839	start_lost_by_position	frameshift_variant&start_lost	c.3delG	p.Thr2fs	3/1203	3/1203	1/400	frameshift_variant	=	=	=	=	=
+881921	TTCTCTTAA	T	del_over_stop_plus	b0839	snpeff_wrong_position	frameshift_variant	c.1171_1178delTCTCTTAA	p.Phe391fs	1171/1203	1171/1203	391/400	frameshift_variant&stop_lost	c.1199_*3delCTTAATCT	p.Ser400fs	1199/1203	1199/1203	400/400
+881945	ATGGCGCGAAACGTCATCCGGTTATACGTCATTAATACATCAACTTAATGCGC	A	del_large_over_stop_minus	b0840	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.738_*30delGCGCATTAAGTTGATGTATTAATGACGTATAACCGGATGACGTTTCGCGCCA	p.Gln246fs		738/759	246/252	frameshift_variant&stop_lost	=	=	=	=	=
+881945	ATGGCGCGAAACGTCATCCGGTTATACGTCATTAATACATCAACTTAATGCGC	A	del_large_over_stop_minus	intergenic	intergenic_row_extra	intergenic_region	n.881946_881997delTGGCGCGAAACGTCATCCGGTTATACGTCATTAATACATCAACTTAATGCGC					-	-	-	-	-	-
+882149	CCCAGTGTTTTACCGGCAACTCTTCAAGATTAAAACAGGTAGCGCCTTTACTG	C	del_large_in_cds_frameshift	b0840		frameshift_variant	c.534_585delCAGTAAAGGCGCTACCTGTTTTAATCTTGAAGAGTTGCCGGTAAAACACTGG	p.Ser179fs	585/759	534/759	178/252	=	=	=	=	=	=
+882706	CCGATACGCTCTTCGCGACGTGTTTCCATAATCCCTCTGAATAGTTATTGAAG	C	del_large_over_start_minus	b0840	start_codon_p	frameshift_variant&start_lost	c.-24_28delCTTCAATAACTATTCAGAGGGATTATGGAAACACGTCGCGAAGAGCGTATCG	p.Met1fs	28/759	1/759	1/252	=	=	p.Met1?	=	=	=
+882706	CCGATACGCTCTTCGCGACGTGTTTCCATAATCCCTCTGAATAGTTATTGAAG	C	del_large_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.882707_882758delCGATACGCTCTTCGCGACGTGTTTCCATAATCCCTCTGAATAGTTATTGAAG					-	-	-	-	-	-
+885313	GTTTTA	G	del_stop_codon_minus	intergenic	intergenic_row_extra	intergenic_region	n.885314_885318delTTTTA					-	-	-	-	-	-
+886130	ATCA	CGCC	mnp_over_start_minus	b0845	splice_region	stop_lost&splice_region_variant	c.1207_*1delTGATinsGGCG	p.Ter403Glyext*?		1207/1209	403/402	stop_lost	=	=	=	=	=
+887887	G	GCAGTGA	ins_cds_stop_6	b0846	stop_gained_p	stop_gained&disruptive_inframe_insertion	c.467_468insGTGACA	p.Leu155_His156insGlnTer	468/537	468/537	156/178	=	=	p.His156delinsGlnTer	=	=	=
+904232	G	GGGGTCTGACACT	ins_cds_12_minus_codon1	b0865	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.235_236insAGTGTCAGACCC	p.Ser79delinsTerCysGlnThrPro	235/516	235/516	79/171	stop_gained&disruptive_inframe_insertion	=	p.Ser79*	=	=	=
+904972	A	AA	ins_cds_run_unaligned_plus	b0867		frameshift_variant	c.63dupA	p.Gly22fs	64/831	64/831	22/276	=	=	=	=	=	=
+904972	AA	A	del_cds_run_unaligned_plus	b0867		frameshift_variant	c.63delA	p.Gly22fs	63/831	63/831	21/276	=	=	=	=	=	=
+905739	A	AT	ins_overlap_opposite_strand	b0868	boundary_insertion	frameshift_variant&splice_region_variant	c.1014dupA		1014/1014	1014/1014	338/337	-	-	-	-	-	-
+905743	G	T	snp_last_codon_minus	b0867	splice_region	stop_lost&splice_region_variant	c.831G>T	p.Ter277Tyrext*?	831/831	831/831	277/276	stop_lost	=	=	=	=	=
+937677	GA	TGCATG	complex_cds_frameshift_plus	b0891	complex_extra+frameshift_stop_gained	frameshift_variant&stop_gained&missense_variant	c.306_307delGAinsTGCATG	p.Lys103fs	306/612	306/612	102/203	frameshift_variant	=	=	=	=	=
+937981	TAG	T	del_after_stop_plus	b0891	moved_past_end	frameshift_variant	c.600_601delAG	p.Asp200fs	600/612	600/612	200/203	-	-	-	-	-	-
+937981	TAG	T	del_after_stop_plus	intergenic	moved_past_end	-	-	-	-	-	-	intergenic_region	n.937984_937985delAG				
+970849	ATCATG	A	del_stop_codon_plus	b0917	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.178_182delTCATG	p.Ser60fs	178/183	178/183	60/60	frameshift_variant&stop_lost	=	p.Ter61fs	=	=	=
+970849	ATCATG	A	del_stop_codon_plus	b0918	start_codon_p	start_lost&conservative_inframe_deletion	c.-2_3delTCATG	p.Met1del		1/747	1/248	=	=	p.Met1?	=	=	=
+970852	A	ATGCTT	ins_stop_codon_plus	b0918	frameshift_stop_gained	frameshift_variant&stop_gained	c.3_4insCTTTG	p.Ser2fs	4/747	4/747	2/248	frameshift_variant	=	=	=	=	=
+972621	AT	A	del_overlap_opposite_strand	b0919		frameshift_variant	c.871delT	p.Ser291fs	871/894	871/894	291/297	=	=	=	=	=	=
+972622	T	TCAA	ins_overlap_opposite_strand	b0919		conservative_inframe_insertion	c.873_874insACA	p.Ser291_Leu292insThr	874/894	874/894	292/297	=	=	=	=	=	=
+972641	CCTG	C	del_overlap_opposite_strand	b0920		disruptive_inframe_deletion	c.758_760delCAG	p.Ser253_Gly254delinsCys	760/780	758/780	253/259	=	=	=	=	=	=
+987585	TTAGAA	T	del_stop_codon_minus	b0930	splice_region+stop_lost_by_position	frameshift_variant&stop_lost&splice_region_variant	c.1396_1400delTTCTA	p.Phe466fs	1400/1401	1396/1401	466/466	frameshift_variant	=	=	=	=	=
+995984	C	CTGT	ins_overlap_same_strand	b0935	minus_insertion_codon_position	conservative_inframe_insertion	c.4_5insACA	p.Met1_Ser2insAsn	4/1146	4/1146	2/381	disruptive_inframe_insertion	=	=	=	=	=
+998707	A	AA	ins_cds_run_unaligned_plus	b0939		frameshift_variant	c.222dupA	p.Ser75fs	223/702	223/702	75/233	=	=	=	=	=	=
+998707	AA	A	del_cds_run_unaligned_plus	b0939		frameshift_variant	c.222delA	p.Lys74fs	222/702	222/702	74/233	=	=	=	=	=	=
+1003049	A	ATATTGGTGAT	ins_cds_dup_10_plus	b0942	frameshift_stop_gained	frameshift_variant&stop_gained	c.163_172dupATTGGTGATT	p.Phe58fs	173/543	173/543	58/180	frameshift_variant	=	=	=	=	=
+1013252	TGACAGTATG	T	del_over_start_plus	b0950	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.1253_*7delGACAGTATG	p.Ter418fs	1253/1254	1253/1254	418/417	-	-	-	-	-	-
+1014890	GAAACAATGAA	G	del_over_stop_plus	b0952	start_codon_p	frameshift_variant&start_lost	c.-2_8delCAATGAAAAA	p.Lys2fs		1/564	1/187	=	=	p.Met1?	=	=	=
+1014898	G	GATGC	ins_stop_codon_plus	GENE_b0951	structural_rows	intragenic_variant	n.1014899_1014900insTGCA					-	-	-	-	-	-
+1021727	CTCT	C	del_over_stop_minus	b0960	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.2154_*2delAGA	p.Ter718fs		2154/2154	718/717	stop_retained_variant	=		=	=	=
+1021727	CTCT	C	del_over_stop_minus	b0959		conservative_inframe_deletion	c.592_594delCTT	p.Leu198del	592/630	592/630	198/209	=	=	=	=	=	=
+1021729	CTTA	C	del_whole_stop_codon_minus	b0959		disruptive_inframe_deletion	c.593_595delTTA	p.Leu198_Thr199delinsPro	593/630	593/630	198/209	=	=	=	=	=	=
+1030342	A	T	snp_last_codon_minus	b0968	splice_region	stop_lost&splice_region_variant	c.279A>T	p.Ter93Tyrext*?	279/279	279/279	93/92	stop_lost	=	=	=	=	=
+1083379	C	CCGTA	ins_start_codon_plus	b1019	frameshift_stop_gained	frameshift_variant&stop_gained	c.4_5insCGTA	p.Gln2fs	5/1272	5/1272	2/423	frameshift_variant	=	=	=	=	=
+1089933	T	TTTCAAG	ins_cds_stop_6	b1024	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.2356_2357insCTTGAA	p.Glu785_Lys786insThrTer	2356/2424	2356/2424	786/807	stop_gained&disruptive_inframe_insertion	=	p.Lys786delinsThrTer	=	=	=
+1101838	G	GTCA	ins_cds_stop_in_codon	b1038	minus_insertion_codon_position	conservative_inframe_insertion	c.287_289dupTGA	p.Val96_Thr97insMet	289/417	289/417	97/138	disruptive_inframe_insertion	=	=	=	=	=
+1124116	AATC	A	del_whole_stop_codon_minus	intergenic	intergenic_row_extra	intergenic_region	n.1124117_1124119delATC					-	-	-	-	-	-
+1124117	ATCAG	A	del_stop_codon_minus	b1065	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.1206_1209delCTGA	p.Ala402fs	1209/1209	1206/1209	402/402	frameshift_variant&stop_lost	=	p.Ter403fs	=	=	=
+1127724	GAATAA	G	del_over_stop_plus	b1068	snpeff_wrong_position	frameshift_variant	c.904_908delAATAA	p.Arg302fs	904/924	904/924	302/307	frameshift_variant&stop_lost	c.921_*1delATAAA	p.Glu307fs	921/924	921/924	307/307
+1127725	A	AGTG	ins_stop_codon_plus	b1068	protein_unchanged	stop_gained&disruptive_inframe_insertion	c.920_921insGTG	p.Glu307_Ter308insTer	921/924	921/924	307/307	stop_retained_variant	=		=	=	=
+1151937	ACGTGT	A	del_start_codon_plus	b1095	placement_into_start	frameshift_variant&start_lost	c.-1_4delCGTGT	p.Met1fs		1/1242	1/413	=	c.1_5delGTGTC	p.Met1?	1/1242	=	=
+1151937	ACGTGT	A	del_start_codon_plus	intergenic	intergenic_row_extra	intergenic_region	n.1151938_1151942delCGTGT					-	-	-	-	-	-
+1155131	GTAA	G	del_whole_stop_codon_plus	b1098		disruptive_inframe_deletion	c.9_11delTAA	p.Ser3_Lys4delinsArg	9/642	9/642	3/213	=	=	=	=	=	=
+1155132	TA	T	del_stop_codon_plus	b1097	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.1023delA	p.Ter341fs	1023/1023	1023/1023	341/340	stop_retained_variant	=		=	=	=
+1155133	AAGT	GCGA	mnp_over_stop_plus	b1098		missense_variant	c.10_13delAAGTinsGCGA	p.LysTyr4AlaAsn	10/642	10/642	4/213	=	=	=	=	=	=
+1155133	AAGTATATCG	A	del_over_stop_plus	b1098		disruptive_inframe_deletion	c.11_19delAGTATATCG	p.Lys4_Val7delinsIle	11/642	11/642	4/213	=	=	=	=	=	=
+1162239	CTGTAACGA	C	del_over_start_plus	b1103	splice_region+placement_over_end	frameshift_variant&stop_lost&splice_region_variant	c.356_*3delTGTAACGA	p.Leu119fs	356/360	356/360	119/119	stop_lost&conservative_inframe_deletion	c.358_*5delTAACGATG	p.Ter120del	358/360	358/360	120/119
+1162245	CGAT	C	del_whole_start_codon_plus	b1104	placement_into_start	frameshift_variant&start_lost	c.-1_2delGAT	p.Met1fs		1/378	1/125	start_lost&disruptive_inframe_deletion	c.2_4delTGA	p.Met1?	2/378	2/378	=
+1162245	CGAT	C	del_whole_start_codon_plus	intergenic	intergenic_row_extra	intergenic_region	n.1162246_1162248delGAT					-	-	-	-	-	-
+1169299	CCCTCCATG	C	del_over_edge_ncRNA	b1112		frameshift_variant	c.228_235delCCTCCATG	p.Leu77fs	228/258	228/258	76/85	=	=	=	=	=	=
+1183616	A	ATGG	ins_overlap_same_strand	b1124	minus_insertion_codon_position	conservative_inframe_insertion	c.4_5insCCA	p.Met1_Ile2insThr	4/795	4/795	2/264	disruptive_inframe_insertion	=	=	=	=	=
+1197534	C	T	snp_after_gene	b1138	splice_region	splice_region_variant&stop_retained_variant	c.704G>A	p.Ter235Ter	704/705	704/705	235/234	stop_retained_variant	=	=	=	=	=
+1201775	CT	C	del_overlap_opposite_strand	b1143	frameshift_stop_gained	frameshift_variant	c.281delT	p.Leu94fs	281/342	281/342	94/113	frameshift_variant&stop_gained	=	=	=	=	=
+1201775	CT	C	del_overlap_opposite_strand	b1144	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.309delA	p.Ter103fs	309/309	309/309	103/102	stop_retained_variant	=		=	=	=
+1201776	T	TG	ins_overlap_opposite_strand	b1143		frameshift_variant	c.280_281insG	p.Leu94fs	281/342	281/342	94/113	=	=	=	=	=	=
+1201834	CTTA	C	del_overlap_opposite_strand	b1144	stop_gained_p	stop_gained&disruptive_inframe_deletion	c.248_250delTAA	p.Leu83_Arg84delinsTer	250/309	248/309	83/102	=	=	p.Leu83*	=	=	=
+1204528	CC	AA	mnp_in_codon_2_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.128_129delCCinsAA		128/1137	128/1137	
+1204533	GGG	TGC	mnp_in_codon_3_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.133_135delGGGinsTGC		133/1137	133/1137	
+1204541	CA	GC	mnp_across_codons_2_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.141_142delCAinsGC		141/1137	141/1137	
+1204550	GCC	CAA	mnp_across_codons_3_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.150_152delGCCinsCAA		150/1137	150/1137	
+1204559	CGACA	ACATG	mnp_across_codons_long_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.159_163delCGACAinsACATG		159/1137	159/1137	
+1205246	C	CATCATTCAGAA	ins_cds_dup_11_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.847_857dupATCATTCAGAA		858/1137	858/1137	
+1205297	G	GGCGATTGAATC	ins_cds_dup_after_11_plus	b4693	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.899_909dupCGATTGAATCG		910/1137	910/1137	
+1205730	A	AGTG	ins_start_codon_plus	GENE_b1150	structural_rows	intragenic_variant	n.1205731_1205733dupGTG					-	-	-	-	-	-
+1205730	A	AGTG	ins_start_codon_plus	intergenic	structural_rows	-	-	-	-	-	-	intergenic_region	n.1205731_1205733dupGTG				
+1205730	AGT	A	del_start_codon_plus	GENE_b1150	structural_rows	intragenic_variant	n.1205733_1205734delGT					-	-	-	-	-	-
+1205731	G	A	snp_start_other_to_atg	b1150	splice_region	splice_region_variant&stop_retained_variant	c.183G>A	p.Ter61Ter	183/183	183/183	61/60	stop_retained_variant	=	=	=	=	=
+1205731	G	C	snp_start_other	b1150	splice_region	stop_lost&splice_region_variant	c.183G>C	p.Ter61Tyrext*?	183/183	183/183	61/60	stop_lost	=	=	=	=	=
+1206200	G	GCAGC	ins_stop_codon_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.70_71insCAGC		71/792	71/792	
+1206201	A	AGACT	ins_stop_codon_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.71_72insGACT		72/792	72/792	
+1206201	ATG	A	del_stop_codon_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.72_73delTG		72/792	72/792	
+1206201	ATGACCTGGTGC	A	del_over_stop_plus	intergenic	pseudo_gene_row	intergenic_region	n.1206202_1206212delTGACCTGGTGC					-	-	-	-	-	-
+1206201	ATGACCTGGTGC	A	del_over_stop_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.72_82delTGACCTGGTGC		72/792	72/792	
+1206203	GACC	TCCG	mnp_over_stop_plus	intergenic	pseudo_gene_row	intergenic_region	n.1206203_1206206delGACCinsTCCG					-	-	-	-	-	-
+1206203	GACC	TCCG	mnp_over_stop_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.73_76delGACCinsTCCG		73/792	73/792	
+1206204	ACC	A	del_after_stop_plus	intergenic	pseudo_gene_row	intergenic_region	n.1206205_1206206delCC					-	-	-	-	-	-
+1206204	ACC	A	del_after_stop_plus	b1152	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.75_76delCC		75/792	75/792	
+1208515	GC	G	del_overlap_opposite_strand	b1155		frameshift_variant	c.386delC	p.Pro129fs	386/414	386/414	129/137	=	=	=	=	=	=
+1208517	C	CT	ins_overlap_opposite_strand	b1155		frameshift_variant	c.387dupT	p.Thr130fs	388/414	388/414	130/137	=	=	=	=	=	=
+1208517	C	CT	ins_overlap_opposite_strand	b1156	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.602dupA		602/603	602/603	201/200	stop_retained_variant	=	=	=	=	=
+1216540	A	ATTC	ins_cds_3_plus_codon2	b1166	snpeff_p_wrong	disruptive_inframe_insertion	c.173_174insTCT	p.Ile58dup	174/267	174/267	58/88	=	=	p.Ile58_His59insLeu	=	=	=
+1222988	A	G	snp_start_other	b1172	start_retained+start_codon_p	initiator_codon_variant&non_canonical_start_codon	c.1T>C	p.Leu1?	1/345	1/345	1/114	initiator_codon_variant	=	p.Met1?	=	=	=
+1240333	AT	A	del_overlap_opposite_strand	b4740	frameshift_stop_gained	frameshift_variant	c.77delT	p.Leu26fs	77/204	77/204	26/67	frameshift_variant&stop_gained	=	=	=	=	=
+1275176	T	C	snp_before_gene	b1220	splice_region	stop_lost&splice_region_variant	c.1393T>C	p.Ter465Glnext*?	1393/1395	1393/1395	465/464	stop_lost	=	=	=	=	=
+1283595	GAGCGTAAA	G	del_over_start_plus	b1224		frameshift_variant	c.3734_3741delGCGTAAAA	p.Ser1245fs	3734/3744	3734/3744	1245/1247	=	=	=	=	=	=
+1283603	A	AGC	ins_start_codon_plus	b1224	stop_lost_by_position	frameshift_variant	c.3740_3741insGC	p.Ter1248fs	3741/3744	3741/3744	1247/1247	frameshift_variant&stop_lost	=	=	=	=	=
+1283605	T	TGTA	ins_start_codon_plus	b1225	stop_gained_p	stop_gained&conservative_inframe_insertion	c.3_4insTAG	p.Met1_Lys2insTer	4/1539	4/1539	2/512	=	=	p.Lys2*	=	=	=
+1285139	A	AG	ins_stop_codon_plus	b1226	start_codon_p	frameshift_variant&start_lost	c.1_2insG	p.Met1fs	2/711	2/711	1/236	=	=	p.Met1?	=	=	=
+1302432	AC	GT	mnp_across_codons_2_plus	b1243	mnp_synonymous_p	synonymous_variant	c.1251_1252delACinsGT	p.419	1251/1632	1251/1632	417/543	=	=	p.LysLeu417LysLeu	=	=	=
+1323960	TTTATG	ATGATT	mnp_across_codons_long_plus	b1266	mnp_stop_p	stop_gained	c.741_746delTTTATGinsATGATT	p.HisLeuTrp247*	741/882	741/882	247/293	=	=	p.HisLeuTrp247Gln*	=	=	=
+1344150	A	ATACGGG	ins_cds_dup_after_6_minus	b1284	minus_insertion_codon_position	conservative_inframe_insertion	c.191_196dupCCCGTA	p.Thr64_Arg65dup	196/750	196/750	66/249	disruptive_inframe_insertion	=	=	=	=	=
+1344756	CT	C	del_overlap_opposite_strand	b1285	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.1986delA	p.Ter662fs	1986/1986	1986/1986	662/661	stop_retained_variant	=		=	=	=
+1344757	T	TGC	ins_overlap_opposite_strand	b1285	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.1985_1986insGC		1985/1986	1985/1986	662/661	stop_retained_variant	=	=	=	=	=
+1367907	TGCC	T	del_start_codon_minus	b1303	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGGC	p.Met1_Ala2delinsIle	5/978	3/978	1/325	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+1385502	TAAATTGCGATGACCGA	T	del_over_start_plus	GENE_b1321	structural_rows	gene_fusion	n.1385503_1385518delAAATTGCGATGACCGA					-	-	-	-	-	-
+1385502	TAAATTGCGATGACCGA	T	del_over_start_plus	b1321	structural_rows	-	-	-	-	-	-	frameshift_variant&stop_lost	c.1388_*5delAATTGCGATGACCGAA	p.Lys463fs	1388/1398	1388/1398	463/465
+1385510	GATGA	G	del_start_codon_plus	b1321	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.1395_1398delATGA	p.Arg465fs	1395/1398	1395/1398	465/465	frameshift_variant&stop_lost	=	p.Ter466fs	=	=	=
+1386570	TAATGC	T	del_over_stop_plus	b1322	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.1061_*3delAATGC	p.Ter354fs	1061/1062	1061/1062	354/353	-	-	-	-	-	-
+1386570	TAATGC	T	del_over_stop_plus	intergenic	placement_intergenic	intergenic_region	n.1386571_1386575delAATGC					=	n.1386574_1386578delGCAAT	=	=	=	=
+1388807	G	GAGTTTT	ins_start_codon_minus	b1324	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.4_5insAAAACT	p.Met1_Ser2insTerAsn	4/507	4/507	2/168	stop_gained&disruptive_inframe_insertion	=	p.Ser2*	=	=	=
+1390932	A	ATACCTG	ins_stop_codon_minus	b4673	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insCAGGTA		1/66	1/66	1/21	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+1391846	TTCA	T	del_whole_start_codon_minus	b1327		disruptive_inframe_deletion	c.5_7delTGA	p.Met2del	7/921	5/921	2/306	=	=	=	=	=	=
+1413733	T	TC	ins_overlap_opposite_strand	b4714	rna_gene	non_coding_transcript_variant						=	n.178_179insC	=	179/179	179/179	=
+1427479	G	A	snp_pseudo_cds_join	b1368		synonymous_variant	c.1026G>A	p.Ala342Ala	1026/1029	1026/1029	342/342	=	=	=	=	=	=
+1427480	T	C	snp_pseudo_cds_join	b1368	splice_region	stop_lost&splice_region_variant	c.1027T>C	p.Ter343Argext*?	1027/1029	1027/1029	343/342	stop_lost	=	=	=	=	=
+1427481	G	A	snp_pseudo_cds_join	b1368	splice_region	splice_region_variant&stop_retained_variant	c.1028G>A	p.Ter343Ter	1028/1029	1028/1029	343/342	stop_retained_variant	=	=	=	=	=
+1445874	GTGA	G	del_start_codon_plus	intergenic	placement_intergenic	intergenic_region	n.1445875_1445877delTGA					=	n.1445881_1445883delTGA	=	=	=	=
+1457494	GGCA	G	del_over_start_plus	b1392		conservative_inframe_deletion	c.1066_1068delGCA	p.Ala356del	1066/1071	1066/1071	356/356	=	=	=	=	=	=
+1457496	CATG	C	del_whole_start_codon_plus	b1392	splice_region	stop_lost&conservative_inframe_deletion&splice_region_variant	c.1069_1071delTGA	p.Ter357del	1069/1071	1069/1071	357/356	stop_lost&conservative_inframe_deletion	=	=	=	=	=
+1457498	TGAG	T	del_start_codon_plus	b1393	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAG	p.Met1_Ser2delinsIle	3/768	3/768	1/255	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+1458261	CTAA	C	del_whole_stop_codon_plus	GENE_b1394	structural_rows	intragenic_variant	n.1458251_1458253delTAA					-	-	-	-	-	-
+1458261	CTAA	C	del_whole_stop_codon_plus	b1394	structural_rows	-	-	-	-	-	-	frameshift_variant&start_lost	c.-1_2delAAT	p.Met1?		1/789	1/262
+1458263	AATG	GGCC	mnp_over_stop_plus	b1394		start_lost	c.-1_3delAATGinsGGCC	p.Met1?		1/789	1/262	=	=	=	=	=	=
+1462094	TTTG	ATAC	mnp_across_codons_long_plus	b1397	splice_region	stop_lost&splice_region_variant	c.1202_1205delTTTGinsATAC	p.ValTer401AspThrext*?	1202/1206	1202/1206	401/401	stop_lost	=	=	=	=	=
+1469013	A	T	snp_stop_gained	b4492	pseudo_cds	intron_variant	c.2519-234A>T					non_coding_transcript_variant		=	=	=	=
+1492070	A	ACC	ins_cds_2_minus_codon2	b4428	start_codon_p	frameshift_variant&start_lost	c.1_2insGG	p.Met1fs	1/150	1/150	1/49	=	=	p.Met1?	=	=	=
+1492115	AATTGCTAG	A	del_over_edge_ncRNA	b1420		frameshift_variant	c.7_14delCTAGCAAT	p.Leu3fs	14/168	7/168	3/55	=	=	=	=	=	=
+1492125	TTCA	T	del_overlap_opposite_strand	b1420	start_codon_p	start_lost&disruptive_inframe_deletion	c.2_4delTGA	p.Met1del	4/168	2/168	1/55	=	=	p.Met1?	=	=	=
+1492125	TTCA	T	del_overlap_opposite_strand	sokB	structural_rows	intragenic_variant	n.1492116_1492118delCAT					-	-	-	-	-	-
+1492125	TTCA	T	del_overlap_opposite_strand	b4429	structural_rows	-	-	-	-	-	-	non_coding_transcript_variant	n.9_11delCAT		9/57	9/57	
+1492129	T	G	snp_ncRNA	b1420		initiator_codon_variant	c.1A>C	p.Met1?	1/168	1/168	1/55	=	=	=	=	=	=
+1513829	GAAT	TAGA	mnp_over_stop_plus	b1442		start_lost	c.-2_2delGAATinsTAGA	p.Met1?		1/942	1/313	=	=	=	=	=	=
+1513830	AAT	A	del_after_stop_plus	b1442	start_codon_p	frameshift_variant&start_lost	c.1_2delAT	p.Met1fs	1/942	1/942	1/313	=	=	p.Met1?	=	=	=
+1529922	ATGCT	A	del_start_codon_plus	b1456	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.2035_2038delGCTT		2035/2049	2035/2049	
+1530400	CATAATGAACA	C	del_over_stop_plus	b4745	frameshift_stop_gained	frameshift_variant	c.95_104delTGTTCATTAT	p.Leu32fs	104/186	95/186	32/61	frameshift_variant&stop_gained	=	=	=	=	=
+1547513	A	G	snp_transl_except_gene	b1474		missense_variant	c.113A>G	p.Tyr38Cys	113/3048	113/3048	38/1015	=	=	=	=	=	=
+1547667	T	A	snp_transl_except_gene	b1474		synonymous_variant	c.267T>A	p.Gly89Gly	267/3048	267/3048	89/1015	=	=	=	=	=	=
+1547923	ATGC	A	del_transl_except_before_3	b1474		conservative_inframe_deletion	c.526_528delCTG	p.Leu176del	526/3048	526/3048	176/1015	=	=	=	=	=	=
+1547925	GC	G	del_transl_except_before_1	b1474	transl_except	frameshift_variant	c.526delC	p.Leu176fs	526/3048	526/3048	176/1015	frameshift_variant&stop_gained	=	=	=	=	=
+1547925	GCT	G	del_transl_except_before_2	b1474		frameshift_variant	c.526_527delCT	p.Leu176fs	526/3048	526/3048	176/1015	=	=	=	=	=	=
+1547925	GCTGACC	G	del_transl_except_before_6	b1474		disruptive_inframe_deletion	c.527_532delTGACCC	p.Leu176_Thr177del	527/3048	527/3048	176/1015	=	=	=	=	=	=
+1547952	C	CG	ins_transl_except_before_1	b1474		frameshift_variant	c.555dupG	p.Met186fs	556/3048	556/3048	186/1015	=	=	=	=	=	=
+1547955	G	GAAA	ins_transl_except_before_3	b1474		disruptive_inframe_insertion	c.556_557insAAA	p.Gly185_Met186insLys	557/3048	557/3048	186/1015	=	=	=	=	=	=
+1547955	G	GAT	ins_transl_except_before_2	b1474		frameshift_variant	c.556_557dupAT	p.Met186fs	558/3048	558/3048	186/1015	=	=	=	=	=	=
+1547955	G	GATCTGA	ins_transl_except_before_6	b1474	transl_except	stop_gained&disruptive_inframe_insertion	c.557_558insCTGAAT	p.Gly185_Met186insIleTer	558/3048	558/3048	186/1015	=	=	p.Met186delinsIleTer	=	=	=
+1547980	C	A	snp_transl_except_near	b1474		missense_variant	c.580C>A	p.Arg194Ser	580/3048	580/3048	194/1015	=	=	=	=	=	=
+1547980	C	G	snp_transl_except_near	b1474		missense_variant	c.580C>G	p.Arg194Gly	580/3048	580/3048	194/1015	=	=	=	=	=	=
+1547980	C	T	snp_transl_except_near	b1474		missense_variant	c.580C>T	p.Arg194Cys	580/3048	580/3048	194/1015	=	=	=	=	=	=
+1547981	G	A	snp_transl_except_near	b1474		missense_variant	c.581G>A	p.Arg194His	581/3048	581/3048	194/1015	=	=	=	=	=	=
+1547985	CTGA	C	del_transl_except_codon	b1474	transl_except	stop_lost&conservative_inframe_deletion	c.586_588delTGA	p.Ter196del	586/3048	586/3048	196/1015	conservative_inframe_deletion	=	p.Sec196del	=	=	=
+1547986	T	A	snp_transl_except_codon	b1474	transl_except	stop_lost	c.586T>A	p.Ter196Argext*?	586/3048	586/3048	196/1015	missense_variant	=	p.Sec196Arg	=	=	=
+1547986	T	C	snp_transl_except_codon	b1474	transl_except	stop_lost	c.586T>C	p.Ter196Argext*?	586/3048	586/3048	196/1015	missense_variant	=	p.Sec196Arg	=	=	=
+1547986	T	TGGG	ins_transl_except_in_codon	b1474	transl_except	stop_lost&disruptive_inframe_insertion	c.587_588insGGG	p.Ter196delinsTrpGly	588/3048	588/3048	196/1015	disruptive_inframe_insertion	=	p.Sec196delinsTrpGly	=	=	=
+1547986	TG	T	del_transl_except_in_codon	b1474	transl_except	frameshift_variant&stop_lost	c.587delG	p.Ter196fs	587/3048	587/3048	196/1015	frameshift_variant	=	p.Sec196fs	=	=	=
+1547986	TGA	AGG	mnp_transl_except_codon	b1474	transl_except	stop_lost	c.586_588delTGAinsAGG	p.Ter196Argext*?	586/3048	586/3048	196/1015	missense_variant	=	p.Sec196Arg	=	=	=
+1548015	T	TCG	ins_transl_except_after_2	b1474		frameshift_variant	c.616_617insGC	p.Pro206fs	617/3048	617/3048	206/1015	=	=	=	=	=	=
+1548015	T	TG	ins_transl_except_after_1	b1474		frameshift_variant	c.615_616insG	p.Pro206fs	616/3048	616/3048	206/1015	=	=	=	=	=	=
+1548015	T	TGGGTTG	ins_transl_except_after_6	b1474		conservative_inframe_insertion	c.615_616insGGGTTG	p.Ala205_Pro206insGlyLeu	616/3048	616/3048	206/1015	=	=	=	=	=	=
+1548015	T	TTCG	ins_transl_except_after_3	b1474		conservative_inframe_insertion	c.615_616insTCG	p.Ala205_Pro206insSer	616/3048	616/3048	206/1015	=	=	=	=	=	=
+1548043	AACC	A	del_transl_except_after_3	b1474		conservative_inframe_deletion	c.646_648delCAC	p.His216del	646/3048	646/3048	216/1015	=	=	=	=	=	=
+1548044	AC	A	del_transl_except_after_1	b1474		frameshift_variant	c.646delC	p.His216fs	646/3048	646/3048	216/1015	=	=	=	=	=	=
+1548045	CCA	C	del_transl_except_after_2	b1474		frameshift_variant	c.647_648delAC	p.His216fs	647/3048	647/3048	216/1015	=	=	=	=	=	=
+1548045	CCACTGG	C	del_transl_except_after_6	b1474		conservative_inframe_deletion	c.646_651delCACTGG	p.His216_Trp217del	646/3048	646/3048	216/1015	=	=	=	=	=	=
+1548143	A	G	snp_transl_except_gene	b1474		missense_variant	c.743A>G	p.Lys248Arg	743/3048	743/3048	248/1015	=	=	=	=	=	=
+1548237	G	T	snp_transl_except_gene	b1474		synonymous_variant	c.837G>T	p.Thr279Thr	837/3048	837/3048	279/1015	=	=	=	=	=	=
+1559904	GCAT	G	del_whole_stop_codon_minus	b1485		conservative_inframe_deletion	c.4_6delATG	p.Met2del	6/897	4/897	2/298	=	=	=	=	=	=
+1559905	C	CACTAT	ins_stop_codon_minus	b1485	frameshift_stop_gained	frameshift_variant&stop_gained	c.5_6insATAGT	p.Met2fs	5/897	5/897	2/298	frameshift_variant	=	=	=	=	=
+1559909	A	ACAG	ins_stop_codon_minus	b1485	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insCTG	p.Met1delinsThrVal	1/897	1/897	1/298	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+1568903	AAAGGGAGCGATGAATTATCGCTCCCTTGTCTTATAACCATTCAGACATGGTTAGT	A	del_large_over_stop_minus	b1492	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1532_*50delACTAACCATGTCTGAATGGTTATAAGACAAGGGAGCGATAATTCATCGCTCCCTT	p.His511fs		1532/1536	511/511	frameshift_variant&stop_lost	=	=	=	=	=
+1568903	AAAGGGAGCGATGAATTATCGCTCCCTTGTCTTATAACCATTCAGACATGGTTAGT	A	del_large_over_stop_minus	intergenic	intergenic_row_extra	intergenic_region	n.1568904_1568958delAAGGGAGCGATGAATTATCGCTCCCTTGTCTTATAACCATTCAGACATGGTTAGT					-	-	-	-	-	-
+1569138	ACAACCAGTAATTCAACATACATATCGGTAGAATCACCCTGGATGTTATCCGGCGG	A	del_large_in_cds_frameshift	b1492		frameshift_variant	c.1297_1351delCCGCCGGATAACATCCAGGGTGATTCTACCGATATGTATGTTGAATTACTGGTTG	p.Pro433fs	1351/1536	1297/1536	433/511	=	=	=	=	=	=
+1570484	AGCCATATTATCCCCCTAAAACGGTATTCCTGTCGGAACCGCACCTGTTTTGTTCT	A	del_large_over_start_minus	b1492	start_codon_p	frameshift_variant&start_lost	c.-50_5delAGAACAAAACAGGTGCGGTTCCGACAGGAATACCGTTTTAGGGGGATAATATGGC	p.Met1fs	5/1536	1/1536	1/511	=	=	p.Met1?	=	=	=
+1570484	AGCCATATTATCCCCCTAAAACGGTATTCCTGTCGGAACCGCACCTGTTTTGTTCT	A	del_large_over_start_minus	intergenic	intergenic_row_extra	intergenic_region	n.1570485_1570539delGCCATATTATCCCCCTAAAACGGTATTCCTGTCGGAACCGCACCTGTTTTGTTCT					-	-	-	-	-	-
+1607282	TGCCGTGAG	T	del_cds_8_plus_codon1	b1518	splice_region+placement_over_end	frameshift_variant&stop_lost&splice_region_variant	c.285_*1delGCCGTGAG	p.Met95fs	285/291	285/291	95/96	frameshift_variant&stop_lost	c.287_*3delCGTGAGGC	p.Pro96fs	287/291	287/291	96/96
+1607282	TGCCGTGAG	T	del_cds_8_plus_codon1	intergenic	intergenic_row_extra	intergenic_region	n.1607283_1607290delGCCGTGAG					-	-	-	-	-	-
+1649032	C	CCCGCG	ins_cds_dup_after_5_plus	b1573	stop_lost_by_position	frameshift_variant	c.211_215dupCCGCG	p.Ter73fs	216/219	216/219	72/72	frameshift_variant&stop_lost	=	=	=	=	=
+1656743	AGCATT	CTTAAG	mnp_across_codons_long_minus	b1584	splice_region	stop_lost&splice_region_variant	c.560_*4delAGCATTinsCTTAAG	p.Ter187Serext*?	560/561	560/561	187/186	stop_lost	=	=	=	=	=
+1656743	AGCATT	CTTAAG	mnp_across_codons_long_minus	intergenic	intergenic_row_extra	intergenic_region	n.1656743_1656748delAGCATTinsCTTAAG					-	-	-	-	-	-
+1682878	AGCGAT	A	del_after_stop_plus	b1609	placement_into_start	frameshift_variant&start_lost	c.-3_2delGCGAT	p.Met1fs		1/1302	1/433	start_lost&conservative_inframe_deletion	c.-2_3delCGATG	p.Met1?	=	=	=
+1682878	AGCGAT	A	del_after_stop_plus	intergenic	intergenic_row_extra	intergenic_region	n.1682879_1682883delGCGAT					-	-	-	-	-	-
+1697271	TATTA	T	del_stop_codon_minus	intergenic	intergenic_row_extra	intergenic_region	n.1697272_1697275delATTA					-	-	-	-	-	-
+1709254	T	TT	ins_cds_run_unaligned_plus	b1630		frameshift_variant	c.117dupT	p.Gly40fs	118/1059	118/1059	40/352	=	=	=	=	=	=
+1709254	TT	T	del_cds_run_unaligned_plus	b1630		frameshift_variant	c.117delT	p.Phe39fs	117/1059	117/1059	39/352	=	=	=	=	=	=
+1717345	ATCTTT	A	del_over_stop_minus	intergenic	placement_intergenic	intergenic_region	n.1717346_1717350delTCTTT					=	n.1717348_1717352delTTTTC	=	=	=	=
+1717353	AG	A	del_stop_codon_minus	b1638	stop_lost_by_position	frameshift_variant	c.654delC	p.Ter219fs	654/657	654/657	218/218	frameshift_variant&stop_lost	=	=	=	=	=
+1718003	G	GTCT	ins_start_codon_minus	b1638	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.4_5insAGA	p.Ser2delinsTerThr	4/657	4/657	2/218	stop_gained&disruptive_inframe_insertion	=	p.Ser2*	=	=	=
+1734488	CC	GT	mnp_across_codons_2_plus	b1655	mnp_synonymous_p	synonymous_variant	c.54_55delCCinsGT	p.20	54/816	54/816	18/271	=	=	p.ThrLeu18ThrLeu	=	=	=
+1760520	T	TTCA	ins_overlap_same_strand	b1680	stop_gained_p	stop_gained&conservative_inframe_insertion	c.3_4insTGA	p.Met1_Ile2insTer	3/1221	3/1221	1/406	=	=	p.Ile2*	=	=	=
+1793558	TTA	T	del_before_start_minus	b1710	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.550_551delTA	p.Ter184fs	551/552	550/552	184/183	frameshift_variant&stop_lost	=	=	=	=	=
+1828256	T	TTTA	ins_overlap_same_strand	b1745	stop_gained_p	stop_gained&conservative_inframe_insertion	c.3_4insTAA	p.Met1_Asn2insTer	3/1344	3/1344	1/447	=	=	p.Asn2*	=	=	=
+1836049	GAAAAACGTTCTT	G	del_cds_12_plus_codon1	b1753	snpeff_wrong_position	disruptive_inframe_deletion	c.501_512delAAACGTTCTTAA	p.Met167_Ala171delinsIle	501/549	501/549	167/182	stop_lost&conservative_inframe_deletion	c.538_549delAAACGTTCTTAA	p.Lys180_Ter183del	538/549	538/549	180/182
+1847278	G	GCCC	ins_cds_run_3_minus	b1764	minus_insertion_codon_position	conservative_inframe_insertion	c.728_730dupGGG	p.Gly243dup	730/1044	730/1044	244/347	disruptive_inframe_insertion	=	=	=	=	=
+1851867	G	GGAT	ins_cds_dup_after_3_plus	b1767	splice_region	conservative_inframe_insertion&splice_region_variant	c.1012_1014dupGAT	p.Asp338dup	1015/1017	1015/1017	339/338	conservative_inframe_insertion	=	=	=	=	=
+1879457	CACCAG	AA	complex_cds_frameshift_minus	b1796	complex_extra+frameshift_first_changed	frameshift_variant&synonymous_variant	c.124_129delCTGGTGinsTT	p.Leu42fs	129/183	124/183	42/60	frameshift_variant	=	p.Val43fs	=	=	=
+1958562	A	AACCGCCGC	ins_cds_dup_8_minus	b4717	rna_gene	non_coding_transcript_variant						=	n.178_185dupGCGGCGGT	=	186/307	186/307	=
+1958609	C	CATCTGATG	ins_cds_dup_after_8_minus	b4717	rna_gene	non_coding_transcript_variant						=	n.131_138dupCATCAGAT	=	139/307	139/307	=
+1973358	AT	A	del_overlap_same_strand	intergenic	placement_intergenic	intergenic_region	n.1973359delT					=	n.1973360delT	=	=	=	=
+1973360	T	C	snp_overlap_same_strand	b1888	shared_locus_tag	stop_lost&splice_region_variant	c.1965A>G	p.Ter655Trpext*?	1965/1965	1965/1965	655/654	stop_lost	c.1674A>G	p.Ter558Trpext*?	1674/1674	1674/1674	558/557
+1973360	T	TACG	ins_overlap_same_strand	b1888	shared_locus_tag	stop_lost&disruptive_inframe_insertion&splice_region_variant	c.1964_1965insCGT	p.Ter655delinsCysVal	1964/1965	1964/1965	655/654	stop_lost&disruptive_inframe_insertion	c.1673_1674insCGT	p.Ter558delinsCysVal	1673/1674	1673/1674	558/557
+1973361	C	A	snp_overlap_same_strand	b1888	shared_locus_tag	stop_lost&splice_region_variant	c.1964G>T	p.Ter655Leuext*?	1964/1965	1964/1965	655/654	stop_lost	c.1673G>T	p.Ter558Leuext*?	1673/1674	1673/1674	558/557
+1974590	C	A	snp_cds_minus_codon3	b1888	shared_locus_tag	synonymous_variant	c.735G>T	p.Ala245Ala	735/1965	735/1965	245/654	=	c.444G>T	p.Ala148Ala	444/1674	444/1674	148/557
+1974591	G	T	snp_cds_minus_codon2	b1888	shared_locus_tag	missense_variant	c.734C>A	p.Ala245Glu	734/1965	734/1965	245/654	=	c.443C>A	p.Ala148Glu	443/1674	443/1674	148/557
+1974859	T	TTCAGAC	ins_cds_stop_6	b1888	shared_locus_tag	stop_gained&conservative_inframe_insertion	c.465_466insGTCTGA	p.Arg155_Ser156insValTer	465/1965	465/1965	155/654	=	c.174_175insGTCTGA	p.Arg58_Ser59insValTer	174/1674	174/1674	58/557
+1974866	C	CTCA	ins_cds_stop_in_codon	b1888	shared_locus_tag	disruptive_inframe_insertion	c.458_459insTGA	p.Gln153delinsHisGlu	458/1965	458/1965	153/654	=	c.167_168insTGA	p.Gln56delinsHisGlu	167/1674	167/1674	56/557
+1974877	G	GTCA	ins_cds_stop_at_codon_edge	b1888	shared_locus_tag	stop_gained&conservative_inframe_insertion	c.447_448insTGA	p.Pro149_Gln150insTer	447/1965	447/1965	149/654	=	c.156_157insTGA	p.Gln53*	156/1674	156/1674	52/557
+1975029	TGCA	T	del_overlap_same_strand	b1888	shared_locus_tag	disruptive_inframe_deletion	c.293_295delTGC	p.Met98_Gln99delinsLys	295/1965	293/1965	98/654	start_lost&disruptive_inframe_deletion	c.2_4delTGC	p.Met1?	4/1674	2/1674	1/557
+1978172	TGTTTCAGC	T	del_over_edge_ncRNA	b1892		frameshift_variant	c.18_25delGCTGAAAC	p.Leu7fs	25/351	18/351	6/116	=	=	=	=	=	=
+1978193	TGCA	T	del_overlap_opposite_strand	b1892	start_codon_p	start_lost&disruptive_inframe_deletion	c.2_4delTGC	p.Met1_His2delinsAsn	4/351	2/351	1/116	=	=	p.Met1?	=	=	=
+1987921	GTTA	G	del_ncRNA	b4663		disruptive_inframe_deletion	c.36_38delTAA	p.Asn13del	38/87	36/87	12/28	=	=	=	=	=	=
+1987926	T	TCCTA	ins_ncRNA	b4663		frameshift_variant&stop_gained	c.33_34insTAGG	p.Asn12fs	33/87	33/87	11/28	=	=	=	=	=	=
+1994705	A	ACT	ins_stop_codon_minus	b1913	placement_into_start	frameshift_variant&start_lost	c.-1_1dupAG	p.Met1fs	1/1833	1/1833	1/610	=	c.1_2insAG	p.Met1?	=	=	=
+1995356	TCAA	T	del_whole_start_codon_minus	b1914	start_lost_by_position+start_codon_p	start_lost&conservative_inframe_deletion	c.1_3delTTG	p.Met1del	3/657	1/657	1/218	initiator_codon_variant&conservative_inframe_deletion	=	p.Met1?	=	=	=
+2012708	G	C	snp_pseudo_gene	b1937		missense_variant	c.307C>G	p.Gln103Glu	307/315	307/315	103/104	=	=	=	=	=	=
+2012710	A	ATGG	ins_pseudo_gene	b1937	minus_insertion_codon_position	conservative_inframe_insertion	c.304_305insCCA	p.Ser101_Met102insThr	304/315	304/315	102/104	disruptive_inframe_insertion	=	=	=	=	=
+2012713	CTCA	C	del_pseudo_gene	b1937		disruptive_inframe_deletion	c.299_301delTGA	p.Met100del	301/315	299/315	100/104	=	=	=	=	=	=
+2033421	T	TTTTGAGATAAC	ins_cds_dup_after_11_minus	intergenic	placement_intergenic	intergenic_region	n.2033421_2033422insTTTGAGATAAC					=	n.2033422_2033432dupTTTGAGATAAC	=	=	=	=
+2038150	CATT	ACTG	mnp_over_stop_minus	b1968		start_lost	c.-1_3delAATGinsCAGT	p.Met1?	3/1359	1/1359	1/452	=	=	=	=	=	=
+2038150	CATT	C	del_stop_codon_minus	b1969	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.671_*1delAAT	p.Ter224fs		671/672	224/223	stop_retained_variant	=		=	=	=
+2039201	GGGC	CGGT	mnp_across_codons_long_plus	b1970	mnp_synonymous_p	synonymous_variant	c.246_249delGGGCinsCGGT	p.84	246/414	246/414	82/137	=	=	p.ThrGly82ThrGly	=	=	=
+2078132	TAAGACAATG	T	del_cds_9_plus_codon2	b2006	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.194_*7delAAGACAATG	p.Ter65fs	194/195	194/195	65/64	frameshift_variant&stop_lost	=	=	=	=	=
+2078600	G	GGGGGT	ins_cds_5_plus_codon1	b4642	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.77_78insACCCC		78/129	78/129	
+2078631	TGGCGC	T	del_cds_5_plus_codon1	b4642	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.42_46delGCGCC		42/129	42/129	
+2078633	G	GTTC	ins_pseudo_gene	b4538		disruptive_inframe_insertion	c.59_60insTTC	p.Gly20_Ala21insSer	60/357	60/357	20/118	=	=	=	=	=	=
+2078636	CA	C	del_pseudo_gene	b4538		frameshift_variant	c.63delA	p.Asp22fs	63/357	63/357	21/118	=	=	=	=	=	=
+2080590	ACGC	TCTA	mnp_over_start_minus	b2008	start_codon_p	start_lost	c.-2_2delGCGTinsTAGA	p.Val1?	2/1059	1/1059	1/352	=	=	p.Met1?	=	=	=
+2105079	GATC	G	del_overlap_same_strand	b2033	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAT	p.Met1del	5/591	3/591	1/196	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+2110136	CATT	C	del_whole_stop_codon_minus	b2038	start_codon_p	frameshift_variant&start_lost	c.-1_2delAAT	p.Met1fs	2/558	1/558	1/185	=	=	p.Met1?	=	=	=
+2110136	CATT	C	del_whole_stop_codon_minus	b2039	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.881_*1delAAT	p.Ter294fs		881/882	294/293	stop_retained_variant	=		=	=	=
+2110137	A	ATAGG	ins_stop_codon_minus	b2038	start_codon_p	frameshift_variant&start_lost	c.1_2insCCTA	p.Met1fs	1/558	1/558	1/185	=	=	p.Met1?	=	=	=
+2130853	C	CTTG	ins_stop_codon_minus	b2056	minus_insertion_codon_position	conservative_inframe_insertion	c.25_26insCAA	p.Cys8_Ser9insThr	25/1218	25/1218	9/405	disruptive_inframe_insertion	=	=	=	=	=
+2130854	TA	T	del_stop_codon_minus	b2056	frameshift_stop_gained	frameshift_variant	c.24delT	p.Cys8fs	24/1218	24/1218	8/405	frameshift_variant&stop_gained	=	=	=	=	=
+2135655	T	G	snp_after_gene	b2061	splice_region	stop_lost&splice_region_variant	c.444A>C	p.Ter148Tyrext*?	444/444	444/444	148/147	stop_lost	=	=	=	=	=
+2153722	T	TGAG	ins_ncRNA	b4668		conservative_inframe_insertion	c.13_15dupCTC	p.Leu5dup	15/57	15/57	5/18	=	=	=	=	=	=
+2153728	GCTTC	G	del_ncRNA	b4668		frameshift_variant	c.6_9delGAAG	p.Met2fs	9/57	6/57	2/18	=	=	=	=	=	=
+2170529	G	GA	ins_overlap_same_strand	b4498	pseudo_cds	intron_variant	c.300-365dupT					-	-	-	-	-	-
+2170529	GA	G	del_overlap_same_strand	b4498	pseudo_cds	intron_variant	c.300-365delT					non_coding_transcript_variant		=	=	=	=
+2174965	TGGC	AGCGG	complex_cds_frameshift_minus	b2094	frameshift_stop_gained	frameshift_variant&stop_gained	c.82_85delGCCAinsCCGCT	p.Ala28fs	85/453	82/453	28/150	frameshift_variant	=	=	=	=	=
+2234029	TCA	T	del_over_start_plus	intergenic	placement_intergenic	intergenic_region	n.2234030_2234031delCA					=	n.2234032_2234033delCA	=	=	=	=
+2235268	T	TGAA	ins_stop_codon_plus	b2147	stop_gained_p	stop_gained&disruptive_inframe_insertion	c.4_5insGAA	p.Leu2delinsTerIle	5/1236	5/1236	2/411	=	=	p.Leu2*	=	=	=
+2255350	AATTG	A	del_over_start_plus	intergenic	placement_intergenic	intergenic_region	n.2255351_2255354delATTG					=	n.2255353_2255356delTGAT	=	=	=	=
+2289061	GT	G	del_after_stop_minus	b2190	pseudo_cds	intron_variant	c.68-149delA					non_coding_transcript_variant		=	=	=	=
+2289069	TG	T	del_stop_codon_minus	b2190	pseudo_cds	intron_variant	c.68-157delC					non_coding_transcript_variant		=	=	=	=
+2290041	CTCA	C	del_whole_start_codon_minus	b2190	pseudo_cds	intron_variant	c.67+70_67+72delTGA					non_coding_transcript_variant		=	=	=	=
+2290043	C	CGCGGG	ins_start_codon_minus	b2190	pseudo_cds	intron_variant	c.67+70_67+71insCCCGC					-	-	-	-	-	-
+2290043	CATGAT	C	del_over_start_minus	b2190	pseudo_cds	intron_variant	c.67+66_67+70delATCAT					non_coding_transcript_variant		=	=	=	=
+2290044	AT	A	del_start_codon_minus	b2190	pseudo_cds	intron_variant	c.67+69delA					non_coding_transcript_variant		=	=	=	=
+2290045	TG	T	del_before_start_minus	b2190	pseudo_cds	intron_variant	c.67+68delC					non_coding_transcript_variant		=	=	=	=
+2309338	ACAT	A	del_whole_start_codon_minus	b2212	start_lost_by_position+start_codon_p	start_lost&conservative_inframe_deletion	c.1_3delATG	p.Met1del	3/651	1/651	1/216	initiator_codon_variant&conservative_inframe_deletion	=	p.Met1?	=	=	=
+2401550	TTTC	GTTT	mnp_over_stop_minus	b2284	start_codon_p	initiator_codon_variant	c.3_6delGAAAinsAAAC	p.MetLys1?	6/1338	3/1338	1/445	=	=	p.Met1?	=	=	=
+2402052	TAATTAG	T	del_before_start_minus	b2286	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.1788_*2delCTAATT	p.Arg596fs		1788/1791	596/596	frameshift_variant&stop_lost	=	p.Ter597fs	=	=	=
+2419375	CTCCCCCCGCTGTTCTGCCACTGGCAGATGGGTATGACCGTACACCAG	C	del_large_in_cds_frameshift	b2300		frameshift_variant	c.367_413delCTGGTGTACGGTCATACCCATCTGCCAGTGGCAGAACAGCGGGGGGA	p.Leu123fs	413/555	367/555	123/184	=	=	=	=	=	=
+2431673	CT	C	del_overlap_same_strand	b2315	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.1269delA	p.Ter423fs	1269/1269	1269/1269	423/422	stop_retained_variant	=		=	=	=
+2433010	TAT	CAG	mnp_across_codons_3_minus	b2316	splice_region	stop_lost&splice_region_variant	c.915_*2delATAinsCTG	p.Ter305Cysext*?		915/915	305/304	stop_lost	=	=	=	=	=
+2433010	TAT	CAG	mnp_across_codons_3_minus	intergenic	intergenic_row_extra	intergenic_region	n.2433010_2433012delTATinsCAG					-	-	-	-	-	-
+2468035	T	TCGA	ins_cds_dup_3_plus	b2350	protein_3prime	disruptive_inframe_insertion	c.183_185dupGAC	p.Thr62dup	186/363	186/363	62/120	=	=	p.Thr64dup	=	=	=
+2476509	AAAAT	A	del_over_stop_plus	b4501	moved_past_end	frameshift_variant&stop_lost&splice_region_variant	c.201_*3delAAAT	p.Ter67fs	201/201	201/201	67/66	-	-	-	-	-	-
+2505546	A	ATGC	ins_overlap_same_strand	b2384	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insGCA		1/1038	1/1038	1/345	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+2512705	ATC	A	del_over_start_minus	b4819	frameshift_stop_gained	frameshift_variant	c.70_71delGA	p.Asp24fs	71/90	70/90	24/29	frameshift_variant&stop_gained	=	=	=	=	=
+2608480	AAACAC	A	del_before_start_plus	b2486	frameshift_stop_gained	frameshift_variant	c.1566_1570delACACA	p.His523fs	1566/1581	1566/1581	522/526	frameshift_variant&stop_gained	=	=	=	=	=
+2608489	G	GTGA	ins_start_codon_plus	b2487	stop_gained_p	stop_gained&conservative_inframe_insertion	c.3_4insTGA	p.Met1_Asn2insTer	4/1668	4/1668	2/555	=	=	p.Asn2*	=	=	=
+2664245	ATGACT	CTGTAA	mnp_across_codons_long_plus	intergenic	intergenic_row_extra	intergenic_region	n.2664245_2664250delATGACTinsCTGTAA					-	-	-	-	-	-
+2724447	AC	A	del_overlap_opposite_strand	b2586	stop_lost_by_position	frameshift_variant	c.321delC	p.Ter108fs	321/324	321/324	107/107	frameshift_variant&stop_lost	=	=	=	=	=
+2732180	G	GCTTC	ins_cds_dup_4_minus	b2592	shared_locus_tag	frameshift_variant	c.1990_1993dupGAAG	p.Ala665fs	1993/2574	1993/2574	665/857	=	c.1546_1549dupGAAG	p.Ala517fs	1549/2130	1549/2130	517/709
+2732224	A	AGGCG	ins_cds_dup_after_4_minus	b2592	shared_locus_tag	frameshift_variant	c.1946_1949dupCGCC	p.Pro651fs	1949/2574	1949/2574	650/857	=	c.1502_1505dupCGCC	p.Pro503fs	1505/2130	1505/2130	502/709
+2758854	T	TCCTA	ins_stop_codon_plus	b2624	splice_region+stop_lost_by_position	frameshift_variant&splice_region_variant	c.211_212insCCTA	p.Ter71fs	212/213	212/213	71/70	frameshift_variant&stop_lost	=	=	=	=	=
+2763536	GTCA	G	del_whole_stop_codon_minus	b2627	start_codon_p	start_lost&disruptive_inframe_deletion	c.2_4delTGA	p.Met1del	4/2190	2/2190	1/729	=	=	p.Met1?	=	=	=
+2796336	A	C	snp_before_gene	b2664	splice_region	stop_lost&splice_region_variant	c.663A>C	p.Ter221Tyrext*?	663/663	663/663	221/220	stop_lost	=	=	=	=	=
+2801348	T	C	snp_start_codon_plus	b2675	start_retained+start_codon_p	initiator_codon_variant&non_canonical_start_codon	c.1T>C	p.Leu1?	1/2145	1/2145	1/714	initiator_codon_variant	=	p.Met1?	=	=	=
+2828834	AAAG	TA	complex_cds_frameshift_plus	b2706		frameshift_variant&stop_gained	c.214_217delAAAGinsTA	p.Lys72fs	214/360	214/360	72/119	=	=	=	=	=	=
+2843041	C	G	snp_last_codon_minus	b2717	start_codon_p	start_lost	c.3G>C	p.Val1?	3/471	3/471	1/156	=	=	p.Met1?	=	=	=
+2894917	CGT	C	del_over_stop_minus	b2769	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.861_*1delAC	p.Ter287fs		861/861	287/286	stop_retained_variant	=		=	=	=
+2895774	ATTCAT	A	del_start_codon_minus	b2770	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.777_*1delATGAA	p.Pro259fs		777/780	259/259	frameshift_variant&stop_lost	=	p.Ter260fs	=	=	=
+2895777	C	CCT	ins_start_codon_minus	b2770	splice_region+protein_unchanged	frameshift_variant&splice_region_variant	c.778_779insAG		778/780	778/780	260/259	stop_retained_variant	=	=	=	=	=
+2923004	AGG	GAC	mnp_across_codons_3_minus	b2791	splice_region	stop_lost&splice_region_variant	c.779_781delCCTinsGTC	p.SerTer260CysGlnext*?	781/783	779/783	260/260	stop_lost	=	=	=	=	=
+2928227	AGAT	A	del_whole_start_codon_plus	b2796	placement_into_start	frameshift_variant&start_lost	c.-1_2delGAT	p.Met1fs		1/1290	1/429	start_lost&conservative_inframe_deletion	c.1_3delATG	p.Met1?	1/1290	=	=
+2928227	AGAT	A	del_whole_start_codon_plus	intergenic	intergenic_row_extra	intergenic_region	n.2928228_2928230delGAT					-	-	-	-	-	-
+2989303	CGTG	C	del_whole_start_codon_plus	b2847		disruptive_inframe_deletion	c.803_805delGTG	p.Arg268_Asp269delinsHis	803/810	803/810	268/269	=	=	=	=	=	=
+3035181	TCCTC	T	del_join_edge	b2891	join	frameshift_variant&stop_lost&splice_region_variant	c.1097_*2delGAGG	p.Ter366fs		1097/1098	366/365	stop_retained_variant	=		=	=	=
+3035183	C	CGA	ins_join_edge	b2891	join	frameshift_variant&splice_region_variant	c.1098_*1insTC		1098/1098	1098/1098	366/365	-	-	-	-	-	-
+3035183	C	CGA	ins_join_edge	intergenic	boundary_insertion	-	-	-	-	-	-	intergenic_region	n.3035183_3035184insGA				
+3035184	T	A	snp_join_edge	b2891	join	stop_lost&splice_region_variant	c.1098A>T	p.Ter366Cysext*?	1098/1098	1098/1098	366/365	stop_lost	=	=	=	=	=
+3035185	C	G	snp_join_edge	b2891	join	stop_lost&splice_region_variant	c.1097G>C	p.Ter366Serext*?	1097/1098	1097/1098	366/365	stop_lost	=	=	=	=	=
+3036204	GTCAA	G	del_join_edge	b2891	join	disruptive_inframe_deletion	c.75_77delTTGA	p.Asp26del	77/1098	75/1098	25/365	coding_sequence_variant	=		=	=	=
+3036206	C	CAG	ins_join_edge	b2891	join	splice_acceptor_variant&splice_donor_variant&intron_variant	c.75+1_76insCT					-	-	-	-	-	-
+3036272	A	AGTC	ins_join	b2891	join	conservative_inframe_insertion	c.10_11insGAC	p.Ile4delinsArgLeu	10/1098	10/1098	4/365	disruptive_inframe_insertion	=	=	=	=	=
+3086300	ACCTCCACGG	A	del_cds_9_plus_codon3	b2940	protein_3prime	disruptive_inframe_deletion	c.117_125delTCCACGGCC	p.Pro40_Pro42del	117/216	117/216	39/71	=	=	p.Arg41_Pro43del	=	=	=
+3101808	T	TCTACG	ins_stop_codon_minus	b2959	splice_region+stop_lost_by_position	frameshift_variant&splice_region_variant	c.325_326insCGTAG	p.Ter109fs	325/327	325/327	109/108	frameshift_variant&stop_lost	=	=	=	=	=
+3102129	GCCATTATTTC	G	del_over_start_minus	b2960	splice_region+frameshift_first_changed	frameshift_variant&stop_lost&splice_region_variant	c.714_*3delGAAATAATGG	p.Val238fs		714/720	238/239	frameshift_variant&stop_lost	=	p.Ter240fs	=	=	=
+3102130	CCAT	C	del_whole_start_codon_minus	b2960	splice_region+protein_unchanged	frameshift_variant&stop_lost&splice_region_variant	c.720_*2delATG	p.Ter240fs		720/720	240/239	stop_retained_variant	=		=	=	=
+3113220	TA	T	del_cds_run_1_minus	b2971	frameshift_stop_gained	frameshift_variant	c.257delT	p.Leu86fs	257/411	257/411	86/136	frameshift_variant&stop_gained	=	=	=	=	=
+3176858	CTAA	TTAG	mnp_across_codons_long_minus	b3033	splice_region+mnp_synonymous_p	splice_region_variant&stop_retained_variant	c.420_423delTTAGinsCTAA	p.142	423/423	420/423	140/140	stop_retained_variant	=	p.TyrTer140TyrTer	=	=	=
+3186400	GA	CT	mnp_in_codon_2_plus	b3046	pseudo_cds	intron_variant	c.71+305_71+306delGAinsCT					non_coding_transcript_variant		=	=	=	=
+3186406	GCT	TAC	mnp_in_codon_3_plus	b3046	pseudo_cds	intron_variant	c.71+311_71+313delGCTinsTAC					non_coding_transcript_variant		=	=	=	=
+3186414	CA	AC	mnp_across_codons_2_plus	b3046	pseudo_cds	intron_variant	c.71+319_71+320delCAinsAC					non_coding_transcript_variant		=	=	=	=
+3186423	GAT	AAC	mnp_across_codons_3_plus	b3046	pseudo_cds	intron_variant	c.71+328_71+330delGATinsAAC					non_coding_transcript_variant		=	=	=	=
+3186431	AACTC	CAGTT	mnp_across_codons_long_plus	b3046	pseudo_cds	intron_variant	c.71+336_71+340delAACTCinsCAGTT					non_coding_transcript_variant		=	=	=	=
+3186510	G	A	snp_start_codon_plus	b3046	pseudo_cds	intron_variant	c.71+415G>A					non_coding_transcript_variant		=	=	=	=
+3186510	G	C	snp_start_codon_plus	b3046	pseudo_cds	intron_variant	c.71+415G>C					non_coding_transcript_variant		=	=	=	=
+3186513	G	C	snp_second_codon_plus	b3046	pseudo_cds	intron_variant	c.71+418G>C					non_coding_transcript_variant		=	=	=	=
+3186514	A	C	snp_second_codon_plus	b3046	pseudo_cds	intron_variant	c.71+419A>C					non_coding_transcript_variant		=	=	=	=
+3187410	A	C	snp_last_codon_plus	b3046	pseudo_cds	intron_variant	c.72-24A>C					non_coding_transcript_variant		=	=	=	=
+3187411	T	G	snp_last_codon_plus	b3046	pseudo_cds	intron_variant	c.72-23T>G					non_coding_transcript_variant		=	=	=	=
+3187413	T	A	snp_stop_codon_plus	b3046	pseudo_cds	intron_variant	c.72-21T>A					non_coding_transcript_variant		=	=	=	=
+3187413	T	C	snp_stop_codon_plus	b3046	pseudo_cds	intron_variant	c.72-21T>C					non_coding_transcript_variant		=	=	=	=
+3194766	A	AC	ins_overlap_opposite_strand	b4664	start_codon_p	frameshift_variant&start_lost	c.1_2insC	p.Met1fs	2/60	2/60	1/19	=	=	p.Met1?	=	=	=
+3265142	TTACCGCTTA	T	del_cds_9_minus_codon2	b3117	stop_gained_p	stop_gained&disruptive_inframe_deletion	c.878_886delTAAGCGGTA	p.Leu293_Lys296delinsTer	886/990	878/990	293/329	=	=	p.Leu293*	=	=	=
+3265180	G	GGTGGCCGCC	ins_cds_9_minus_codon2	b3117	protein_3prime	disruptive_inframe_insertion	c.848_849insGGCGGCCAC	p.Gly283_Ala284insAlaAlaThr	848/990	848/990	283/329	=	=	p.Ala284_Gly285insAlaThrAla	=	=	=
+3300751	ATTAGC	A	del_stop_codon_minus	b3156	start_lost_by_position	frameshift_variant&start_lost	c.3_7delGCTAA	p.Leu2fs	7/504	3/504	1/167	frameshift_variant	=	=	=	=	=
+3314140	CGGAAT	C	del_cds_5_minus_codon1	b3168	shared_locus_tag	frameshift_variant	c.1870_1874delATTCC	p.Ile624fs	1874/2673	1870/2673	624/890	=	c.1378_1382delATTCC	p.Ile460fs	1382/2181	1378/2181	460/726
+3314174	C	CACGCT	ins_cds_5_minus_codon1	b3168	shared_locus_tag	frameshift_variant	c.1840_1841insAGCGT	p.Gly614fs	1840/2673	1840/2673	614/890	=	c.1348_1349insAGCGT	p.Gly450fs	1348/2181	1348/2181	450/726
+3317553	AT	CG	mnp_across_codons_2_minus	intergenic	intergenic_row_extra	intergenic_region	n.3317553_3317554delATinsCG					-	-	-	-	-	-
+3324059	ACGATT	A	del_over_stop_minus	b3176	frameshift_stop_gained	frameshift_variant	c.7_11delAATCG	p.Asn3fs	11/1338	7/1338	3/445	frameshift_variant&stop_gained	=	=	=	=	=
+3324063	T	TCCA	ins_stop_codon_minus	b3176	minus_insertion_codon_position	conservative_inframe_insertion	c.7_8insTGG	p.Asn3delinsMetAsp	7/1338	7/1338	3/445	disruptive_inframe_insertion	=	=	=	=	=
+3337692	T	TGACATATTC	ins_cds_9_minus_codon1	b3192	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.199_200insGAATATGTC	p.Tyr67delinsTerIleCysHis	199/636	199/636	67/211	stop_gained&disruptive_inframe_insertion	=	p.Tyr67*	=	=	=
+3353634	TTCG	T	del_cds_3_minus_codon3	b3211	stop_gained_p	stop_gained&disruptive_inframe_deletion	c.414_416delCGA	p.Tyr138_Glu139delinsTer	416/930	414/930	138/309	=	=	p.Tyr138*	=	=	=
+3366505	T	TGGTTTC	ins_cds_dup_6_minus	b4569	pseudo_cds	intron_variant	c.372-251_372-246dupGGTTTC					-	-	-	-	-	-
+3366551	A	AAACGGC	ins_cds_dup_after_6_minus	b4569	pseudo_cds	intron_variant	c.372-205_372-200dupAACGGC					-	-	-	-	-	-
+3366652	C	A	snp_stop_gained	b4569	pseudo_cds	intron_variant	c.372-105C>A					non_coding_transcript_variant		=	=	=	=
+3369474	AT	A	del_overlap_same_strand	b3221	frameshift_stop_gained	frameshift_variant	c.4delA	p.Met2fs	4/465	4/465	2/154	frameshift_variant&stop_gained	=	=	=	=	=
+3372686	C	CCTG	ins_stop_codon_minus	b3225	snpeff_p_wrong	disruptive_inframe_insertion	c.890_891insCAG	p.Gly297dup	890/894	890/894	297/297	=	=	p.Gly297_Ter298insArg	=	=	=
+3388186	CATCGTG	C	del_after_stop_minus	b3240	start_codon_p	frameshift_variant&start_lost	c.-4_2delCACGAT	p.Met1fs	2/1968	1/1968	1/655	=	=	p.Met1?	=	=	=
+3388186	CATCGTG	C	del_after_stop_minus	intergenic	intergenic_row_extra	intergenic_region	n.3388187_3388192delATCGTG					-	-	-	-	-	-
+3397782	A	AATT	ins_overlap_same_strand	b3247	minus_insertion_codon_position+stop_gained_p	stop_gained&conservative_inframe_insertion	c.11_13dupAAT	p.Glu4_Leu5insTer	13/1470	13/1470	5/489	stop_gained&disruptive_inframe_insertion	=	p.Leu5*	=	=	=
+3423419	TTTGATGTC	T	del_over_edge_rRNA	intergenic	intergenic_row_extra	intergenic_region	n.3423420_3423427delTTGATGTC					-	-	-	-	-	-
+3423419	TTTGATGTC	T	del_over_edge_rRNA	b3272	rna_gene	non_coding_transcript_variant						=	n.116_*3delGACATCAA	=	=	=	=
+3423874	CGTTGTAAG	C	del_over_edge_rRNA	intergenic	intergenic_row_extra	intergenic_region	n.3423875_3423882delGTTGTAAG					-	-	-	-	-	-
+3423874	CGTTGTAAG	C	del_over_edge_rRNA	b3275	rna_gene	non_coding_transcript_variant						=	n.2902_*5delCTTACAAC	=	=	=	=
+3430020	TCACGCGGAC	T	del_cds_9_minus_codon3	b3280	start_codon_p	start_lost&conservative_inframe_deletion	c.-6_3delGTCCGCGTG	p.Met1del	3/258	1/258	1/85	=	=	p.Met1?	=	=	=
+3452633	AACGCTAATGCTCTGACCTACAGTGAACTCTTCGCCTTCAGCCAGGCGGAATTCCC	A	del_large_in_cds_frameshift	b3320		frameshift_variant	c.239_293delGGGAATTCCGCCTGGCTGAAGGCGAAGAGTTCACTGTAGGTCAGAGCATTAGCGT	p.Trp80fs	293/630	239/630	80/209	=	=	=	=	=	=
+3452923	TCATTGTTTCAACCTCTCAATCGCTCAATGACCTGATTAACCCAGGCTGATCTGCA	T	del_large_over_start_minus	GENE_b3320	structural_rows	gene_fusion	n.3452978_3452924delTGCAGATCAGCCTGGGTTAATCAGGTCATTGAGCGATTGAGAGGTTGAAACAATG					-	-	-	-	-	-
+3452923	TCATTGTTTCAACCTCTCAATCGCTCAATGACCTGATTAACCCAGGCTGATCTGCA	T	del_large_over_start_minus	b3321	structural_rows	-	-	-	-	-	-	frameshift_variant&stop_lost	c.293_*35delTGCAGATCAGCCTGGGTTAATCAGGTCATTGAGCGATTGAGAGGTTGAAACAATG	p.Val98fs		293/312	98/103
+3462340	CAAGATGATT	C	del_cds_9_plus_codon1	b3330	snpeff_wrong_position	disruptive_inframe_deletion	c.342_350delGATGATTAA	p.Ile115_Asn117del	342/378	342/378	114/125	stop_lost&conservative_inframe_deletion	c.370_378delGATGATTAA	p.Asp124_Ter126del	370/378	370/378	124/125
+3462340	CAAGATGATT	C	del_cds_9_plus_codon1	GENE_b3331	structural_rows	intragenic_variant	n.3462315_3462323delGATGATTAA					-	-	-	-	-	-
+3462340	CAAGATGATT	C	del_cds_9_plus_codon1	b3331	structural_rows	-	-	-	-	-	-	frameshift_variant&start_lost	c.-1_8delGATGATTAA	p.Met1?		1/588	1/195
+3514384	A	ATCAGAG	ins_stop_codon_minus	b3386	stop_gained_p	stop_gained&conservative_inframe_insertion	c.675_676insCTCTGA	p.Glu225_Ter226insLeuTer	675/678	675/678	225/225	conservative_inframe_insertion	=	p.Glu225_Ter226insLeu	=	=	=
+3588108	ACTC	A	del_over_stop_minus	b3449	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAG	p.Met1_Ser2delinsIle	5/744	3/744	1/247	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+3588108	ACTC	CTTT	mnp_over_stop_minus	b3449	start_codon_p	initiator_codon_variant	c.3_6delGAGTinsAAAG	p.MetSer1?	6/744	3/744	1/247	=	=	p.Met1?	=	=	=
+3588111	C	CTCT	ins_stop_codon_minus	b3449	start_codon_indel+start_codon_p	disruptive_inframe_insertion	c.2_3insAGA	p.Met1delinsIleGlu	2/744	2/744	1/247	initiator_codon_variant&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+3623423	TGTA	T	del_overlap_same_strand	b3483	stop_gained_p	stop_gained&disruptive_inframe_deletion	c.26_28delGTA	p.Cys9_Lys10delinsTer	26/384	26/384	9/127	=	=	p.Cys9*	=	=	=
+3652179	T	G	snp_before_gene	b3504	pseudo_cds	intron_variant	c.746+143T>G					non_coding_transcript_variant		=	=	=	=
+3653163	G	C	snp_after_gene	b3504	pseudo_cds	intron_variant	c.747-75G>C					non_coding_transcript_variant		=	=	=	=
+3712929	GATC	G	del_whole_start_codon_minus	b3548	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAT	p.Met1del	5/699	3/699	1/232	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+3721198	G	A	snp_last_codon_plus	b3558	start_codon_p	initiator_codon_variant	c.1G>A	p.Val1?	1/852	1/852	1/283	=	=	p.Met1?	=	=	=
+3721199	T	A	snp_stop_codon_plus	b3558	start_codon_p	start_lost	c.2T>A	p.Val1?	2/852	2/852	1/283	=	=	p.Met1?	=	=	=
+3721199	T	C	snp_stop_codon_plus	b3558	start_codon_p	start_lost	c.2T>C	p.Val1?	2/852	2/852	1/283	=	=	p.Met1?	=	=	=
+3746045	CGATCTCATCATCCTCCCTTTGAAATGGATTAATTAAAAGGAAAATATTAT	C	del_large_over_stop_plus	GENE_b3578	structural_rows	gene_fusion	n.3746046_3746095delGATCTCATCATCCTCCCTTTGAAATGGATTAATTAAAAGGAAAATATTAT					-	-	-	-	-	-
+3746045	CGATCTCATCATCCTCCCTTTGAAATGGATTAATTAAAAGGAAAATATTAT	C	del_large_over_stop_plus	b3578	structural_rows	-	-	-	-	-	-	frameshift_variant&stop_lost	c.1245_*16delTCTCATCATCCTCCCTTTGAAATGGATTAATTAAAAGGAAAATATTATGA	p.Asp415fs	1245/1278	1245/1278	415/425
+3779049	CCTTA	C	del_before_start_plus	b3603	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.1652_1655delCTTA	p.Pro551fs	1652/1656	1652/1656	551/551	frameshift_variant&stop_lost	=	=	=	=	=
+3779053	AATG	A	del_whole_start_codon_plus	b3604	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAT	p.Met1del	3/777	3/777	1/258	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+3779053	AATG	A	del_whole_start_codon_plus	GENE_b3603	structural_rows	intragenic_variant	n.3779056_3779058delGAT					-	-	-	-	-	-
+3779826	CATG	C	del_whole_stop_codon_plus	b3605	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAT	p.Met1del	3/1191	3/1191	1/396	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+3797771	GTTA	G	del_whole_stop_codon_minus	b4795	shared_locus_tag	stop_lost&conservative_inframe_deletion&splice_region_variant	c.241_243delTAA	p.Ter81del	243/243	241/243	81/80	stop_lost&conservative_inframe_deletion	c.73_75delTAA	p.Ter25del	75/75	73/75	25/24
+3797771	GTTATA	G	del_stop_codon_minus	b4795	shared_locus_tag	frameshift_variant&stop_lost&splice_region_variant	c.239_243delTATAA	p.Val80fs	243/243	239/243	80/80	frameshift_variant&stop_lost	c.71_75delTATAA	p.Val24fs	75/75	71/75	24/24
+3797773	T	TAC	ins_stop_codon_minus	b4795	shared_locus_tag	frameshift_variant&stop_lost&splice_region_variant	c.241_242insGT	p.Ter81fs	241/243	241/243	81/80	frameshift_variant&stop_lost	c.73_74insGT	p.Ter25fs	73/75	73/75	25/24
+3797774	A	ATTACTC	ins_stop_codon_minus	b4795	shared_locus_tag	stop_gained&conservative_inframe_insertion	c.240_241insGAGTAA	p.Val80_Ter81insGluTer	240/243	240/243	80/80	conservative_inframe_insertion	c.72_73insGAGTAA	p.Val24_Ter25insGlu	72/75	72/75	24/24
+3798009	TTCCAC	T	del_start_codon_minus	b4795	shared_locus_tag	frameshift_variant&start_lost	c.1_5delGTGGA	p.Met1fs	5/243	1/243	1/80	=	=	p.Met1?	=	=	=
+3798011	C	CCAT	ins_start_codon_minus	b4795	shared_locus_tag	conservative_inframe_insertion	c.3_4insATG	p.Met1_Glu2insMet	3/243	3/243	1/80	=	=	p.Met1dup	=	=	=
+3798013	ACAC	GCTG	mnp_over_start_minus	b4795	shared_locus_tag	start_lost	c.-2_2delGTGTinsCAGC	p.Val1?	2/243	1/243	1/80	=	=	p.Met1?	=	=	=
+3798144	TATC	T	del_overlap_opposite_strand	b3622	protein_3prime	disruptive_inframe_deletion	c.1200_1202delCAT	p.Ile401del	1200/1260	1200/1260	400/419	=	=	p.Ile402del	=	=	=
+3798144	TATC	T	del_overlap_opposite_strand	b4796	start_codon_indel+start_codon_p	disruptive_inframe_deletion	c.3_5delGAT	p.Met1del	5/111	3/111	1/36	initiator_codon_variant&disruptive_inframe_deletion	=	p.Met1?	=	=	=
+3819487	AC	A	del_overlap_opposite_strand	b3646	stop_lost_by_position	frameshift_variant	c.615delC	p.Ter206fs	615/618	615/618	205/205	frameshift_variant&stop_lost	=	=	=	=	=
+3861172	AT	A	del_overlap_opposite_strand	b4556	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.815delA		815/815	815/815	
+3861173	T	TCAA	ins_overlap_opposite_strand	b4556	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.814_815insTTG		815/815	815/815	
+3937163	CAGT	C	del_overlap_same_strand	b3751	snpeff_wrong_position	conservative_inframe_deletion	c.878_880delTAG	p.Val294del	878/891	878/891	293/296	frameshift_variant&stop_lost	c.890_*1delAGT	p.Ter297fs	890/891	890/891	297/296
+3952200	C	G	snp_before_gene	intergenic	pseudo_gene_row	intergenic_region	n.3952200C>G					-	-	-	-	-	-
+3952200	C	G	snp_before_gene	b4488	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.1641C>G		1641/1645	1641/1645	
+3993695	C	CGGAATA	ins_stop_codon_plus	b3806	splice_region+protein_3prime	conservative_inframe_insertion&splice_region_variant	c.2544_2545insGAATAG	p.Ser848_Ter849insGluTer	2545/2547	2545/2547	849/848	conservative_inframe_insertion	=	p.Ser848_Ter849insGlu	=	=	=
+3997182	A	AAGTG	ins_start_codon_plus	b3811	moved_past_end	frameshift_variant&stop_gained	c.884_885insGTGA	p.Arg296fs	885/897	885/897	295/298	-	-	-	-	-	-
+4005729	TGATGAAC	T	del_cds_7_plus_codon2	b3821	splice_region+placement_over_end	frameshift_variant&stop_lost&splice_region_variant	c.869_*5delGATGAAC	p.Ter290fs	869/870	869/870	290/289	frameshift_variant&stop_lost	c.870_*6delATGAACG	=	870/870	870/870	=
+4085206	G	GAAC	ins_transl_except_after_3	b3894	transl_except	conservative_inframe_insertion	c.616_617insGTT	p.Pro206delinsArgSer	616/3051	616/3051	206/1016	disruptive_inframe_insertion	=	=	=	=	=
+4085234	GTCA	G	del_transl_except_codon	b3894	transl_except	stop_lost&conservative_inframe_deletion	c.586_588delTGA	p.Ter196del	588/3051	586/3051	196/1016	conservative_inframe_deletion	=	p.Sec196del	=	=	=
+4085235	T	TGAC	ins_transl_except_in_codon	b3894	transl_except	stop_lost&disruptive_inframe_insertion	c.587_588insGTC	p.Ter196delinsTrpSer	587/3051	587/3051	196/1016	disruptive_inframe_insertion	=	p.Sec196delinsTrpSer	=	=	=
+4085235	TC	T	del_transl_except_in_codon	b3894	transl_except	frameshift_variant&stop_lost	c.587delG	p.Ter196fs	587/3051	587/3051	196/1016	frameshift_variant	=	p.Sec196fs	=	=	=
+4085235	TCA	AAT	mnp_transl_except_codon	b3894	transl_except	stop_lost	c.586_588delTGAinsATT	p.Ter196Ileext*?	588/3051	586/3051	196/1016	missense_variant	=	p.Sec196Ile	=	=	=
+4085265	C	CA	ins_transl_except_before_1	b3894		frameshift_variant	c.557dupT	p.Met186fs	557/3051	557/3051	186/1016	=	=	=	=	=	=
+4085266	A	AGGCGAC	ins_transl_except_before_6	b3894	transl_except	conservative_inframe_insertion	c.556_557insGTCGCC	p.Met186delinsSerArgLeu	556/3051	556/3051	186/1016	disruptive_inframe_insertion	=	=	=	=	=
+4085291	GCGTTAA	G	del_transl_except_before_6	b3894		conservative_inframe_deletion	c.526_531delTTAACG	p.Leu176_Thr177del	531/3051	526/3051	176/1016	=	=	=	=	=	=
+4085295	TA	T	del_transl_except_before_1	b3894	transl_except	frameshift_variant	c.527delT	p.Leu176fs	527/3051	527/3051	176/1016	frameshift_variant&stop_gained	=	=	=	=	=
+4159388	TTTT	GGTA	mnp_over_stop_minus	b3961	mnp_stop_p	stop_gained	c.899_902delTTTTinsGGTA	p.ValLeu300*	899/918	899/918	300/305	=	=	p.ValLeu300Gly*	=	=	=
+4159399	GCGGTTTAAA	G	del_over_stop_plus	b3962	protein_3prime	disruptive_inframe_deletion	c.1383_1391delTTTAAACCG	p.Leu462_Arg464del	1391/1401	1383/1401	461/466	=	=	p.Asn463_Leu465del	=	=	=
+4180557	TA	T	del_start_codon_plus	intergenic	placement_intergenic	intergenic_region	n.4180558delA					=	n.4180560delA	=	=	=	=
+4190323	TAACAAAAC	T	del_over_edge_ncRNA	b3989	splice_region	frameshift_variant&stop_lost&splice_region_variant	c.539_*6delAACAAAAC	p.Ter180fs	539/540	539/540	180/179	frameshift_variant&stop_lost	=	=	=	=	=
+4220328	TTTG	T	del_overlap_opposite_strand	b4017	protein_3prime	disruptive_inframe_deletion	c.2157_2159delCAA	p.Lys720del	2159/2187	2157/2187	719/728	=	=	p.Lys721del	=	=	=
+4236897	A	ATAG	ins_start_codon_plus	b4027	splice_region+protein_unchanged	disruptive_inframe_insertion&splice_region_variant	c.637_638insAGT	p.Ter213dup	638/639	638/639	213/212	stop_retained_variant	=		=	=	=
+4293163	A	AC	ins_overlap_same_strand	b4074	frameshift_stop_gained	frameshift_variant	c.1652_1653insC	p.Glu552fs	1653/1659	1653/1659	551/552	frameshift_variant&stop_gained	=	=	=	=	=
+4298918	T	TAAC	ins_transl_except_after_3	b4079	transl_except	stop_gained&conservative_inframe_insertion	c.448_449insGTT	p.Gln150delinsArgTer	448/2148	448/2148	150/715	stop_gained&disruptive_inframe_insertion	=	=	=	=	=
+4322978	C	A	snp_pseudo_cds	b4583	pseudo_cds	missense_variant	c.304G>T	p.Val102Phe	304/839	304/839	102/278	non_coding_transcript_variant	n.304G>T		=	=	
+4322979	C	A	snp_pseudo_cds	b4583	pseudo_cds	synonymous_variant	c.303G>T	p.Val101Val	303/839	303/839	101/278	non_coding_transcript_variant	n.303G>T		=	=	
+4322982	C	CCAT	ins_pseudo_cds	b4583	pseudo_cds	disruptive_inframe_insertion	c.299_300insATG	p.Ala100_Val101insTrp	299/839	299/839	100/278	non_coding_transcript_variant	n.299_300insATG		300/839	300/839	
+4322985	CAG	C	del_pseudo_cds	b4583	pseudo_cds	frameshift_variant	c.295_296delCT	p.Leu99fs	296/839	295/839	99/278	non_coding_transcript_variant	n.295_296delCT		295/839	=	
+4329361	T	TGCTA	ins_start_codon_plus	b4109	splice_region+stop_lost_by_position	frameshift_variant&splice_region_variant	c.2228_2229insCTAG	p.Ter743fs	2229/2229	2229/2229	743/742	frameshift_variant&stop_lost	=	=	=	=	=
+4392147	TAA	T	del_stop_codon_plus	b4162	moved_past_end	frameshift_variant	c.534_535delAA	p.Ile179fs	534/546	534/546	178/181	-	-	-	-	-	-
+4394066	A	AGCT	ins_overlap_opposite_strand	b4166	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insAGC	p.Met1delinsLysLeu	1/1140	1/1140	1/379	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+4394066	A	AGCT	ins_overlap_opposite_strand	b4167	start_codon_p	start_lost&disruptive_inframe_insertion	c.1_2insGCT	p.Met1delinsSerLeu	2/1548	2/1548	1/515	=	=	p.Met1?	=	=	=
+4428093	TAAAACTGCC	T	del_cds_9_minus_codon1	b4205	pseudo_gene_row	-	-	-	-	-	-	non_coding_transcript_variant	n.401_*7delAAAACTGCC				
+4454613	AC	A	del_stop_codon_minus	b4232	stop_lost_by_position	frameshift_variant	c.996delG	p.Ter333fs	996/999	996/999	332/332	frameshift_variant&stop_lost	=	=	=	=	=
+4577957	A	ACGG	ins_overlap_same_strand	b4345	minus_insertion_codon_position+start_codon_p	start_lost&conservative_inframe_insertion	c.1_2insCCG		1/1047	1/1047	1/348	start_lost&disruptive_inframe_insertion	=	p.Met1?	=	=	=
+4577957	A	ACGG	ins_overlap_same_strand	b4346	shared_locus_tag	conservative_inframe_insertion&splice_region_variant	c.1380_*1insCCG		1380/1380	1380/1380	460/459	-	-	-	-	-	-
+4577957	AC	A	del_overlap_same_strand	b4346	shared_locus_tag	frameshift_variant&stop_lost&splice_region_variant	c.1380delG	p.Ter460fs	1380/1380	1380/1380	460/459	frameshift_variant&stop_lost	c.897delG	p.Ter299fs	897/897	897/897	299/298
+4577958	C	T	snp_start_other_to_atg	b4346	shared_locus_tag	splice_region_variant&stop_retained_variant	c.1380G>A	p.Ter460Ter	1380/1380	1380/1380	460/459	stop_retained_variant	c.897G>A	p.Ter299Ter	897/897	897/897	299/298
+4578541	G	GCTTGCT	ins_cds_dup_6_minus	b4346	shared_locus_tag	conservative_inframe_insertion	c.791_796dupAGCAAG	p.Gln265_Ala266insGluGln	796/1380	796/1380	266/459	disruptive_inframe_insertion	c.308_313dupAGCAAG	p.Gln104_Ala105insGluGln	313/897	313/897	105/298
+4578584	A	AGCCGAC	ins_cds_dup_after_6_minus	b4346	shared_locus_tag	conservative_inframe_insertion	c.748_753dupGTCGGC	p.Gly251_Phe252insValGly	753/1380	753/1380	251/459	=	c.265_270dupGTCGGC	p.Val89_Gly90dup	270/897	270/897	90/298
+4579831	TGTCAGTCA	T	del_over_edge_ncRNA	b4347	start_codon_p	frameshift_variant&start_lost	c.2_9delTGACTGAC	p.Met1fs	9/342	2/342	1/113	=	=	p.Met1?	=	=	=
+4579834	C	CA	ins_overlap_opposite_strand	b4347	frameshift_stop_gained	frameshift_variant	c.6dupT	p.Asp3fs	6/342	6/342	2/113	frameshift_variant&stop_gained	=	=	=	=	=
+4620538	TCGC	GCGT	mnp_across_codons_long_plus	b4383	mnp_synonymous_p	synonymous_variant	c.936_939delTCGCinsGCGT	p.314	936/1224	936/1224	312/407	=	=	p.ArgArg312ArgArg	=	=	=
+4623371	A	AGGT	ins_cds_3_minus_codon1	b4386	protein_dup	disruptive_inframe_insertion	c.746_747insACC	p.Ala249_Pro250insPro	746/1017	746/1017	249/338	=	=	p.Pro250dup	=	=	=
+4641430	GAA	G	del_origin	b4403	frameshift_stop_gained	frameshift_variant	c.492_493delAA	p.Ser165fs	492/687	492/687	164/228	frameshift_variant&stop_gained	=	=	=	=	=
+4641591	GTTT	G	del_origin	b4403	protein_3prime	disruptive_inframe_deletion	c.651_653delTTT	p.Leu218del	651/687	651/687	217/228	=	=	p.Leu219del	=	=	=

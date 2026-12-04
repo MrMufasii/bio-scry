@@ -18,6 +18,7 @@ import {
   annotationFromGenbank, annotationFromGff, annotate, annotateTab, annotateVcf, effectCounts, trimVariant,
   proteinOf, transcript,
 } from "../variant-effects.js";
+import { FIELDS, FIXTURE_COLUMNS, ourRows } from "./snpeff-rows.mjs";
 
 let passed = 0;
 const test = (name, fn) => {
@@ -192,7 +193,8 @@ test("MNPs", () => {
 test("insertions and deletions on the plus strand (geneA)", () => {
   // delete one A of AAA (c.10-12): written at its last position; ATG GCT CTG AAG AAC AGT TTG GCT AA
   const [fs] = eff(del(19, 1), "frameshift_variant c.12delA p.Glu5fs");
-  assert.deepEqual([fs.ntPos, fs.aaPos, fs.impact], ["12/27", "5/8", "HIGH"]);
+  // AA_POS is the codon of the deleted base (c.12, codon 4), as snpEff counts; the first amino acid that changes is Glu5
+  assert.deepEqual([fs.ntPos, fs.aaPos, fs.impact], ["12/27", "4/8", "HIGH"]);
   eff(ins(13, "A"), "frameshift_variant c.3_4insA p.Ala2fs"); // ATG AGC TCT ...
   eff(ins(19, "A"), "frameshift_variant c.12dupA p.Glu5fs"); // one more A in AAA: ... AAA AGA ACA
   eff(del(22, 3), "conservative_inframe_deletion c.13_15delGAA p.Glu5del");
@@ -203,10 +205,11 @@ test("insertions and deletions on the plus strand (geneA)", () => {
   eff(ins(16, "GCT"), "conservative_inframe_insertion c.4_6dupGCT p.Ala2dup");
   // GC|TAG|T CTG = GCT AGT CTG: Ala stays, Ser is added; as an insertion of AGT one base on
   eff(ins(15, "TAG"), "conservative_inframe_insertion c.6_7insAGT p.Ala2_Leu3insSer");
-  // GCT|TAA|CTG: a stop codon after Ala
-  eff(ins(16, "TAA"), "stop_gained&disruptive_inframe_insertion c.6_7insTAA p.Leu3*");
-  // GC[A CGT]T -> GCA CGT T..: in frame, Ala stays, Arg added before Leu... written from the protein
-  eff(ins(15, "ACG"), "conservative_inframe_insertion c.5_6insACG p.Ala2_Leu3insArg");
+  // GCT|TAA|CTG: a stop codon after Ala, between two codons (conservative is about the place, see below)
+  eff(ins(16, "TAA"), "stop_gained&conservative_inframe_insertion c.6_7insTAA p.Leu3*");
+  // GC|ACG|T -> GCA CGT: Ala stays and Arg is added, but the insertion is inside a codon: disruptive,
+  // which the Sequence Ontology defines by the place (SO:0001824), as snpEff does
+  eff(ins(15, "ACG"), "disruptive_inframe_insertion c.5_6insACG p.Ala2_Leu3insArg");
   // a complex change of 4 bases to 1: ATG [GCT C]TG -> ATG TTG: Ala is gone, Leu stays Leu
   eff({ chrom: "chr1", pos: 14, ref: "GCTC", alt: "T" }, "conservative_inframe_deletion c.4_7delGCTCinsT p.Ala2del");
   // and 4 to 1 with a change: ATG [GCT C]TG -> ATG ATG: Ala Leu -> Met
@@ -266,20 +269,24 @@ test("between genes and over their edges", () => {
   // on the circular sequence the nearest gene is found across the origin
   assert.equal(eff(snp(15, "C", "A", "circ"))[0].nearby, "9 bp downstream of geneO (T_0006); 10 bp upstream of geneO (T_0006)");
   // and across it: chr1 is linear (nothing before geneA), a circular one has a gene on both sides
-  // deletion of 9-12 (TAAT, after the T at 8) = deletion of 8-11 (TTAA), as its alleles are read here:
-  // three bases before geneA and its A
-  const [s] = eff(del(8, 4), "start_lost c.-3_1delTTAA p.Met1?");
-  assert.equal(s.gene, "geneA");
+  // deletion of 9-12 (TAAT, after the T at 8), which is also the deletion of 8-11 (TTAA): HGVS names the
+  // last of the two, c.-2_2; two bases of the start codon go, which shifts the frame
+  const [s] = eff(del(8, 4), "frameshift_variant&start_lost c.-2_2delTAAT p.Met1?");
+  assert.deepEqual([s.gene, s.ntPos, s.cdsPos, s.aaPos], ["geneA", "", "1/27", "1/8"]);
   // deletion of 46-67: all of geneB (on the minus strand)
-  eff(del(45, 22), "transcript_ablation c.-2_*2delCCATGAAACGTGATTGGTAAGG");
+  eff(del(45, 22), "transcript_ablation c.-2_*2delCCATGAAACGTGATTGGTAAGG p.0?");
   // deletion of 30-67: the end of geneA and all of geneB: a row for each
   const two = eff(del(29, 38));
-  assert.deepEqual(two.map((r) => `${r.gene}:${r.effects.join("&")}`), ["geneB:transcript_ablation", "geneA:stop_lost"]);
-  assert.match(two[1].effect, /^stop_lost c\.20_\*30del/);
-  // an insertion right after the last base of a gene is outside it
-  assert.equal(eff(ins(37, "C"))[0].effect, "intergenic_region n.37_38insC");
-  // one more A after TAA reads as an A added inside the stop codon: TAA A, still a stop
-  eff(ins(37, "A"), "stop_retained_variant c.27dupA");
+  // geneA keeps c.1-19, ATG GCT CTG AAA GAA CAG T, and reads on in GGCC...: Phe7 (TTT) becomes Trp (TGG);
+  // 8 coding bases are gone, so the frame shifts
+  assert.deepEqual(two.map((r) => `${r.gene}:${r.effects.join("&")}`), ["geneB:transcript_ablation", "geneA:frameshift_variant&stop_lost"]);
+  assert.match(two[1].effect, /^frameshift_variant&stop_lost c\.20_\*30del\S+ p\.Phe7fs$/);
+  // an insertion right after the last base of a gene is outside it; 38-39 are CC, so one more C is a dup of the last
+  const [after] = eff(ins(37, "C"), "intergenic_region n.39dupC");
+  assert.equal(after.nearby, "1 bp downstream of geneA (T_0001); 11 bp downstream of geneB (T_0002)");
+  // one more A after TAA: the gene is as it was, the A comes after it
+  const [dupA] = eff(ins(37, "A"), "intergenic_region n.37dupA");
+  assert.deepEqual([dupA.gene, dupA.nearby], ["geneA-geneB", "1 bp downstream of geneA (T_0001); 11 bp downstream of geneB (T_0002)"]);
 });
 
 test("Snippy's table and the VCF", () => {
@@ -304,6 +311,93 @@ test("Snippy's table and the VCF", () => {
   assert.equal(out[2], "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts");
   assert.equal(out[3].split("\t")[7], "DP=30;ANN=T|missense_variant|MODERATE|geneA|T_0001|transcript|T_0001|protein_coding|1/1|c.5C>T|p.Ala2Val|5/27|5/27|2/8||");
   assert.equal(out[4].split("\t")[7], "ANN=C|intergenic_region|MODIFIER|geneA-geneB|T_0001-T_0002|intergenic_region|T_0001-T_0002|||n.42T>C|||||5|");
+});
+
+// The cases below were first found as differences from snpEff 4.3t and 5.2 on E. coli MG1655
+// (tools/snippy/long/snpeff/compare.mjs) and are worked out here by hand on the made-up genes.
+//   geneA: c.N is position N + 10; codons 1 ATG, 2 GCT, 3 CTG, 4 AAA, 5 GAA, 6 CAG, 7 TTT, 8 GGC, 9 TAA; then CCGGTTAACC
+//   geneB: c.N is position 66 - N; codons 1 ATG, 2 AAA, 3 CGT, 4 GAT, 5 TGG, 6 TAA
+const pos3 = (r) => [r.ntPos, r.cdsPos, r.aaPos];
+test("NT_POS and AA_POS as snpEff counts them", () => {
+  // the stop codon is codon 9 of a protein of 8: not clamped to 8/8
+  assert.deepEqual(pos3(eff(snp(35, "T", "C"))[0]), ["25/27", "25/27", "9/8"]);
+  assert.deepEqual(pos3(eff(snp(48, "T", "C"))[0]), ["18/18", "18/18", "6/5"]);
+  // an insertion on the plus strand: the base after it (c.12dupA is between c.12 and c.13)
+  assert.deepEqual(pos3(eff(ins(19, "A"), "frameshift_variant c.12dupA p.Glu5fs")[0]), ["13/27", "13/27", "5/8"]);
+  // minus strand. A deletion of 57-59 (c.9, c.8, c.7): NT_POS (snpEff's cDNA.pos) is that of the first
+  // base on the forward strand, 57 = c.9; CDS.pos and the codon are those of the first base in the gene, c.7
+  assert.deepEqual(pos3(eff(del(56, 3), "conservative_inframe_deletion c.7_9delCGT p.Arg3del")[0]), ["9/18", "7/18", "3/5"]);
+  // an MNP at 59-60 (c.7, c.6)
+  assert.deepEqual(pos3(eff(snp(59, "GT", "TG"))[0]), ["7/18", "6/18", "2/5"]);
+  // an insertion between 59 and 60 (c.7 and c.6): the base before it in the gene
+  assert.deepEqual(pos3(eff(ins(59, "CCC"), "conservative_inframe_insertion c.6_7insGGG p.Lys2_Arg3insGly")[0]), ["6/18", "6/18", "2/5"]);
+  // a deletion over the 5' end: no NT_POS when its first base on the forward strand is outside the gene (geneA),
+  // one when it is inside (geneB: 63-67 deleted, 63 = c.3; CC before the gene and ATG, three coding bases)
+  assert.deepEqual(pos3(eff(del(62, 5), "start_lost&conservative_inframe_deletion c.-2_3delCCATG p.Met1?")[0]), ["3/18", "1/18", "1/5"]);
+  // the ANN field has both: cDNA.pos and CDS.pos
+  const vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + `chr1\t56\t.\t${CHR1.slice(55, 59)}\t${CHR1[55]}\t99\t.\t.\n`;
+  assert.equal(annotateVcf(vcf, gb).split("\n")[3].split("\t")[7].split("|").slice(9, 14).join("|"), "c.7_9delCGT|p.Arg3del|9/18|7/18|3/5");
+});
+
+test("conservative and disruptive by place, after moving to the 3' end", () => {
+  // CTG removed, codon 3 exactly; and TGA of CTG AAA, inside two codons
+  eff(del(16, 3), "conservative_inframe_deletion c.7_9delCTG p.Leu3del");
+  eff(del(17, 3), "disruptive_inframe_deletion c.8_10delTGA p.Leu3_Lys4delinsGln");
+  // AGA of AAA GAA removed (c.12-14) is the same as GAA removed (c.13-15): the last place is the one that counts
+  eff(del(21, 3), "conservative_inframe_deletion c.13_15delGAA p.Glu5del");
+  // geneB: GGG after c.7 (C|GT) is the same as after c.8 (CG|T): CGG GGT, Arg stays, Gly added, inside codon 3
+  eff(ins(58, "CCC"), "disruptive_inframe_insertion c.8_9insGGG p.Arg3_Asp4insGly");
+  // C|TAA|TG = CTA ATG: no stop; written as AAT after c.8, Leu stays (CTA), Met added
+  eff(ins(17, "TAA"), "disruptive_inframe_insertion c.8_9insAAT p.Leu3_Lys4insMet");
+});
+
+test("stop codons: gained by an insertion, lost, kept", () => {
+  // GCT|GGG TAA|CTG: Gly and a stop after Ala2; what follows the stop is not written
+  eff(ins(16, "GGGTAA"), "stop_gained&conservative_inframe_insertion c.6_7insGGGTAA p.Ala2_Leu3insGlyTer");
+  // GG|CTA|C TAA = GGC TAC TAA: Tyr before the stop, which stays; CTA is a copy of c.24-26
+  const [y] = eff(ins(33, "CTA"), "disruptive_inframe_insertion c.24_26dupCTA p.Gly8_Ter9insTyr");
+  assert.deepEqual(pos3(y), ["27/27", "27/27", "9/8"]);
+  // GGC|GGG|TAA: one more Gly
+  eff(ins(34, "GGG"), "conservative_inframe_insertion c.24_25insGGG p.Gly8dup");
+  // TAA removed: the protein runs on into CCG GTT AAC ... (no stop before the end of chr1)
+  eff(del(34, 3), "stop_lost&conservative_inframe_deletion c.25_27delTAA p.Ter9del");
+  // the last A removed: TAC, Tyr; inserted C in TA|A: TAC as well
+  eff(del(36, 1), "frameshift_variant&stop_lost c.27delA p.Ter9fs");
+  eff(ins(36, "C"), "frameshift_variant&stop_lost c.26_27insC p.Ter9fs");
+  // A and the CC after the gene removed (37-39): TA and the G that follows are TAG, the protein is as it was
+  const [k] = eff(del(36, 3), "stop_retained_variant c.27_*2delACC");
+  assert.deepEqual(pos3(k), ["27/27", "27/27", "9/8"]);
+  // geneB, 47-49 removed (the C after the gene and c.18, c.17): T of TAA, then TT from the other strand of 45-46: Phe
+  const [m] = eff(del(46, 3), "frameshift_variant&stop_lost c.17_*1delAAG p.Ter6fs");
+  assert.deepEqual(pos3(m), ["", "17/18", "6/5"]);
+});
+
+test("changes that are the same as one after the gene", () => {
+  // GGC|TAA|TAA: the gene and its stop are as they were, a TAA more follows: written after the gene (HGVS 3' rule)
+  const [t] = eff(ins(34, "TAA"), "intergenic_region n.35_37dupTAA");
+  assert.deepEqual([t.ftype, t.gene, t.nearby], ["intergenic", "geneA-geneB", "1 bp downstream of geneA (T_0001); 11 bp downstream of geneB (T_0002)"]);
+  // geneB ends at 48 on the minus strand (TT at 48-49 are the AA of its TAA): a T more is an A more after the stop
+  eff(ins(47, "T"), "intergenic_region n.49dupT");
+  // between genes: one of the two T at 42-43 doubled, one of the two G at 40-41 removed or doubled
+  eff(ins(42, "T"), "intergenic_region n.43dupT");
+  eff(ins(40, "G"), "intergenic_region n.41dupG");
+  eff(del(39, 1), "intergenic_region n.41delG");
+});
+
+test("the start codon and whole genes", () => {
+  // ATG removed: the gene begins with GCT
+  eff(del(10, 3), "start_lost&conservative_inframe_deletion c.1_3delATG p.Met1?");
+  // A|TGT|TG = ATG TTG: the start codon stays, Leu is added after it
+  eff(ins(11, "TGT"), "conservative_inframe_insertion c.3_4insTTG p.Met1_Ala2insLeu");
+  // ATG G -> GTG A: another start codon of table 11, and GCT -> ACT; what comes of it is not known
+  eff(snp(11, "ATGG", "GTGA"), "initiator_codon_variant c.1_4delATGGinsGTGA p.Met1?");
+  eff(snp(11, "ATG", "TTA"), "start_lost c.1_3delATGinsTTA p.Met1?"); // TTA is not a start codon
+  // GTG before ATG: the gene's own bases are as they were
+  eff(ins(10, "GTG"), "intergenic_region n.10_11insGTG");
+  // geneA deleted exactly, and with two bases on each side: no protein
+  const [w] = eff(del(10, 27), "transcript_ablation c.1_27delATGGCTCTGAAAGAACAGTTTGGCTAA p.0?");
+  assert.deepEqual(pos3(w), ["1/27", "", ""]);
+  eff(del(8, 31), "transcript_ablation c.-2_*2delTAATGGCTCTGAAAGAACAGTTTGGCTAACC p.0?");
 });
 
 // --- real annotations (when they are in the build cache) -------------------------------------
@@ -366,6 +460,34 @@ if (existsSync(NCBI)) {
     r = annotate(ann, { chrom: "NC_000913", pos: pseudo.start + 5, ref: ann.sequences.get("NC_000913")[pseudo.start + 4], alt: "N" })
       .find((x) => x.locusTag === pseudo.locusTag);
     assert.equal(r.effects[0], "non_coding_transcript_variant");
+  });
+  // snpEff's own answers, kept from a run of tools/snippy/long/snpeff/compare.mjs --fixture (snpEff 4.3t,
+  // database and options as Snippy 4.6.0 has them): a few rows of every kind of variant. Rows without a
+  // class must equal snpEff's in every field; the others must still differ in the way that was looked at
+  // and written down (the classes are explained in compare.mjs), so a change here shows up either way.
+  const FIXTURE = new URL("fixtures/snpeff-mg1655.tsv", import.meta.url);
+  test("NCBI RefSeq MG1655: snpEff's rows (fixtures/snpeff-mg1655.tsv)", () => {
+    const lines = readFileSync(FIXTURE, "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+    assert.deepEqual(lines[0].split("\t"), FIXTURE_COLUMNS);
+    let same = 0;
+    let classed = 0;
+    const bad = [];
+    const cache = new Map();
+    for (const line of lines.slice(1)) {
+      const c = line.split("\t");
+      const [pos, ref, alt, , gene, cls] = c;
+      const theirs = c.slice(6, 6 + FIELDS.length);
+      const stored = c.slice(6 + FIELDS.length).map((x, k) => (x === "=" ? theirs[k] : x));
+      const id = `${pos} ${ref} ${alt}`;
+      if (!cache.has(id)) cache.set(id, ourRows(ann, "NC_000913", Number(pos), ref, alt));
+      const mine = cache.get(id).filter((r) => r.key === gene).map((r) => FIELDS.map((f) => r[f]).join("\t"));
+      const absent = stored.every((x) => x === "-");
+      if (!cls) { assert.equal(theirs.join("\t"), stored.join("\t"), id); same++; } else classed++;
+      if (absent ? mine.length : !mine.includes(stored.join("\t"))) bad.push(`${id} ${gene}: ${mine.join(" ; ") || "(no row)"}, kept: ${stored.join("\t")}`);
+    }
+    console.log(`  snpEff 4.3t: ${same} kept rows the same in every field, ${classed} with a known difference`);
+    assert.deepEqual(bad, []);
+    assert.ok(same > 200 && classed > 400);
   });
   test("genbankToFastaGff is unchanged by parseGenbank", () => {
     const { fasta, gff } = genbankToFastaGff(text);
