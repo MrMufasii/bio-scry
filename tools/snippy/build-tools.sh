@@ -131,6 +131,12 @@ compile_objs() { # outdir srcroot flags... -- files (relative to srcroot); paral
     local out="$1" root="$2"; shift 2
     local flags=(); while [ "$1" != "--" ]; do flags+=("$1"); shift; done; shift
     mkdir -p "$out"
+    # objects only track their own source file: start over when a header changed
+    # (a patch, e.g. freebayes-01-double.patch, changes struct layouts)
+    if [ ! -f "$out/.stamp" ] || [ -n "$(find "$root" -name '*.h*' -newer "$out/.stamp" | head -1)" ]; then
+        rm -f "$out"/*.o
+    fi
+    touch "$out/.stamp"
     local pids=() n=0
     for f in "$@"; do
         local o="$out/$(echo "$f" | tr '/' '_').o"

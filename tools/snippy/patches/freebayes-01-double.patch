@@ -1,0 +1,2291 @@
+freebayes computes its likelihoods in `long double`. On arm64 (the native reference)
+that is the same type as double, but WebAssembly's long double is a 128-bit IEEE quad
+emulated in software: about 2x slower overall, and the QUAL of low-probability
+reference calls differed from native in the last digits (snps.raw.vcf). Use double,
+which is what long double already is on arm64 (and lgamma for lgammal); no change
+there. (x86-64 Linux, whose long double is 80-bit, would change: not a target here.)
+--- a/src/Allele.cpp
++++ b/src/Allele.cpp
+@@ -52,7 +52,7 @@
+ }
+ 
+ // quality of subsequence of allele
+-const long double Allele::lnsubquality(int startpos, int len) const {
++const double Allele::lnsubquality(int startpos, int len) const {
+     return phred2ln(subquality(startpos, len));
+ }
+ 
+@@ -126,7 +126,7 @@
+     return sum * (l / L);
+ }
+ 
+-const long double Allele::lnsubquality(const Allele& a) const {
++const double Allele::lnsubquality(const Allele& a) const {
+     return phred2ln(subquality(a));
+ }
+ 
+@@ -186,7 +186,7 @@
+     return 0;
+ }
+ 
+-const long double Allele::lncurrentQuality(void) const {
++const double Allele::lncurrentQuality(void) const {
+     return phred2ln(currentQuality());
+ }
+ 
+--- a/src/Allele.h
++++ b/src/Allele.h
+@@ -122,11 +122,11 @@
+     string readGroupID;     // read group membership
+     string readID;          // id of the read which the allele is drawn from
+     vector<short> baseQualities;
+-    long double quality;          // base quality score associated with this allele, updated every position in the case of reference alleles
+-    long double lnquality;  // log version of above
++    double quality;          // base quality score associated with this allele, updated every position in the case of reference alleles
++    double lnquality;  // log version of above
+     string currentBase;       // current base, meant to be updated every position
+     short mapQuality;       // map quality for the originating read
+-    long double lnmapQuality;       // map quality for the originating read
++    double lnmapQuality;       // map quality for the originating read
+     double readMismatchRate; // per-base mismatch rate for the read
+     double readIndelRate;  // only considering gaps
+     double readSNPRate;    // only considering snps/mnps
+@@ -156,7 +156,7 @@
+            string& readgroupid,
+            string& sqtech,
+            bool strnd, 
+-           long double qual,
++           double qual,
+            string qstr, 
+            short mapqual,
+            bool ispair,
+@@ -247,11 +247,11 @@
+     bool isNull(void) const; // true if type == ALLELE_NULL
+     int referenceOffset(void) const;
+     const short currentQuality(void) const;  // for getting the quality of a given position in multi-bp alleles
+-    const long double lncurrentQuality(void) const;
++    const double lncurrentQuality(void) const;
+     const int subquality(int startpos, int len) const;
+-    const long double lnsubquality(int startpos, int len) const;
++    const double lnsubquality(int startpos, int len) const;
+     const int subquality(const Allele &a) const;
+-    const long double lnsubquality(const Allele &a) const;
++    const double lnsubquality(const Allele &a) const;
+     //const int basesLeft(void) const; // returns the bases left within the read of the current position within the allele
+     //const int basesRight(void) const; // returns the bases right within the read of the current position within the allele
+     bool sameSample(Allele &other);  // if the other allele has the same sample as this one
+--- a/src/AlleleParser.cpp
++++ b/src/AlleleParser.cpp
+@@ -1179,7 +1179,7 @@
+                                 string& sampleName,
+                                 BAMALIGN& alignment,
+                                 string& sequencingTech,
+-                                long double qual,
++                                double qual,
+                                 string& qualstr
+     ) {
+ 
+@@ -1313,7 +1313,7 @@
+                   ra.readgroup,
+                   sequencingTech,
+                   !alignment.ISREVERSESTRAND,
+-                  max(qual, (long double) 0), // ensure qual is at least 0
++                  max(qual, (double) 0), // ensure qual is at least 0
+                   qualstr,
+                   alignment.MAPPINGQUALITY,
+                   alignment.ISPAIRED,
+@@ -1446,7 +1446,7 @@
+                 }
+ 
+                 // convert base quality value into short int
+-                long double qual = qualityChar2LongDouble(rQual.at(rp));
++                double qual = qualityChar2LongDouble(rQual.at(rp));
+ 
+                 // get reference allele
+                 string sb;
+@@ -1509,7 +1509,7 @@
+                     string readSequence = rDna.substr(rp - length, length);
+                     string qualstr = rQual.substr(rp - length, length);
+                     for (int j = 0; j < length; ++j) {
+-                        long double lqual = qualityChar2LongDouble(qualstr.at(j));
++                        double lqual = qualityChar2LongDouble(qualstr.at(j));
+                         string qualp = qualstr.substr(j, 1);
+                         string rs = readSequence.substr(j, 1);
+                         if (allATGC(rs)) {
+@@ -1561,7 +1561,7 @@
+                 string readSequence = rDna.substr(rp - length, length);
+                 string qualstr = rQual.substr(rp - length, length);
+                 for (int j = 0; j < length; ++j) {
+-                    long double lqual = qualityChar2LongDouble(qualstr.at(j));
++                    double lqual = qualityChar2LongDouble(qualstr.at(j));
+                     string qualp = qualstr.substr(j, 1);
+                     string rs = readSequence.substr(j, 1);
+                     if (allATGC(rs)) {
+@@ -1655,7 +1655,7 @@
+ 
+             string qualstr = rQual.substr(spanstart, L);
+ 
+-            long double qual;
++            double qual;
+             if (parameters.useMinIndelQuality) {
+                 qual = minQuality(qualstr);
+                 //qual = averageQuality(qualstr);
+@@ -1668,8 +1668,8 @@
+                 // the quality string X a scaling constant derived from the ratio
+                 // between the length of the quality string and the length of the
+                 // allele
+-                //qual += ln2phred(log((long double) l / (long double) L));
+-                qual += ln2phred(log((long double) L / (long double) l));
++                //qual += ln2phred(log((double) l / (double) L));
++                qual += ln2phred(log((double) L / (double) l));
+                 qual /= harmonicSum(l);
+             }
+ 
+@@ -1731,7 +1731,7 @@
+ 
+             string qualstr = rQual.substr(spanstart, L);
+ 
+-            long double qual;
++            double qual;
+             if (parameters.useMinIndelQuality) {
+                 qual = minQuality(qualstr);
+                 //qual = averageQuality(qualstr); // does not work as well as the min
+@@ -1744,8 +1744,8 @@
+                 // the quality string X a scaling constant derived from the ratio
+                 // between the length of the quality string and the length of the
+                 // allele
+-                //qual += ln2phred(log((long double) l / (long double) L));
+-                qual += ln2phred(log((long double) L / (long double) l));
++                //qual += ln2phred(log((double) l / (double) L));
++                qual += ln2phred(log((double) L / (double) l));
+                 qual /= harmonicSum(l);
+             }
+ 
+@@ -2481,7 +2481,7 @@
+     // check if there are any genotype likelihoods at the current position
+     if (inputGenotypeLikelihoods.find(currentPosition) != inputGenotypeLikelihoods.end()) {
+ 
+-        map<string, map<string, long double> >& inputLikelihoodsBySample = inputGenotypeLikelihoods[currentPosition];
++        map<string, map<string, double> >& inputLikelihoodsBySample = inputGenotypeLikelihoods[currentPosition];
+ 
+         vector<Genotype*> genotypePtrs;
+         for (map<int, vector<Genotype> >::iterator gp = genotypesByPloidy.begin(); gp != genotypesByPloidy.end(); ++gp) {
+@@ -2491,14 +2491,14 @@
+             }
+         }
+         // if there are, add them to the sample data likelihoods
+-        for (map<string, map<string, long double> >::iterator gls = inputLikelihoodsBySample.begin();
++        for (map<string, map<string, double> >::iterator gls = inputLikelihoodsBySample.begin();
+                 gls != inputLikelihoodsBySample.end(); ++gls) {
+             const string& sampleName = gls->first;
+-            map<string, long double>& likelihoods = gls->second;
+-            map<Genotype*, long double> likelihoodsPtr;
+-            for (map<string, long double>::iterator gl = likelihoods.begin(); gl != likelihoods.end(); ++gl) {
++            map<string, double>& likelihoods = gls->second;
++            map<Genotype*, double> likelihoodsPtr;
++            for (map<string, double>::iterator gl = likelihoods.begin(); gl != likelihoods.end(); ++gl) {
+                 const string& genotype = gl->first;
+-                long double l = gl->second;
++                double l = gl->second;
+                 for (vector<Genotype*>::iterator g = genotypePtrs.begin(); g != genotypePtrs.end(); ++g) {
+                     if (convert(**g) == genotype) {
+                         likelihoodsPtr[*g] = l;
+@@ -2510,7 +2510,7 @@
+             sampleData.name = sampleName;
+             // TODO add null sample object to sampleData
+             // do you need to????
+-            for (map<Genotype*, long double>::iterator p = likelihoodsPtr.begin(); p != likelihoodsPtr.end(); ++p) {
++            for (map<Genotype*, double>::iterator p = likelihoodsPtr.begin(); p != likelihoodsPtr.end(); ++p) {
+                 sampleData.push_back(SampleDataLikelihood(sampleName, nullSample, p->first, p->second, 0));
+             }
+             sortSampleDataLikelihoods(sampleData);
+--- a/src/AlleleParser.h
++++ b/src/AlleleParser.h
+@@ -187,7 +187,7 @@
+                       string& sampleName,
+                       BAMALIGN& alignment,
+                       string& sequencingTech,
+-                      long double qual,
++                      double qual,
+                       string& qualstr);
+ 
+ 
+@@ -201,7 +201,7 @@
+     void getInputVariantsInRegion(string& seq, long start = 0, long end = 0);
+     void getAllInputVariants(void);
+     //  position         sample     genotype  likelihood
+-    map<string, map<long int, map<string, map<string, long double> > > > inputGenotypeLikelihoods; // drawn from input VCF
++    map<string, map<long int, map<string, map<string, double> > > > inputGenotypeLikelihoods; // drawn from input VCF
+     map<string, map<long int, map<Allele, int> > > inputAlleleCounts; // drawn from input VCF
+     Sample* nullSample;
+ 
+--- a/src/Bias.cpp
++++ b/src/Bias.cpp
+@@ -27,14 +27,14 @@
+         } else {
+             last = maxLength;
+         }
+-        long double dbias;
++        double dbias;
+         convert(fields[1], dbias);
+         biases.push_back(dbias);
+     }
+     input.close();
+ }
+ 
+-long double Bias::bias(int length) {
++double Bias::bias(int length) {
+     if (biases.empty()) return 1; // no bias
+     if (length < minLength) {
+         return biases.front();
+--- a/src/Bias.h
++++ b/src/Bias.h
+@@ -15,13 +15,13 @@
+     
+     int minLength;
+     int maxLength;
+-    vector<long double> biases;
++    vector<double> biases;
+ 
+ public:
+ 
+     Bias(void) : minLength(0), maxLength(0) { }
+     void open(string& file);
+-    long double bias(int length);
++    double bias(int length);
+     bool empty(void);
+ 
+ };
+--- a/src/DataLikelihood.cpp
++++ b/src/DataLikelihood.cpp
+@@ -2,7 +2,7 @@
+ #include <vcflib/multichoose.h>
+ #include "Logging.h"
+ 
+-long double
++double
+ probObservedAllelesGivenGenotype(
+         Sample& sample,
+         Genotype& genotype,
+@@ -16,12 +16,12 @@
+     DEBUG2("P(" << genotype << " given" << endl <<  sample);
+ 
+     int observationCount = sample.observationCount();
+-    vector<long double> alleleProbs = genotype.alleleProbabilities(observationBias);
++    vector<double> alleleProbs = genotype.alleleProbabilities(observationBias);
+     vector<int> observationCounts = genotype.alleleObservationCounts(sample);
+     int countOut = 0;
+     double countIn = 0;
+-    long double prodQout = 0;  // the probability that the reads not in the genotype are all wrong
+-    long double prodSample = 0;
++    double prodQout = 0;  // the probability that the reads not in the genotype are all wrong
++    double prodSample = 0;
+     
+     if (parameters.standardGLs) {
+         for (Sample::iterator s = sample.begin(); s != sample.end(); ++s) {
+@@ -69,12 +69,12 @@
+                 }
+                 Allele& obs = **a;
+                 DEBUG2("observation: " << obs);
+-                long double probi = 0;
++                double probi = 0;
+                 ContaminationEstimate& contamination = contaminations.of(obs.readGroupID);
+                 double scale = 1;
+                 // note that this will underflow if we have mapping quality = 0
+                 // we guard against this externally, by ignoring such alignments (quality has to be > MQL0)
+-                long double qual = (1.0 - exp(obs.lnquality)) * (1.0 - exp(obs.lnmapQuality));
++                double qual = (1.0 - exp(obs.lnquality)) * (1.0 - exp(obs.lnmapQuality));
+                 
+                 if (onPartials) {
+                     map<Allele*, set<Allele*> >::iterator r = sample.reversePartials.find(*a);
+@@ -98,7 +98,7 @@
+                 // how does this work?
+                 // each partial obs is recorded as supporting, but with observation probability scaled by the number of possible haplotypes it supports
+                 bool isInGenotype = false;
+-                long double asampl = genotype.alleleSamplingProb(obs);
++                double asampl = genotype.alleleSamplingProb(obs);
+ 
+                 // for each of the unique genotype alleles
+                 for (vector<Allele>::iterator b = genotypeAlleles.begin(); b != genotypeAlleles.end(); ++b) {
+@@ -109,7 +109,7 @@
+                             || (onPartials && sample.observationSupports(*a, &*b)))) {
+                         isInGenotype = true;
+                         // use the matched allele to estimate the asampl
+-                        asampl = max(asampl, (long double)genotype.alleleSamplingProb(allele));
++                        asampl = max(asampl, (double)genotype.alleleSamplingProb(allele));
+                     }
+                 }
+ 
+@@ -159,14 +159,14 @@
+         if (countOut > 1) {
+             prodQout *= (1 + (countOut - 1) * parameters.RDF) / countOut;
+         }
+-        long double probObsGivenGt = prodQout + prodSample;
++        double probObsGivenGt = prodQout + prodSample;
+         return isinf(probObsGivenGt) ? 0 : probObsGivenGt;
+     }
+ 
+ }
+ 
+ 
+-vector<pair<Genotype*, long double> >
++vector<pair<Genotype*, double> >
+ probObservedAllelesGivenGenotypes(
+         Sample& sample,
+         vector<Genotype*>& genotypes,
+@@ -176,7 +176,7 @@
+         map<string, double>& freqs,
+         Parameters& parameters
+     ) {
+-    vector<pair<Genotype*, long double> > results;
++    vector<pair<Genotype*, double> > results;
+     for (vector<Genotype*>::iterator g = genotypes.begin(); g != genotypes.end(); ++g) {
+         Genotype& genotype = **g;
+         results.push_back(
+@@ -246,7 +246,7 @@
+             continue;
+         }
+ 
+-        vector<pair<Genotype*, long double> > probs
++        vector<pair<Genotype*, double> > probs
+             = probObservedAllelesGivenGenotypes(sample,
+                                                 genotypesWithObs,
+                                                 observationBias,
+@@ -255,7 +255,7 @@
+                                                 estimatedAlleleFrequencies,
+                                                 parameters);
+             
+-        for (vector<pair<Genotype*, long double> >::iterator p = probs.begin(); p != probs.end(); ++p) {
++        for (vector<pair<Genotype*, double> >::iterator p = probs.begin(); p != probs.end(); ++p) {
+             DEBUG2(parser->currentSequenceName << "," << (long unsigned int) parser->currentPosition + 1 << ","
+                    << sampleName << ",likelihood," << *(p->first) << "," << p->second);
+         }
+@@ -263,7 +263,7 @@
+         Result& sampleData = results[sampleName];
+         sampleData.name = sampleName;
+         sampleData.observations = &sample;
+-        for (vector<pair<Genotype*, long double> >::iterator p = probs.begin(); p != probs.end(); ++p) {
++        for (vector<pair<Genotype*, double> >::iterator p = probs.begin(); p != probs.end(); ++p) {
+             sampleData.push_back(SampleDataLikelihood(sampleName, &sample, p->first, p->second, 0));
+         }
+ 
+--- a/src/DataLikelihood.h
++++ b/src/DataLikelihood.h
+@@ -22,7 +22,7 @@
+ 
+ using namespace std;
+ 
+-long double
++double
+ probObservedAllelesGivenGenotype(
+         Sample& sample,
+         Genotype& genotype,
+@@ -32,7 +32,7 @@
+         map<string, double>& freqs,
+         Parameters& parameters);
+ 
+-vector<pair<Genotype*, long double> >
++vector<pair<Genotype*, double> >
+ probObservedAllelesGivenGenotypes(
+         Sample& sample,
+         vector<Genotype*>& genotypes,
+--- a/src/Dirichlet.cpp
++++ b/src/Dirichlet.cpp
+@@ -4,17 +4,17 @@
+ #include <iostream>
+ 
+ 
+-long double dirichlet(const vector<long double>& probs, 
++double dirichlet(const vector<double>& probs, 
+         const vector<int>& obs, 
+-        long double s) {
++        double s) {
+ 
+-    vector<long double> alphas;
++    vector<double> alphas;
+     for (vector<int>::const_iterator o = obs.begin(); o != obs.end(); ++o)
+         alphas.push_back(*o + 1 * s);
+ 
+-    vector<long double> obsProbs;
+-    vector<long double>::const_iterator a = alphas.begin();
+-    vector<long double>::const_iterator p = probs.begin();
++    vector<double> obsProbs;
++    vector<double>::const_iterator a = alphas.begin();
++    vector<double>::const_iterator p = probs.begin();
+     for (; p != probs.end() && a != alphas.end(); ++p, ++a) {
+         obsProbs.push_back(pow(*p, *a - 1));
+     }
+@@ -23,10 +23,10 @@
+ 
+ }
+ 
+-long double dirichletMaximumLikelihoodRatio(const vector<long double>& probs,
++double dirichletMaximumLikelihoodRatio(const vector<double>& probs,
+         const vector<int>& obs, 
+-        long double s) {
+-    long double maximizingObs = obs.size() / sum(obs);
++        double s) {
++    double maximizingObs = obs.size() / sum(obs);
+     vector<int> m(obs.size(), maximizingObs);
+     return dirichlet(probs, obs, s) / dirichlet(probs, m, s);
+ }
+@@ -34,17 +34,17 @@
+ 
+ // XXX the logspace versions are broken
+ 
+-long double dirichletln(const vector<long double>& probs, 
++double dirichletln(const vector<double>& probs, 
+         const vector<int>& obs, 
+-        long double s) {
++        double s) {
+ 
+-    vector<long double> alphas;
++    vector<double> alphas;
+     for (vector<int>::const_iterator o = obs.begin(); o != obs.end(); ++o)
+         alphas.push_back(*o + 1 * s);
+ 
+-    vector<long double> obsProbs;
+-    vector<long double>::const_iterator a = alphas.begin();
+-    vector<long double>::const_iterator p = probs.begin();
++    vector<double> obsProbs;
++    vector<double>::const_iterator a = alphas.begin();
++    vector<double>::const_iterator p = probs.begin();
+     for (; p != probs.end() && a != alphas.end(); ++p, ++a) {
+         obsProbs.push_back(powln(log(*p), *a - 1));
+     }
+@@ -53,10 +53,10 @@
+ 
+ }
+ 
+-long double dirichletMaximumLikelihoodRatioln(const vector<long double>& probs,
++double dirichletMaximumLikelihoodRatioln(const vector<double>& probs,
+         const vector<int>& obs, 
+-        long double s) {
+-    long double maximizingObs = (long double) obs.size() / (long double) sum(obs);
++        double s) {
++    double maximizingObs = (double) obs.size() / (double) sum(obs);
+     vector<int> m(obs.size(), maximizingObs);
+     return dirichletln(probs, obs, s) - dirichletln(probs, m, s);
+ }
+--- a/src/Dirichlet.h
++++ b/src/Dirichlet.h
+@@ -5,9 +5,9 @@
+ #include "Utility.h"
+ #include "Sum.h"
+ 
+-long double dirichletMaximumLikelihoodRatio(const vector<long double>& probs, const vector<int>& obs, long double s = (long double) 1.0);
+-long double dirichlet(const vector<long double>& probs, const vector<int>& obs, long double s = (long double) 1.0);
+-long double dirichletMaximumLikelihoodRatioln(const vector<long double>& probs, const vector<int>& obs, long double s = (long double) 1.0);
+-long double dirichletln(const vector<long double>& probs, const vector<int>& obs, long double s = (long double) 1.0);
++double dirichletMaximumLikelihoodRatio(const vector<double>& probs, const vector<int>& obs, double s = (double) 1.0);
++double dirichlet(const vector<double>& probs, const vector<int>& obs, double s = (double) 1.0);
++double dirichletMaximumLikelihoodRatioln(const vector<double>& probs, const vector<int>& obs, double s = (double) 1.0);
++double dirichletln(const vector<double>& probs, const vector<int>& obs, double s = (double) 1.0);
+ 
+ #endif
+--- a/src/Ewens.cpp
++++ b/src/Ewens.cpp
+@@ -1,10 +1,10 @@
+ #include "Ewens.h"
+ 
+ 
+-long double alleleFrequencyProbability(const map<int, int>& alleleFrequencyCounts, long double theta) {
++double alleleFrequencyProbability(const map<int, int>& alleleFrequencyCounts, double theta) {
+ 
+     int M = 0;
+-    long double p = 1;
++    double p = 1;
+ 
+     for (map<int, int>::const_iterator f = alleleFrequencyCounts.begin(); f != alleleFrequencyCounts.end(); ++f) {
+         int frequency = f->first;
+@@ -13,7 +13,7 @@
+         p *= (double) pow((double) theta, (double) count) / ((double) pow((double) frequency, (double) count) * factorial(count));
+     }
+ 
+-    long double thetaH = 1;
++    double thetaH = 1;
+     for (int h = 1; h < M; ++h)
+         thetaH *= theta + h;
+ 
+@@ -23,17 +23,17 @@
+ 
+ AlleleFrequencyProbabilityCache alleleFrequencyProbabilityCache;
+ 
+-long double alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, long double theta) {
++double alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, double theta) {
+     return alleleFrequencyProbabilityCache.alleleFrequencyProbabilityln(alleleFrequencyCounts, theta);
+ }
+ 
+ // Implements Ewens' Sampling Formula, which provides probability of a given
+ // partition of alleles in a sample from a population
+-long double impl_alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, long double theta) {
++double impl_alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, double theta) {
+ 
+     int M = 0; // multiplicity of site
+-    long double p = 0;
+-    long double thetaln = log(theta);
++    double p = 0;
++    double thetaln = log(theta);
+ 
+     for (map<int, int>::const_iterator f = alleleFrequencyCounts.begin(); f != alleleFrequencyCounts.end(); ++f) {
+         int frequency = f->first;
+@@ -42,7 +42,7 @@
+         p += powln(thetaln, count) - (powln(log(frequency), count) + factorialln(count));
+     }
+ 
+-    long double thetaH = 0;
++    double thetaH = 0;
+     for (int h = 1; h < M; ++h)
+         thetaH += log(theta + h);
+ 
+--- a/src/Ewens.h
++++ b/src/Ewens.h
+@@ -9,16 +9,16 @@
+ 
+ // genotype priors
+ 
+-long double alleleFrequencyProbability(const map<int, int>& alleleFrequencyCounts, long double theta);
+-long double alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, long double theta);
+-long double impl_alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, long double theta);
++double alleleFrequencyProbability(const map<int, int>& alleleFrequencyCounts, double theta);
++double alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, double theta);
++double impl_alleleFrequencyProbabilityln(const map<int, int>& alleleFrequencyCounts, double theta);
+ 
+-class AlleleFrequencyProbabilityCache : public map<map<int, int>, long double> {
++class AlleleFrequencyProbabilityCache : public map<map<int, int>, double> {
+ public:
+-    long double alleleFrequencyProbabilityln(const map<int, int>& counts, long double theta) {
+-        map<map<int, int>, long double>::iterator p = find(counts);
++    double alleleFrequencyProbabilityln(const map<int, int>& counts, double theta) {
++        map<map<int, int>, double>::iterator p = find(counts);
+         if (p == end()) {
+-            long double pln = impl_alleleFrequencyProbabilityln(counts, theta);
++            double pln = impl_alleleFrequencyProbabilityln(counts, theta);
+             insert(make_pair(counts, pln));
+             return pln;
+         } else {
+--- a/src/Genotype.cpp
++++ b/src/Genotype.cpp
+@@ -233,24 +233,24 @@
+ }
+ 
+ // the probability of drawing each allele out of the genotype, ordered by allele
+-vector<long double> Genotype::alleleProbabilities(void) {
+-    vector<long double> probs;
++vector<double> Genotype::alleleProbabilities(void) {
++    vector<double> probs;
+     for (vector<GenotypeElement>::const_iterator a = this->begin(); a != this->end(); ++a) {
+-        probs.push_back((long double) a->count / (long double) ploidy);
++        probs.push_back((double) a->count / (double) ploidy);
+     }
+     return probs;
+ }
+ 
+ // the probability of drawing each allele out of the genotype, ordered by allele, adjusted for reference bias
+-vector<long double> Genotype::alleleProbabilities(Bias& observationBias) {
+-    vector<long double> probs;
++vector<double> Genotype::alleleProbabilities(Bias& observationBias) {
++    vector<double> probs;
+     for (vector<GenotypeElement>::const_iterator a = this->begin(); a != this->end(); ++a) {
+-	long double bias = 1;
++	double bias = 1;
+ 	if (!a->allele.isReference()) {
+ 	    int alleleLengthDifference = a->allele.alternateSequence.size() - a->allele.referenceLength;
+ 	    bias = observationBias.bias(alleleLengthDifference);
+ 	}
+-        probs.push_back(((long double) a->count / (long double) ploidy) * bias);
++        probs.push_back(((double) a->count / (double) ploidy) * bias);
+     }
+     normalizeSumToOne(probs);
+     return probs;
+@@ -451,15 +451,15 @@
+     }
+ }
+ 
+-long double GenotypeCombo::alleleFrequency(Allele& allele) {
+-    return alleleCount(allele) / (long double) numberOfAlleles();
++double GenotypeCombo::alleleFrequency(Allele& allele) {
++    return alleleCount(allele) / (double) numberOfAlleles();
+ }
+ 
+-long double GenotypeCombo::alleleFrequency(const string& allele) {
+-    return alleleCount(allele) / (long double) numberOfAlleles();
++double GenotypeCombo::alleleFrequency(const string& allele) {
++    return alleleCount(allele) / (double) numberOfAlleles();
+ }
+ 
+-long double GenotypeCombo::genotypeFrequency(Genotype* genotype) {
++double GenotypeCombo::genotypeFrequency(Genotype* genotype) {
+     map<Genotype*, int>::iterator g = genotypeCounts.find(genotype);
+     if (g == genotypeCounts.end()) {
+         return 0;
+@@ -671,9 +671,9 @@
+     return copies;
+ }
+ 
+-vector<long double> GenotypeCombo::alleleProbs(void) {
+-    vector<long double> probs;
+-    long double copies = ploidy();
++vector<double> GenotypeCombo::alleleProbs(void) {
++    vector<double> probs;
++    double copies = ploidy();
+     for (map<string, AlleleCounter>::iterator a = alleleCounters.begin(); a != alleleCounters.end(); ++a) {
+         const AlleleCounter& allele = a->second;
+         probs.push_back(allele.frequency / copies);
+@@ -777,14 +777,14 @@
+ dataLikelihoodMaxGenotypeCombo(
+     GenotypeCombo& combo,
+     SampleDataLikelihoods& sampleDataLikelihoods,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar) {
++    double diffusionPriorScalar) {
+ 
+     for (SampleDataLikelihoods::iterator s = sampleDataLikelihoods.begin();
+             s != sampleDataLikelihoods.end(); ++s) {
+@@ -812,14 +812,14 @@
+     SampleDataLikelihoods& variantSampleDataLikelihoods,
+     SampleDataLikelihoods& invariantSampleDataLikelihoods,
+     map<string, int>& priorACs,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar) {
++    double diffusionPriorScalar) {
+ 
+     // generate the best genotype combination according to data
+     // likelihoods
+@@ -864,14 +864,14 @@
+     SampleDataLikelihoods& sampleDataLikelihoods,
+     Samples& samples,
+     map<string, int>& priorACs,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar,
++    double diffusionPriorScalar,
+     bool keepCombos) {
+ 
+     // make the data likelihood maximum if needed
+@@ -924,7 +924,7 @@
+             // replace genotype with new genotype
+             combo.at(sampleOffset) = &*dl;
+             // find data likelihood difference from ComboKing
+-            long double diff = oldsdl.prob - newsdl.prob;
++            double diff = oldsdl.prob - newsdl.prob;
+             // adjust combination total data likelihood
+             combo.probObsGivenGenotypes -= diff;
+             combo.calculatePosteriorProbability(theta,
+@@ -964,14 +964,14 @@
+     Samples& samples,
+     map<string, int>& priorACs,
+     int bandwidth, int banddepth,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar,
++    double diffusionPriorScalar,
+     bool keepCombos) {
+ 
+     // get the number of samples that vary
+@@ -1067,7 +1067,7 @@
+                     // replace genotype with new genotype
+                     oldsdl_ptr = newsdl;
+                     // find data likelihood difference from ComboKing
+-                    long double diff = oldsdl.prob - newsdl->prob;
++                    double diff = oldsdl.prob - newsdl->prob;
+                     // adjust combination total data likelihood
+                     combo.probObsGivenGenotypes -= diff;
+                 }
+@@ -1109,14 +1109,14 @@
+     vector<Allele>& genotypeAlleles,
+     map<string, int>& priorACs,
+     int bandwidth, int banddepth,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar,
++    double diffusionPriorScalar,
+     int maxiterations,
+     int& totaliterations,
+     bool addHomozygousCombos) {
+@@ -1274,14 +1274,14 @@
+     SampleDataLikelihoods& invariantSampleDataLikelihoods,
+     Samples& samples,
+     vector<Allele>& genotypeAlleles,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar) {
++    double diffusionPriorScalar) {
+ 
+     // determine which homozygous combos we already have
+ 
+@@ -1388,12 +1388,12 @@
+ }
+ 
+ // conditional probability of the genotype combination given the represented allele frequencies
+-long double GenotypeCombo::probabilityGivenAlleleFrequencyln(bool permute) {
++double GenotypeCombo::probabilityGivenAlleleFrequencyln(bool permute) {
+ 
+     //return -multinomialCoefficientLn(numberOfAlleles(), counts());
+ 
+     int n = numberOfAlleles();
+-    long double lnhetscalar = 0;
++    double lnhetscalar = 0;
+ 
+     if (permute) {
+         // scale by the product of permutations of heterozygotes
+@@ -1404,8 +1404,8 @@
+ 
+ }
+ 
+-long double GenotypeCombo::hweComboProb(void) {
+-    long double comboHweProb = 0;
++double GenotypeCombo::hweComboProb(void) {
++    double comboHweProb = 0;
+     for (map<Genotype*, int>::iterator gc = genotypeCounts.begin(); gc != genotypeCounts.end(); ++gc) {
+         Genotype* genotype = gc->first;
+         comboHweProb += hweProbGenotypeFrequencyln(genotype);
+@@ -1414,21 +1414,21 @@
+ }
+ 
+ // probability of the combo under HWE
+-long double GenotypeCombo::hweExpectedFrequencyln(Genotype* genotype) {
++double GenotypeCombo::hweExpectedFrequencyln(Genotype* genotype) {
+ 
+     int ploidy = genotype->ploidy;
+ 
+     vector<int> genotypeAlleleCounts;
+-    vector<long double> alleleFrequencies;
++    vector<double> alleleFrequencies;
+     for (map<string, AlleleCounter>::iterator a = alleleCounters.begin(); a != alleleCounters.end(); ++a) {
+         genotypeAlleleCounts.push_back(genotype->alleleCount(a->first));
+-        alleleFrequencies.push_back((long double) a->second.frequency / (long double) numberOfAlleles());
++        alleleFrequencies.push_back((double) a->second.frequency / (double) numberOfAlleles());
+     }
+ 
+-    long double HWECoefficientln = multinomialCoefficientLn(ploidy, genotypeAlleleCounts);
++    double HWECoefficientln = multinomialCoefficientLn(ploidy, genotypeAlleleCounts);
+ 
+     vector<int>::iterator c = genotypeAlleleCounts.begin();
+-    vector<long double>::iterator f = alleleFrequencies.begin();
++    vector<double>::iterator f = alleleFrequencies.begin();
+     for (; c != genotypeAlleleCounts.end(); ++c, ++f) {
+          HWECoefficientln += powln(log(*f), *c);
+     }
+@@ -1439,7 +1439,7 @@
+ 
+ // probability that the genotype count in the combo is what it is given the
+ // counts of the other alleles
+-long double GenotypeCombo::hweProbGenotypeFrequencyln(Genotype* genotype) {
++double GenotypeCombo::hweProbGenotypeFrequencyln(Genotype* genotype) {
+ 
+     //cout << endl << *genotype << endl;
+ 
+@@ -1471,10 +1471,10 @@
+         }
+     }
+ 
+-    long double arrangementsOfAllelesInSample = multinomialCoefficientLn(popTotalAlleles, popAlleleCounts);
++    double arrangementsOfAllelesInSample = multinomialCoefficientLn(popTotalAlleles, popAlleleCounts);
+     //cout << "arrangementsOfAllelesInSample = " << exp(arrangementsOfAllelesInSample) << endl;
+ 
+-    long double arrangementsWithExactlyCountGenotypesGivenAF =
++    double arrangementsWithExactlyCountGenotypesGivenAF =
+         multinomialCoefficientLn(genotype->ploidy, thisGenotypeAlleleCounts)
+         + multinomialCoefficientLn(popTotalGenotypes, popGenotypeCounts);
+     /*
+@@ -1497,14 +1497,14 @@
+ //
+ void
+ GenotypeCombo::calculatePosteriorProbability(
+-        long double theta,
++        double theta,
+         bool pooled,
+         bool ewensPriors,
+         bool permute,
+         bool hwePriors,
+         bool binomialObsPriors,
+         bool alleleBalancePriors,
+-        long double diffusionPriorScalar) {
++        double diffusionPriorScalar) {
+ 
+     posteriorProb = 0;
+     priorProb = 0;
+@@ -1629,14 +1629,14 @@
+     GenotypeCombo& combo,
+     GenotypeCombo& orderedCombo,
+     SampleDataLikelihoods& sampleDataLikelihoods,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar) {
++    double diffusionPriorScalar) {
+ 
+     GenotypeComboMap bestComboMap;
+ 
+--- a/src/Genotype.h
++++ b/src/Genotype.h
+@@ -50,7 +50,7 @@
+     vector<Allele> alleles;
+     map<string, int> alleleCounts;
+     bool homozygous;
+-    long double permutationsln;  // aka, multinomialCoefficientLn(ploidy, counts())
++    double permutationsln;  // aka, multinomialCoefficientLn(ploidy, counts())
+ 
+     Genotype(vector<Allele>& ungroupedAlleles) {
+         alleles = ungroupedAlleles;
+@@ -82,8 +82,8 @@
+     vector<string> alternateBases(string& refbase);
+     vector<int> counts(void);
+     // the probability of drawing each allele out of the genotype, ordered by allele
+-    vector<long double> alleleProbabilities(void);
+-    vector<long double> alleleProbabilities(Bias& observationBias);
++    vector<double> alleleProbabilities(void);
++    vector<double> alleleProbabilities(Bias& observationBias);
+     double alleleSamplingProb(const string& base);
+     double alleleSamplingProb(Allele& allele);
+     string str(void) const;
+@@ -115,12 +115,12 @@
+ public:
+     string name;
+     Genotype* genotype;
+-    long double prob;
+-    long double marginal;
++    double prob;
++    double marginal;
+     Sample* sample;
+     bool hasObservations;
+     int rank; // the rank of this data likelihood relative to others for the sample, 0 is best
+-    SampleDataLikelihood(string n, Sample* s, Genotype* g, long double p, int r)
++    SampleDataLikelihood(string n, Sample* s, Genotype* g, double p, int r)
+         : name(n)
+         , sample(s)
+         , genotype(g)
+@@ -168,9 +168,9 @@
+     // GenotypeCombo::prob is equal to the sum of probs in the combo.  We
+     // factor it out so that we can construct the probabilities efficiently as
+     // we generate the genotype combinations
+-    long double probObsGivenGenotypes;  // aka data likelihood
++    double probObsGivenGenotypes;  // aka data likelihood
+ 
+-    long double permutationsln;  // the number of perutations of unphased genotypes in the combo
++    double permutationsln;  // the number of perutations of unphased genotypes in the combo
+ 
+     // these *must* be generated at construction time
+     // for efficiency they can be updated as each genotype combo is generated
+@@ -200,13 +200,13 @@
+     void appendIndependentCombo(GenotypeCombo& other);
+ 
+     int numberOfAlleles(void);
+-    vector<long double> alleleProbs(void);  // scales counts() by the total number of alleles
++    vector<double> alleleProbs(void);  // scales counts() by the total number of alleles
+     int ploidy(void); // the number of copies of the locus in this combination
+     int alleleCount(Allele& allele);
+     int alleleCount(const string& allele);
+-    long double alleleFrequency(Allele& allele);
+-    long double alleleFrequency(const string& allele);
+-    long double genotypeFrequency(Genotype* genotype);
++    double alleleFrequency(Allele& allele);
++    double alleleFrequency(const string& allele);
++    double genotypeFrequency(Genotype* genotype);
+     void updateCachedCounts(Sample* sample, Genotype* oldGenotype, Genotype* newGenotype, bool useObsExpectations);
+     map<string, int> countAlleles(void);
+     map<int, int> countFrequencies(void);
+@@ -220,32 +220,32 @@
+ 
+     // posterior
+ 
+-    long double posteriorProb; // p(genotype combo) * p(observations | genotype combo)
++    double posteriorProb; // p(genotype combo) * p(observations | genotype combo)
+ 
+     // priors
+ 
+-    long double priorProb; // p(genotype combo) = p(genotype combo | allele frequency) * p(allele frequency) * p(observations)
+-    long double priorProbG_Af; // p(genotype combo | allele frequency)
+-    long double priorProbAf; // p(allele frequency)
+-    long double priorProbObservations; // p(observations)
+-    long double priorProbGenotypesGivenHWE;
++    double priorProb; // p(genotype combo) = p(genotype combo | allele frequency) * p(allele frequency) * p(observations)
++    double priorProbG_Af; // p(genotype combo | allele frequency)
++    double priorProbAf; // p(allele frequency)
++    double priorProbObservations; // p(observations)
++    double priorProbGenotypesGivenHWE;
+ 
+     //GenotypeCombo* combo,
+     void calculatePosteriorProbability(
+-        long double theta,
++        double theta,
+         bool pooled,
+         bool ewensPriors,
+         bool permute,
+         bool hwePriors,
+         bool obsBinomialPriors,
+         bool alleleBalancePriors,
+-        long double diffusionPriorScalarln);
++        double diffusionPriorScalarln);
+ 
+-    long double probabilityGivenAlleleFrequencyln(bool permute);
++    double probabilityGivenAlleleFrequencyln(bool permute);
+ 
+-    long double hweExpectedFrequencyln(Genotype* genotype);
+-    long double hweProbGenotypeFrequencyln(Genotype* genotype);
+-    long double hweComboProb(void);
++    double hweExpectedFrequencyln(Genotype* genotype);
++    double hweProbGenotypeFrequencyln(Genotype* genotype);
++    double hweComboProb(void);
+ 
+ };
+ 
+@@ -323,14 +323,14 @@
+     GenotypeCombo& combo,
+     GenotypeCombo& orderedCombo,
+     SampleDataLikelihoods& sampleDataLikelihoods,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar);
++    double diffusionPriorScalar);
+ 
+ void
+ makeComboByDatalLikelihoodRank(
+@@ -339,27 +339,27 @@
+     SampleDataLikelihoods& variantSampleDataLikelihoods,
+     SampleDataLikelihoods& invariantSampleDataLikelihoods,
+     map<string, int>& priorACs,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar);
++    double diffusionPriorScalar);
+ 
+ void
+ dataLikelihoodMaxGenotypeCombo(
+     GenotypeCombo& combo,
+     SampleDataLikelihoods& sampleDataLikelihoods,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar);
++    double diffusionPriorScalar);
+ 
+ bool
+ bandedGenotypeCombinations(
+@@ -370,14 +370,14 @@
+     Samples& samples,
+     map<string, int>& priorACs,
+     int bandwidth, int banddepth,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar);
++    double diffusionPriorScalar);
+ 
+ void
+ allLocalGenotypeCombinations(
+@@ -386,14 +386,14 @@
+     SampleDataLikelihoods& sampleDataLikelihoods,
+     Samples& samples,
+     map<string, int>& priorACs,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar,
++    double diffusionPriorScalar,
+     bool keepCombos);
+ 
+ void
+@@ -407,14 +407,14 @@
+     vector<Allele>& genotypeAlleles,
+     map<string, int>& priorACs,
+     int bandwidth, int banddepth,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar,
++    double diffusionPriorScalar,
+     int maxiterations,
+     int& totaliterations,
+     bool addHomozygousCombos);
+@@ -427,14 +427,14 @@
+     SampleDataLikelihoods& invariantSampleDataLikelihoods,
+     Samples& samples,
+     vector<Allele>& genotypeAlleles,
+-    long double theta,
++    double theta,
+     bool pooled,
+     bool ewensPriors,
+     bool permute,
+     bool hwePriors,
+     bool binomialObsPriors,
+     bool alleleBalancePriors,
+-    long double diffusionPriorScalar);
++    double diffusionPriorScalar);
+ 
+ 
+ vector<pair<Allele, int> > alternateAlleles(GenotypeCombo& combo, string referenceBase);
+--- a/src/Marginals.cpp
++++ b/src/Marginals.cpp
+@@ -6,7 +6,7 @@
+ void marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, Results& results) {
+ 
+ 
+-    map<string, map<Genotype*, vector<long double> > > rawMarginals;
++    map<string, map<Genotype*, vector<double> > > rawMarginals;
+ 
+     // push the marginal likelihoods into the rawMarginals vectors in the results
+     for (list<GenotypeCombo>::iterator gc = genotypeCombos.begin(); gc != genotypeCombos.end(); ++gc) {
+@@ -19,14 +19,14 @@
+     // safely add the raw marginal vectors using logsumexp
+     for (Results::iterator r = results.begin(); r != results.end(); ++r) {
+         ResultData& sample = r->second;
+-        map<Genotype*, vector<long double> >& rawmgs = rawMarginals[r->first];
+-        vector<long double> probs;
+-        for (map<Genotype*, vector<long double> >::iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
++        map<Genotype*, vector<double> >& rawmgs = rawMarginals[r->first];
++        vector<double> probs;
++        for (map<Genotype*, vector<double> >::iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
+             probs.push_back(logsumexp_probs(m->second));
+         }
+-        long double normalizer = logsumexp_probs(probs);
+-        vector<long double>::iterator p = probs.begin();
+-        for (map<Genotype*, vector<long double> >::iterator m = rawmgs.begin(); m != rawmgs.end(); ++m, ++p) {
++        double normalizer = logsumexp_probs(probs);
++        vector<double>::iterator p = probs.begin();
++        for (map<Genotype*, vector<double> >::iterator m = rawmgs.begin(); m != rawmgs.end(); ++m, ++p) {
+             sample.marginals[m->first] = *p - normalizer;
+         }
+     }
+@@ -38,25 +38,25 @@
+ // assumes that the genotype combos are in the same order as the likelihoods
+ // assumes that the genotype combos are the same size as the number of samples in the likelihoods
+ // returns the delta from the previous marginals, informative in the case of EM
+-long double marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods) {
++double marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods) {
+ 
+-    long double delta = 0;
++    double delta = 0;
+ 
+-    vector< map<Genotype*, long double> > rawMarginals;
++    vector< map<Genotype*, double> > rawMarginals;
+     rawMarginals.resize(likelihoods.size());
+-    vector< map<Genotype*, long double> >::iterator rawMarginalsItr;
++    vector< map<Genotype*, double> >::iterator rawMarginalsItr;
+ 
+     // push the marginal likelihoods into the rawMarginals maps
+     for (list<GenotypeCombo>::iterator gc = genotypeCombos.begin(); gc != genotypeCombos.end(); ++gc) {
+         rawMarginalsItr = rawMarginals.begin();
+         for (GenotypeCombo::const_iterator i = gc->begin(); i != gc->end(); ++i) {
+             const SampleDataLikelihood& sdl = **i;
+-            map<Genotype*, long double>& rmgs = *rawMarginalsItr++;
+-            map<Genotype*, long double>::iterator rmgsItr = rmgs.find(sdl.genotype);
++            map<Genotype*, double>& rmgs = *rawMarginalsItr++;
++            map<Genotype*, double>::iterator rmgsItr = rmgs.find(sdl.genotype);
+             if (rmgsItr == rmgs.end()) {
+                 rmgs[sdl.genotype] = gc->posteriorProb;
+             } else {
+-                //vector<long double> x;
++                //vector<double> x;
+                 //x.push_back(rmgsItr->second); x.push_back(gc->posteriorProb);
+                 //rmgs[sdl.genotype] = logsumexp_probs(x);
+                 rmgs[sdl.genotype] = log(safe_exp(rmgsItr->second) + safe_exp(gc->posteriorProb));
+@@ -67,20 +67,20 @@
+     // safely add the raw marginal vectors using logsumexp
+     // and use to update the sample data likelihoods
+     rawMarginalsItr = rawMarginals.begin();
+-    long double minAllowedMarginal = -1e-16;
++    double minAllowedMarginal = -1e-16;
+     for (SampleDataLikelihoods::iterator s = likelihoods.begin(); s != likelihoods.end(); ++s) {
+         vector<SampleDataLikelihood>& sdls = *s;
+-        const map<Genotype*, long double>& rawmgs = *rawMarginalsItr++;
+-        map<Genotype*, long double> marginals;
+-        vector<long double> rawprobs;
+-        for (map<Genotype*, long double>::const_iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
+-            long double p = m->second;
++        const map<Genotype*, double>& rawmgs = *rawMarginalsItr++;
++        map<Genotype*, double> marginals;
++        vector<double> rawprobs;
++        for (map<Genotype*, double>::const_iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
++            double p = m->second;
+             marginals[m->first] = p;
+             rawprobs.push_back(p);
+         }
+-        long double normalizer = logsumexp_probs(rawprobs);
++        double normalizer = logsumexp_probs(rawprobs);
+         for (vector<SampleDataLikelihood>::iterator sdl = sdls.begin(); sdl != sdls.end(); ++sdl) {
+-            long double newmarginal = marginals[sdl->genotype] - normalizer;
++            double newmarginal = marginals[sdl->genotype] - normalizer;
+             delta += newmarginal - sdl->marginal;
+             // ensure the marginal is non-0 to guard against underflow
+             sdl->marginal = min(minAllowedMarginal, newmarginal);
+@@ -95,20 +95,20 @@
+ void bestMarginalGenotypeCombo(GenotypeCombo& combo,
+         Results& results,
+         SampleDataLikelihoods& samples,
+-        long double theta,
++        double theta,
+         bool pooled,
+         bool permute,
+         bool hwePriors,
+         bool binomialObsPriors,
+         bool alleleBalancePriors,
+-        long double diffusionPriorScalar) {
++        double diffusionPriorScalar) {
+ 
+     for (SampleDataLikelihoods::iterator s = samples.begin(); s != samples.end(); ++s) {
+         vector<SampleDataLikelihood>& sdls = *s;
+         const string& name = sdls.front().name;
+-        const map<Genotype*, long double>& marginals = results[name].marginals;;
+-        map<Genotype*, long double>::const_iterator m = marginals.begin();
+-        long double bestMarginalProb = m->second;
++        const map<Genotype*, double>& marginals = results[name].marginals;;
++        map<Genotype*, double>::const_iterator m = marginals.begin();
++        double bestMarginalProb = m->second;
+         Genotype* bestMarginalGenotype = m->first;
+         ++m;
+         for (; m != marginals.end(); ++m) {
+@@ -132,14 +132,14 @@
+ }
+ */
+ 
+-long double balancedMarginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods) {
++double balancedMarginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods) {
+ 
+-    long double delta = 0;
++    double delta = 0;
+ 
+-    //map<string, map<Genotype*, vector<long double> > > rawMarginals;
+-    vector< map<Genotype*, vector<long double> > > rawMarginals;
++    //map<string, map<Genotype*, vector<double> > > rawMarginals;
++    vector< map<Genotype*, vector<double> > > rawMarginals;
+     rawMarginals.resize(likelihoods.size());
+-    vector< map<Genotype*, vector<long double> > >::iterator rawMarginalsItr;
++    vector< map<Genotype*, vector<double> > >::iterator rawMarginalsItr;
+ 
+     // push the marginal likelihoods into the rawMarginals maps
+     for (list<GenotypeCombo>::iterator gc = genotypeCombos.begin(); gc != genotypeCombos.end(); ++gc) {
+@@ -147,7 +147,7 @@
+             rawMarginalsItr = rawMarginals.begin();
+             for (GenotypeCombo::const_iterator i = gc->begin(); i != gc->end(); ++i) {
+                 const SampleDataLikelihood& sdl = **i;
+-                map<Genotype*, vector<long double> >& rmgs = *rawMarginalsItr++;
++                map<Genotype*, vector<double> >& rmgs = *rawMarginalsItr++;
+                 rmgs[sdl.genotype].push_back(gc->posteriorProb);
+             }
+         } else {
+@@ -157,7 +157,7 @@
+                 const SampleDataLikelihood& sdl = **i;
+                 if (sdl.rank != 0) {
+                     isComboKing = false;
+-                    map<Genotype*, vector<long double> >& rmgs = *rawMarginalsItr;
++                    map<Genotype*, vector<double> >& rmgs = *rawMarginalsItr;
+                     rmgs[sdl.genotype].push_back(gc->posteriorProb);
+                 }
+                 ++rawMarginalsItr;
+@@ -166,7 +166,7 @@
+                 rawMarginalsItr = rawMarginals.begin();
+                 for (GenotypeCombo::const_iterator i = gc->begin(); i != gc->end(); ++i) {
+                     const SampleDataLikelihood& sdl = **i;
+-                    map<Genotype*, vector<long double> >& rmgs = *rawMarginalsItr++;
++                    map<Genotype*, vector<double> >& rmgs = *rawMarginalsItr++;
+                     rmgs[sdl.genotype].push_back(gc->posteriorProb);
+                 }
+             }
+@@ -177,17 +177,17 @@
+     rawMarginalsItr = rawMarginals.begin();
+     for (SampleDataLikelihoods::iterator s = likelihoods.begin(); s != likelihoods.end(); ++s) {
+         vector<SampleDataLikelihood>& sdls = *s;
+-        const map<Genotype*, vector<long double> >& rawmgs = *rawMarginalsItr++;
+-        map<Genotype*, long double> marginals;
+-        vector<long double> rawprobs;
+-        for (map<Genotype*, vector<long double> >::const_iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
+-            long double p = logsumexp_probs(m->second);
++        const map<Genotype*, vector<double> >& rawmgs = *rawMarginalsItr++;
++        map<Genotype*, double> marginals;
++        vector<double> rawprobs;
++        for (map<Genotype*, vector<double> >::const_iterator m = rawmgs.begin(); m != rawmgs.end(); ++m) {
++            double p = logsumexp_probs(m->second);
+             marginals[m->first] = p;
+             rawprobs.push_back(p);
+         }
+-        long double normalizer = logsumexp_probs(rawprobs);
++        double normalizer = logsumexp_probs(rawprobs);
+         for (vector<SampleDataLikelihood>::iterator sdl = sdls.begin(); sdl != sdls.end(); ++sdl) {
+-            long double newmarginal = marginals[sdl->genotype] - normalizer;
++            double newmarginal = marginals[sdl->genotype] - normalizer;
+             delta += newmarginal - sdl->marginal;
+             sdl->marginal = newmarginal;
+         }
+--- a/src/Marginals.h
++++ b/src/Marginals.h
+@@ -10,18 +10,18 @@
+ using namespace std;
+ 
+ //void marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, Results& results);
+-long double marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods);
++double marginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods);
+ void bestMarginalGenotypeCombo(GenotypeCombo& combo,
+         Results& results,
+         SampleDataLikelihoods& samples,
+-        long double theta,
++        double theta,
+         bool pooled,
+         bool permute,
+         bool hwePriors,
+         bool binomialObsPriors,
+         bool alleleBalancePriors,
+-        long double diffusionPriorScalar);
++        double diffusionPriorScalar);
+ 
+-long double balancedMarginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods);
++double balancedMarginalGenotypeLikelihoods(list<GenotypeCombo>& genotypeCombos, SampleDataLikelihoods& likelihoods);
+ 
+ #endif
+--- a/src/Multinomial.cpp
++++ b/src/Multinomial.cpp
+@@ -3,12 +3,12 @@
+ #include "Product.h"
+ 
+ 
+-long double multinomialSamplingProb(const vector<long double>& probs, const vector<int>& obs) {
+-    vector<long double> factorials;
+-    vector<long double> probsPowObs;
++double multinomialSamplingProb(const vector<double>& probs, const vector<int>& obs) {
++    vector<double> factorials;
++    vector<double> probsPowObs;
+     factorials.resize(obs.size());
+     transform(obs.begin(), obs.end(), factorials.begin(), factorial);
+-    vector<long double>::const_iterator p = probs.begin();
++    vector<double>::const_iterator p = probs.begin();
+     vector<int>::const_iterator o = obs.begin();
+     for (; p != probs.end() && o != obs.end(); ++p, ++o) {
+         probsPowObs.push_back(pow(*p, *o));
+@@ -18,12 +18,12 @@
+ 
+ // TODO rename to reflect the fact that this is the multinomial sampling
+ // probability for obs counts given probs probabilities
+-long double multinomialSamplingProbLn(const vector<long double>& probs, const vector<int>& obs) {
+-    vector<long double> factorials;
+-    vector<long double> probsPowObs;
++double multinomialSamplingProbLn(const vector<double>& probs, const vector<int>& obs) {
++    vector<double> factorials;
++    vector<double> probsPowObs;
+     factorials.resize(obs.size());
+     transform(obs.begin(), obs.end(), factorials.begin(), factorialln);
+-    vector<long double>::const_iterator p = probs.begin();
++    vector<double>::const_iterator p = probs.begin();
+     vector<int>::const_iterator o = obs.begin();
+     for (; p != probs.end() && o != obs.end(); ++p, ++o) {
+         probsPowObs.push_back(powln(log(*p), *o));
+@@ -31,17 +31,17 @@
+     return factorialln(sum(obs)) - sum(factorials) + sum(probsPowObs);
+ }
+ 
+-long double multinomialCoefficientLn(int n, const vector<int>& counts) {
+-    vector<long double> count_factorials;
++double multinomialCoefficientLn(int n, const vector<int>& counts) {
++    vector<double> count_factorials;
+     count_factorials.resize(counts.size());
+     transform(counts.begin(), counts.end(), count_factorials.begin(), factorialln);
+     return factorialln(n) - sum(count_factorials);
+ }
+ 
+-long double samplingProbLn(const vector<long double>& probs, const vector<int>& obs) {
+-    vector<long double>::const_iterator p = probs.begin();
++double samplingProbLn(const vector<double>& probs, const vector<int>& obs) {
++    vector<double>::const_iterator p = probs.begin();
+     vector<int>::const_iterator o = obs.begin();
+-    long double r = 0;
++    double r = 0;
+     for (; p != probs.end() && o != obs.end(); ++p, ++o) {
+         r += powln(log(*p), *o);
+     }
+--- a/src/Multinomial.h
++++ b/src/Multinomial.h
+@@ -4,10 +4,10 @@
+ #include "Utility.h"
+ #include <vector>
+ 
+-long double multinomialSamplingProb(const vector<long double>& probs, const vector<int>& obs);
+-long double multinomialSamplingProbLn(const vector<long double>& probs, const vector<int>& obs);
+-long double multinomialCoefficientLn(int n, const vector<int>& counts);
++double multinomialSamplingProb(const vector<double>& probs, const vector<int>& obs);
++double multinomialSamplingProbLn(const vector<double>& probs, const vector<int>& obs);
++double multinomialCoefficientLn(int n, const vector<int>& counts);
+ 
+-long double samplingProbLn(const vector<long double>& probs, const vector<int>& obs);
++double samplingProbLn(const vector<double>& probs, const vector<int>& obs);
+ 
+ #endif
+--- a/src/NonCall.h
++++ b/src/NonCall.h
+@@ -23,7 +23,7 @@
+         , nCount(0)
+ 
+     { }
+-    NonCall(int rc, long double rq, int ac, long double aq, int mdp)
++    NonCall(int rc, double rq, int ac, double aq, int mdp)
+         : refCount(rc)
+         , reflnQ(rq)
+         , altCount(ac)
+@@ -34,8 +34,8 @@
+     int altCount;
+     int minDepth;
+     int nCount  ; 
+-    long double reflnQ;
+-    long double altlnQ;
++    double reflnQ;
++    double altlnQ;
+ };
+ 
+ class NonCalls : public map<string, map<long, map<string, NonCall> > > {
+--- a/src/Parameters.h
++++ b/src/Parameters.h
+@@ -102,14 +102,14 @@
+     int readSnpLimit;            // -$ --read-snp-limit
+     int readIndelLimit;          // -e --read-indel-limit
+     int IDW;                     // -I --indel-exclusion-window
+-    long double TH;              // -T --theta
+-    long double PVL;             // -P --pvar
++    double TH;              // -T --theta
++    double PVL;             // -P --pvar
+                                  // -K --posterior-integration-depth
+     int posteriorIntegrationDepth;
+     bool calculateMarginals;
+     string algorithm;
+     double RDF;             // -D --read-dependence-factor
+-    long double diffusionPriorScalar; // -V --diffusion-prior-scalar
++    double diffusionPriorScalar; // -V --diffusion-prior-scalar
+     int WB;                      // -W --posterior-integration-bandwidth
+     // XXX adjusting this to anything other than 1 may have bad consequences
+     // for large numbers of samples
+@@ -117,7 +117,7 @@
+     bool includeMonoB;
+     int TR;
+     int I;
+-    long double minAltFraction;  // -F --min-alternate-fraction
++    double minAltFraction;  // -F --min-alternate-fraction
+     int minAltCount;             // -C --min-alternate-count
+     int minAltTotal;             // -G --min-alternate-total
+     int minCoverage;             // -! --min-coverage
+--- a/src/Result.h
++++ b/src/Result.h
+@@ -18,7 +18,7 @@
+ 
+     void sortDataLikelihoods(void);
+ 
+-    //pair<Genotype*, long double> bestMarginalGenotype(void);
++    //pair<Genotype*, double> bestMarginalGenotype(void);
+ 
+ };
+ 
+--- a/src/ResultData.cpp
++++ b/src/ResultData.cpp
+@@ -8,8 +8,8 @@
+ vcflib::Variant& Results::vcf(
+     vcflib::Variant& var, // variant to update
+     BigFloat pHom,
+-    long double bestComboOddsRatio,
+-    //long double alleleSamplingProb,
++    double bestComboOddsRatio,
++    //double alleleSamplingProb,
+     Samples& samples,
+     string refbase,
+     vector<Allele>& altAllelesIncludingNulls,
+@@ -63,7 +63,7 @@
+     var.filter = ".";
+ 
+     // note that we set QUAL to 0 at loci with no data
+-    var.quality = max((long double) 0, nan2zero(big2phred(pHom)));
++    var.quality = max((double) 0, nan2zero(big2phred(pHom)));
+     if (coverage == 0) {
+         var.quality = 0;
+     }
+@@ -91,10 +91,10 @@
+     unsigned int refEndRight = 0;
+     unsigned int refmqsum = 0;
+     unsigned int refProperPairs = 0;
+-    long double refReadMismatchSum = 0;
+-    long double refReadSNPSum = 0;
+-    long double refReadIndelSum = 0;
+-    long double refReadSoftClipSum = 0;
++    double refReadMismatchSum = 0;
++    double refReadSNPSum = 0;
++    double refReadIndelSum = 0;
++    double refReadSoftClipSum = 0;
+     unsigned int refObsCount = 0;
+     map<string, int> refObsBySequencingTechnology;
+ 
+@@ -134,9 +134,9 @@
+         }
+     }
+ 
+-    long double refReadMismatchRate = (refObsCount == 0 ? 0 : refReadMismatchSum / (long double) refObsCount);
+-    long double refReadSNPRate = (refObsCount == 0 ? 0 : refReadSNPSum / (long double) refObsCount);
+-    long double refReadIndelRate = (refObsCount == 0 ? 0 : refReadIndelSum / (long double) refObsCount);
++    double refReadMismatchRate = (refObsCount == 0 ? 0 : refReadMismatchSum / (double) refObsCount);
++    double refReadSNPRate = (refObsCount == 0 ? 0 : refReadSNPSum / (double) refObsCount);
++    double refReadIndelRate = (refObsCount == 0 ? 0 : refReadIndelSum / (double) refObsCount);
+ 
+     //var.info["XRM"].push_back(convert(refReadMismatchRate));
+     //var.info["XRS"].push_back(convert(refReadSNPRate));
+@@ -249,9 +249,9 @@
+         unsigned int altEndRight = 0;
+         unsigned int altmqsum = 0;
+         unsigned int altproperPairs = 0;
+-        long double altReadMismatchSum = 0;
+-        long double altReadSNPSum = 0;
+-        long double altReadIndelSum = 0;
++        double altReadMismatchSum = 0;
++        double altReadSNPSum = 0;
++        double altReadIndelSum = 0;
+         unsigned int altObsCount = 0;
+         map<string, int> altObsBySequencingTechnology;
+ 
+@@ -294,9 +294,9 @@
+             }
+         }
+ 
+-        long double altReadMismatchRate = (altObsCount == 0 ? 0 : altReadMismatchSum / altObsCount);
+-        long double altReadSNPRate = (altObsCount == 0 ? 0 : altReadSNPSum / altObsCount);
+-        long double altReadIndelRate = (altObsCount == 0 ? 0 : altReadIndelSum / altObsCount);
++        double altReadMismatchRate = (altObsCount == 0 ? 0 : altReadMismatchSum / altObsCount);
++        double altReadSNPRate = (altObsCount == 0 ? 0 : altReadSNPSum / altObsCount);
++        double altReadIndelRate = (altObsCount == 0 ? 0 : altReadIndelSum / altObsCount);
+ 
+         //var.info["XAM"].push_back(convert(altReadMismatchRate));
+         //var.info["XAS"].push_back(convert(altReadSNPRate));
+@@ -602,11 +602,11 @@
+                     }
+ 
+                     // normalize GLs to 0 max using division by max
+-                    long double minGL = 0;
++                    double minGL = 0;
+                     for (map<int, double>::iterator g = genotypeLikelihoods.begin(); g != genotypeLikelihoods.end(); ++g) {
+                         if (g->second < minGL) minGL = g->second;
+                     }
+-                    long double maxGL = minGL;
++                    double maxGL = minGL;
+                     for (map<int, double>::iterator g = genotypeLikelihoods.begin(); g != genotypeLikelihoods.end(); ++g) {
+                         if (g->second > maxGL) maxGL = g->second;
+                     }
+@@ -617,7 +617,7 @@
+                         }
+                     } else {
+                         for (map<int, double>::iterator g = genotypeLikelihoods.begin(); g != genotypeLikelihoods.end(); ++g) {
+-                            genotypeLikelihoodsOutput[g->first] = convert( max((long double) + parameters.limitGL, (g->second-maxGL)) );
++                            genotypeLikelihoodsOutput[g->first] = convert( max((double) + parameters.limitGL, (g->second-maxGL)) );
+                         }
+                     }
+ 
+@@ -703,7 +703,7 @@
+         const string& sampleName = *s;
+         const NonCall& nc = perSample[sampleName];
+         map<string, vector<string> >& sampleOutput = var.samples[sampleName];
+-        long double qual = nc.reflnQ - nc.altlnQ;
++        double qual = nc.reflnQ - nc.altlnQ;
+         sampleOutput["GQ"].push_back(convert(ln2phred(qual)));
+ 
+ 
+--- a/src/ResultData.h
++++ b/src/ResultData.h
+@@ -18,8 +18,8 @@
+ // for sorting data likelihoods
+ class DataLikelihoodCompare {
+ public:
+-    bool operator()(const pair<Genotype*, long double>& a,
+-            const pair<Genotype*, long double>& b) {
++    bool operator()(const pair<Genotype*, double>& a,
++            const pair<Genotype*, double>& b) {
+         return a.second > b.second;
+     }
+ };
+@@ -44,8 +44,8 @@
+     vcflib::Variant& vcf(
+         vcflib::Variant& var, // variant to update
+         BigFloat pHom,
+-        long double bestComboOddsRatio,
+-        //long double alleleSamplingProb,
++        double bestComboOddsRatio,
++        //double alleleSamplingProb,
+         Samples& samples,
+         string refbase,
+         vector<Allele>& altAlleles,
+--- a/src/Sample.cpp
++++ b/src/Sample.cpp
+@@ -166,7 +166,7 @@
+ }
+ 
+ map<string, double> Samples::estimatedAlleleFrequencies(void) {
+-    map<string, long double> qualsums;
++    map<string, double> qualsums;
+     for (Samples::iterator s = begin(); s != end(); ++s) {
+         Sample& sample = s->second;
+         for (Sample::iterator o = sample.begin(); o != sample.end(); ++o) {
+@@ -174,12 +174,12 @@
+             qualsums[base] += sample.qualSum(base);
+         }
+     }
+-    long double total = 0;
+-    for (map<string, long double>::iterator q = qualsums.begin(); q != qualsums.end(); ++q) {
++    double total = 0;
++    for (map<string, double>::iterator q = qualsums.begin(); q != qualsums.end(); ++q) {
+         total += q->second;
+     }
+     map<string, double> freqs;
+-    for (map<string, long double>::iterator q = qualsums.begin(); q != qualsums.end(); ++q) {
++    for (map<string, double>::iterator q = qualsums.begin(); q != qualsums.end(); ++q) {
+         freqs[q->first] = q->second / total;
+         //cerr << "estimated frequency " << q->first << " " << freqs[q->first] << endl;
+     }
+--- a/src/Utility.cpp
++++ b/src/Utility.cpp
+@@ -12,11 +12,11 @@
+     return static_cast<short>(c) - 33;
+ }
+ 
+-long double qualityChar2LongDouble(char c) {
+-    return static_cast<long double>(c) - 33;
++double qualityChar2LongDouble(char c) {
++    return static_cast<double>(c) - 33;
+ }
+ 
+-long double lnqualityChar2ShortInt(char c) {
++double lnqualityChar2ShortInt(char c) {
+     return log(static_cast<short>(c) - 33);
+ }
+ 
+@@ -24,41 +24,41 @@
+     return static_cast<char>(i + 33);
+ }
+ 
+-long double ln2log10(long double prob) {
++double ln2log10(double prob) {
+     return M_LOG10E * prob;
+ }
+ 
+-long double log102ln(long double prob) {
++double log102ln(double prob) {
+     return M_LN10 * prob;
+ }
+ 
+-long double phred2ln(int qual) {
++double phred2ln(int qual) {
+     return M_LN10 * qual * -.1;
+ }
+ 
+-long double ln2phred(long double prob) {
++double ln2phred(double prob) {
+     return -10 * M_LOG10E * prob;
+ }
+ 
+-long double phred2float(int qual) {
++double phred2float(int qual) {
+     return pow(10, qual * -.1);
+ }
+ 
+-long double float2phred(long double prob) {
++double float2phred(double prob) {
+     if (prob == 1)
+         return PHRED_MAX;  // guards against "-0"
+-    long double p = -10 * (long double) log10(prob);
++    double p = -10 * (double) log10(prob);
+     if (p < 0 || p > PHRED_MAX) // int overflow guard
+         return PHRED_MAX;
+     else
+         return p;
+ }
+ 
+-long double big2phred(const BigFloat& prob) {
+-    return -10 * (long double) (ttmath::Log(prob, (BigFloat)10)).ToDouble();
++double big2phred(const BigFloat& prob) {
++    return -10 * (double) (ttmath::Log(prob, (BigFloat)10)).ToDouble();
+ }
+ 
+-long double nan2zero(long double x) {
++double nan2zero(double x) {
+     if (x != x) {
+         return 0;
+     } else {
+@@ -66,18 +66,18 @@
+     }
+ }
+ 
+-long double powln(long double m, int n) {
++double powln(double m, int n) {
+     return m * n;
+ }
+ 
+ // the probability that we have a completely true vector of qualities
+-long double jointQuality(const std::vector<short>& quals) {
+-    std::vector<long double> probs;
++double jointQuality(const std::vector<short>& quals) {
++    std::vector<double> probs;
+     for (int i = 0; i<quals.size(); ++i) {
+         probs.push_back(phred2float(quals[i]));
+     }
+     // product of probability we don't have a true event for each element
+-    long double prod = 1 - probs.front();
++    double prod = 1 - probs.front();
+     for (int i = 1; i<probs.size(); ++i) {
+         prod *= 1 - probs.at(i);
+     }
+@@ -85,9 +85,9 @@
+     return 1 - prod;
+ }
+ 
+-long double jointQuality(const std::string& qualstr) {
++double jointQuality(const std::string& qualstr) {
+ 
+-    long double jq = 1;
++    double jq = 1;
+     // product of probability we don't have a true event for each element
+     for (string::const_iterator q = qualstr.begin(); q != qualstr.end(); ++q) {
+         jq *= 1 - phred2float(qualityChar2ShortInt(*q));
+@@ -108,17 +108,17 @@
+ 
+ }
+ 
+-long double sumQuality(const std::string& qualstr) {
+-    long double qual = 0;
++double sumQuality(const std::string& qualstr) {
++    double qual = 0;
+     for (string::const_iterator q = qualstr.begin(); q != qualstr.end(); ++q)
+         qual += qualityChar2LongDouble(*q);
+     return qual;
+ }
+ 
+-long double minQuality(const std::string& qualstr) {
+-    long double qual = 0;
++double minQuality(const std::string& qualstr) {
++    double qual = 0;
+     for (string::const_iterator q = qualstr.begin(); q != qualstr.end(); ++q) {
+-        long double nq = qualityChar2LongDouble(*q);
++        double nq = qualityChar2LongDouble(*q);
+         if (qual == 0) {
+             qual = nq;
+         } else if (nq < qual) {
+@@ -137,15 +137,15 @@
+ }
+ 
+ // crudely averages quality scores in phred space
+-long double averageQuality(const std::string& qualstr) {
+-    long double qual = 0; //(long double) *max_element(quals.begin(), quals.end());
++double averageQuality(const std::string& qualstr) {
++    double qual = 0; //(double) *max_element(quals.begin(), quals.end());
+     for (string::const_iterator q = qualstr.begin(); q != qualstr.end(); ++q)
+         qual += qualityChar2LongDouble(*q);
+     return qual / qualstr.size();
+ }
+ 
+-long double averageQuality(const vector<short>& qualities) {
+-    long double qual = 0;
++double averageQuality(const vector<short>& qualities) {
++    double qual = 0;
+     for (vector<short>::const_iterator q = qualities.begin(); q != qualities.end(); ++q) {
+         qual += *q;
+     }
+@@ -198,48 +198,48 @@
+ }
+ 
+ // k successes in n trials with prob of success p
+-long double binomialProb(int k, int n, long double p) {
++double binomialProb(int k, int n, double p) {
+     return factorial(n) / (factorial(k) * factorial(n - k)) * pow(p, k) * pow(1 - p, n - k);
+ }
+ 
+-long double impl_binomialProbln(int k, int n, long double p) {
++double impl_binomialProbln(int k, int n, double p) {
+     return factorialln(n) - (factorialln(k) + factorialln(n - k)) + powln(log(p), k) + powln(log(1 - p), n - k);
+ }
+ 
+-long double binomialCoefficientLn(int k, int n) {
++double binomialCoefficientLn(int k, int n) {
+     return factorialln(n) - (factorialln(k) + factorialln(n - k));
+ }
+ 
+ BinomialCache binomialCache;
+ 
+-long double binomialProbln(int k, int n, long double p) {
++double binomialProbln(int k, int n, double p) {
+     return binomialCache.binomialProbln(k, n, p);
+ }
+ 
+ /*
+-long double probability(int k, int n, long double p) {
++double probability(int k, int n, double p) {
+     int n = n - k;
+     int m = k;
+-    long double q = 1 - p;
+-    long double temp = lgammal(m + n + 1.0);
+-    temp -= lgammal(n + 1.0) + lgammal(m + 1.0);
++    double q = 1 - p;
++    double temp = lgamma(m + n + 1.0);
++    temp -= lgamma(n + 1.0) + lgamma(m + 1.0);
+     temp += m*log(p) + n*log(q);
+     return temp;
+ }
+ */
+ 
+-long double poissonpln(int observed, int expected) {
++double poissonpln(int observed, int expected) {
+     return ((log(expected) * observed) - expected) - factorialln(observed);
+ }
+ 
+-long double poissonp(int observed, int expected) {
++double poissonp(int observed, int expected) {
+     return (double) pow((double) expected, (double) observed) * (double) pow(M_E, (double) -expected) / factorial(observed);
+ }
+ 
+ 
+ // given the expected number of events is the max of a and b
+ // what is the probability that we might observe less than the observed?
+-long double poissonPvalLn(int a, int b) {
++double poissonPvalLn(int a, int b) {
+ 
+     int expected, observed;
+     if (a > b) {
+@@ -248,7 +248,7 @@
+         expected = b; observed = a;
+     }
+ 
+-    vector<long double> probs;
++    vector<double> probs;
+     for (int i = 0; i < observed; ++i) {
+         probs.push_back(poissonpln(i, expected));
+     }
+@@ -258,38 +258,38 @@
+ }
+ 
+ 
+-long double gammaln(
+-    long double x
++double gammaln(
++    double x
+     ) {
+ 
+-    long double cofactors[] = { 76.18009173, 
++    double cofactors[] = { 76.18009173, 
+                                 -86.50532033,
+                                 24.01409822,
+                                 -1.231739516,
+                                 0.120858003E-2,
+                                 -0.536382E-5 };    
+ 
+-    long double x1 = x - 1.0;
+-    long double tmp = x1 + 5.5;
++    double x1 = x - 1.0;
++    double tmp = x1 + 5.5;
+     tmp -= (x1 + 0.5) * log(tmp);
+-    long double ser = 1.0;
++    double ser = 1.0;
+     for (int j=0; j<=5; j++) {
+         x1 += 1.0;
+         ser += cofactors[j]/x1;
+     }
+-    long double y =  (-1.0 * tmp + log(2.50662827465 * ser));
++    double y =  (-1.0 * tmp + log(2.50662827465 * ser));
+ 
+     return y;
+ }
+ 
+-long double factorial(
++double factorial(
+     int n
+     ) {
+     if (n < 0) {
+-        return (long double)0.0;
++        return (double)0.0;
+     }
+     else if (n == 0) {
+-        return (long double)1.0;
++        return (double)1.0;
+     }
+     else {
+         return exp(gammaln(n + 1.0));
+@@ -299,49 +299,49 @@
+ FactorialCache factorialCache;
+ 
+ /*
+-long double factorialln(int n) {
++double factorialln(int n) {
+     return factorialCache.factorialln(n);
+ }
+ */
+ 
+-long double impl_factorialln(
++double impl_factorialln(
+     int n
+     ) {
+     if (n < 0) {
+-        return (long double)-1.0;
++        return (double)-1.0;
+     }
+     else if (n == 0) {
+-        return (long double)0.0;
++        return (double)0.0;
+     }
+     else {
+         return gammaln(n + 1.0);
+     }
+ }
+ 
+-long double cofactor(
++double cofactor(
+     int n, 
+     int i
+     ) {
+     if ((n < 0) || (i < 0) || (n < i)) {
+-        return (long double)0.0;
++        return (double)0.0;
+     }
+     else if (n == i) {
+-        return (long double)1.0;
++        return (double)1.0;
+     }
+     else {
+         return exp(gammaln(n + 1.0) - gammaln(i + 1.0) - gammaln(n-i + 1.0));
+     }
+ }
+ 
+-long double cofactorln(
++double cofactorln(
+     int n, 
+     int i
+     ) {
+     if ((n < 0) || (i < 0) || (n < i)) {
+-        return (long double)-1.0;
++        return (double)-1.0;
+     }
+     else if (n == i) {
+-        return (long double)0.0;
++        return (double)0.0;
+     }
+     else {
+         return gammaln(n + 1.0) - gammaln(i + 1.0) - gammaln(n-i + 1.0);
+@@ -349,7 +349,7 @@
+ }
+ 
+ // prevent underflows by returning exp(LDBL_MIN_EXP) if exponentiation will produce an underflow
+-long double safe_exp(long double ln) {
++double safe_exp(double ln) {
+     if (ln < LDBL_MIN_EXP) {  // -16381
+         return LDBL_MIN;      // 3.3621e-4932
+     } else {
+@@ -357,7 +357,7 @@
+     }
+ }
+ 
+-BigFloat big_exp(long double ln) {
++BigFloat big_exp(double ln) {
+     BigFloat x, result;
+     x.FromDouble(ln);
+     result = ttmath::Exp(x);
+@@ -365,29 +365,29 @@
+ }
+ 
+ // 'safe' log summation for probabilities
+-long double logsumexp_probs(const vector<long double>& lnv) {
+-    vector<long double>::const_iterator i = lnv.begin();
+-    long double maxN = *i;
++double logsumexp_probs(const vector<double>& lnv) {
++    vector<double>::const_iterator i = lnv.begin();
++    double maxN = *i;
+     ++i;
+     for (; i != lnv.end(); ++i) {
+         if (*i > maxN)
+             maxN = *i;
+     }
+     BigFloat sum = 0;
+-    for (vector<long double>::const_iterator i = lnv.begin(); i != lnv.end(); ++i) {
++    for (vector<double>::const_iterator i = lnv.begin(); i != lnv.end(); ++i) {
+         sum += big_exp(*i - maxN);
+     }
+     BigFloat maxNb; maxNb.FromDouble(maxN);
+     BigFloat bigResult = maxNb + ttmath::Ln(sum);
+-    long double result;
++    double result;
+     return bigResult.ToDouble();
+ }
+ 
+ // unsafe, kept for potential future use
+-long double logsumexp(const vector<long double>& lnv) {
+-    long double maxAbs, minN, maxN, c;
+-    vector<long double>::const_iterator i = lnv.begin();
+-    long double n = *i;
++double logsumexp(const vector<double>& lnv) {
++    double maxAbs, minN, maxN, c;
++    vector<double>::const_iterator i = lnv.begin();
++    double n = *i;
+     maxAbs = n; maxN = n; minN = n;
+     ++i;
+     for (; i != lnv.end(); ++i) {
+@@ -404,36 +404,36 @@
+     } else {
+         c = maxN;
+     }
+-    long double sum = 0;
+-    for (vector<long double>::const_iterator i = lnv.begin(); i != lnv.end(); ++i) {
++    double sum = 0;
++    for (vector<double>::const_iterator i = lnv.begin(); i != lnv.end(); ++i) {
+         sum += exp(*i - c);
+     }
+     return c + log(sum);
+ }
+ 
+-long double betaln(const vector<long double>& alphas) {
+-    vector<long double> gammalnAlphas;
++double betaln(const vector<double>& alphas) {
++    vector<double> gammalnAlphas;
+     gammalnAlphas.resize(alphas.size());
+     transform(alphas.begin(), alphas.end(), gammalnAlphas.begin(), gammaln);
+     return sum(gammalnAlphas) - gammaln(sum(alphas));
+ }
+ 
+-long double beta(const vector<long double>& alphas) {
++double beta(const vector<double>& alphas) {
+     return exp(betaln(alphas));
+ }
+ 
+-long double hoeffding(double successes, double trials, double prob) {
++double hoeffding(double successes, double trials, double prob) {
+     return 0.5 * exp(-2 * pow(trials * prob - successes, 2) / trials);
+ }
+ 
+-long double hoeffdingln(double successes, double trials, double prob) {
++double hoeffdingln(double successes, double trials, double prob) {
+     return log(0.5) + (-2 * pow(trials * prob - successes, 2) / trials);
+ }
+ 
+ // the sum of the harmonic series 1, n
+-long double harmonicSum(int n) {
+-    long double r = 0;
+-    long double i = 1;
++double harmonicSum(int n) {
++    double r = 0;
++    double i = 1;
+     while (i <= n) {
+         r += 1 / i;
+         ++i;
+@@ -557,19 +557,19 @@
+ 
+ }
+ 
+-long double string2float(const string& s) {
+-    long double r;
++double string2float(const string& s) {
++    double r;
+     convert(s, r);
+     return r;
+ }
+ 
+-long double log10string2ln(const string& s) {
+-    long double r;
++double log10string2ln(const string& s) {
++    double r;
+     convert(s, r);
+     return log102ln(r);
+ }
+ 
+-long double safedivide(long double a, long double b) {
++double safedivide(double a, double b) {
+     if (b == 0) {
+         if (a == 0) {
+             return 1;
+@@ -684,12 +684,12 @@
+ }
+ 
+ // normalize vector sum to 1
+-void normalizeSumToOne(vector<long double>& v) {
+-    long double sum = 0;
+-    for (vector<long double>::iterator i = v.begin(); i != v.end(); ++i) {
++void normalizeSumToOne(vector<double>& v) {
++    double sum = 0;
++    for (vector<double>::iterator i = v.begin(); i != v.end(); ++i) {
+         sum += *i;
+     }
+-    for (vector<long double>::iterator i = v.begin(); i != v.end(); ++i) {
++    for (vector<double>::iterator i = v.begin(); i != v.end(); ++i) {
+         *i /= sum;
+     }
+ }
+--- a/src/Utility.h
++++ b/src/Utility.h
+@@ -21,31 +21,31 @@
+ 
+ typedef ttmath::Big<TTMATH_BITS(256), TTMATH_BITS(64)> BigFloat;
+ 
+-long double factorial(int);
++double factorial(int);
+ short qualityChar2ShortInt(char c);
+-long double qualityChar2LongDouble(char c);
+-long double lnqualityChar2ShortInt(char c);
++double qualityChar2LongDouble(char c);
++double lnqualityChar2ShortInt(char c);
+ char qualityInt2Char(short i);
+-//long double phred2float(int qual);
+-long double phred2ln(int qual);
+-long double ln2phred(long double prob);
+-long double ln2log10(long double prob);
+-long double log102ln(long double prob);
+-long double phred2float(int qual);
+-long double float2phred(long double prob);
+-long double big2phred(const BigFloat& prob);
+-long double nan2zero(long double x);
+-long double powln(long double m, int n);
++//double phred2float(int qual);
++double phred2ln(int qual);
++double ln2phred(double prob);
++double ln2log10(double prob);
++double log102ln(double prob);
++double phred2float(int qual);
++double float2phred(double prob);
++double big2phred(const BigFloat& prob);
++double nan2zero(double x);
++double powln(double m, int n);
+ // here 'joint' means 'probability that we have a vector entirely composed of true bases'
+-long double jointQuality(const std::vector<short>& quals);
+-long double jointQuality(const std::string& qualstr);
++double jointQuality(const std::vector<short>& quals);
++double jointQuality(const std::string& qualstr);
+ std::vector<short> qualities(const std::string& qualstr);
+ // 
+-long double sumQuality(const std::string& qualstr);
+-long double minQuality(const std::string& qualstr);
++double sumQuality(const std::string& qualstr);
++double minQuality(const std::string& qualstr);
+ short minQuality(const std::vector<short>& qualities);
+-long double averageQuality(const std::string& qualstr);
+-long double averageQuality(const std::vector<short>& qualities);
++double averageQuality(const std::string& qualstr);
++double averageQuality(const std::vector<short>& qualities);
+ //unsigned int factorial(int n);
+ bool stringInVector(string item, vector<string> items);
+ int upper(int c); // helper to below, wraps toupper
+@@ -54,31 +54,31 @@
+ string strip(string const& str, char const* separators = " \t");
+ 
+ int binomialCoefficient(int n, int k);
+-long double binomialCoefficientLn(int k, int n);
+-long double binomialProb(int k, int n, long double p);
+-long double impl_binomialProbln(int k, int n, long double p);
+-long double binomialProbln(int k, int n, long double p);
++double binomialCoefficientLn(int k, int n);
++double binomialProb(int k, int n, double p);
++double impl_binomialProbln(int k, int n, double p);
++double binomialProbln(int k, int n, double p);
+ 
+-long double poissonpln(int observed, int expected);
+-long double poissonp(int observed, int expected);
+-long double poissonPvalLn(int a, int b);
++double poissonpln(int observed, int expected);
++double poissonp(int observed, int expected);
++double poissonPvalLn(int a, int b);
+ 
+-long double gammaln( long double x);
+-long double factorial( int n);
++double gammaln( double x);
++double factorial( int n);
+ double factorialln( int n);
+-long double impl_factorialln( int n);
++double impl_factorialln( int n);
+ 
+ #define MAX_FACTORIAL_CACHE_SIZE 100000
+ 
+-class FactorialCache : public map<int, long double> {
++class FactorialCache : public map<int, double> {
+ public:
+-    long double factorialln(int n) {
+-        map<int, long double>::iterator f = find(n);
++    double factorialln(int n) {
++        map<int, double>::iterator f = find(n);
+         if (f == end()) {
+             if (size() > MAX_FACTORIAL_CACHE_SIZE) {
+                 clear();
+             }
+-            long double fln = impl_factorialln(n);
++            double fln = impl_factorialln(n);
+             insert(make_pair(n, fln));
+             return fln;
+         } else {
+@@ -89,17 +89,17 @@
+ 
+ #define MAX_BINOMIAL_CACHE_SIZE 100000
+ 
+-class BinomialCache : public map<long double, map<pair<int, int>, long double> > {
++class BinomialCache : public map<double, map<pair<int, int>, double> > {
+ public:
+-    long double binomialProbln(int k, int n, long double p) {
+-        map<pair<int, int>, long double>& t = (*this)[p];
++    double binomialProbln(int k, int n, double p) {
++        map<pair<int, int>, double>& t = (*this)[p];
+         pair<int, int> kn = make_pair(k, n);
+-        map<pair<int, int>, long double>::iterator f = t.find(kn);
++        map<pair<int, int>, double>::iterator f = t.find(kn);
+         if (f == t.end()) {
+             if (t.size() > MAX_BINOMIAL_CACHE_SIZE) {
+                 t.clear();
+             }
+-            long double bln = impl_binomialProbln(k, n, p);
++            double bln = impl_binomialProbln(k, n, p);
+             t.insert(make_pair(kn, bln));
+             return bln;
+         } else {
+@@ -108,33 +108,33 @@
+     }
+ };
+ 
+-long double cofactor( int n, int i);
+-long double cofactorln( int n, int i);
++double cofactor( int n, int i);
++double cofactorln( int n, int i);
+ 
+-long double harmonicSum(int n);
++double harmonicSum(int n);
+ 
+-long double safedivide(long double a, long double b);
++double safedivide(double a, double b);
+ 
+-long double safe_exp(long double ln);
++double safe_exp(double ln);
+ 
+-BigFloat big_exp(long double ln);
++BigFloat big_exp(double ln);
+ 
+-long double logsumexp_probs(const vector<long double>& lnv);
+-long double logsumexp(const vector<long double>& lnv);
++double logsumexp_probs(const vector<double>& lnv);
++double logsumexp(const vector<double>& lnv);
+ 
+-long double betaln(const vector<long double>& alphas);
+-long double beta(const vector<long double>& alphas);
++double betaln(const vector<double>& alphas);
++double beta(const vector<double>& alphas);
+ 
+-long double hoeffding(double successes, double trials, double prob);
+-long double hoeffdingln(double successes, double trials, double prob);
++double hoeffding(double successes, double trials, double prob);
++double hoeffdingln(double successes, double trials, double prob);
+ 
+ int levenshteinDistance(const std::string source, const std::string target);
+ bool isTransition(string& ref, string& alt);
+ 
+ string dateStr(void);
+ 
+-long double string2float(const string& s);
+-long double log10string2ln(const string& s);
++double string2float(const string& s);
++double log10string2ln(const string& s);
+ 
+ string mergeCigar(const string& c1, const string& c2);
+ vector<pair<int, string> > splitCigar(const string& cigarStr);
+@@ -145,7 +145,7 @@
+ 
+ std::string operator*(std::string const &s, size_t n);
+ 
+-void normalizeSumToOne(vector<long double>&);
++void normalizeSumToOne(vector<double>&);
+ 
+ void addLinesFromFile(vector<string>& v, const string& f);
+ 
+--- a/src/freebayes.cpp
++++ b/src/freebayes.cpp
+@@ -306,7 +306,7 @@
+         coverage = countAlleles(samples);
+ 
+         // estimate theta using the haplotype length
+-        long double theta = parameters.TH * parser->lastHaplotypeLength;
++        double theta = parameters.TH * parser->lastHaplotypeLength;
+ 
+         // if we have only one viable allele, we don't have evidence for variation at this site
+         if (!parser->hasInputVariantAllelesAtCurrentPosition() && !parameters.reportMonomorphic && genotypeAlleles.size() <= 1 && genotypeAlleles.front().isReference()) {
+@@ -413,7 +413,7 @@
+         BigFloat pVar = 1.0;
+         BigFloat pHom = 0.0;
+ 
+-        long double bestComboOddsRatio = 0;
++        double bestComboOddsRatio = 0;
+ 
+         bool bestOverallComboIsHet = false;
+         GenotypeCombo bestCombo; // = NULL;
+@@ -524,11 +524,11 @@
+         // TODO factor out the following blocks as they are repeated from above
+ 
+         // re-get posterior normalizer
+-        vector<long double> comboProbs;
++        vector<double> comboProbs;
+         for (list<GenotypeCombo>::iterator gc = genotypeCombos.begin(); gc != genotypeCombos.end(); ++gc) {
+             comboProbs.push_back(gc->posteriorProb);
+         }
+-        long double posteriorNormalizer = logsumexp_probs(comboProbs);
++        double posteriorNormalizer = logsumexp_probs(comboProbs);
+ 
+         // recalculate posterior normalizer
+         pVar = 1.0;
