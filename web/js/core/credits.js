@@ -1504,7 +1504,7 @@ export const NOTES = [
   {
     id: "attribution-data",
     title: "Reference data that requires attribution",
-    text: "GTDB is CC BY-SA 4.0 (attribution; adapted versions shared under the same licence): the species-check database is a converted form of GTDB R214 sketches. The Bakta database, the MOB-suite database and the CheckM reference data are CC BY 4.0 on Zenodo, and UniProt is CC BY 4.0. Hosting a mirror of any of these means keeping the attribution and the licence notice with it. NCBI places no restrictions on its molecular data and asks for acknowledgement. PubMLST asks for this acknowledgement in publications: \"This publication made use of the PubMLST website (https://pubmlst.org/) sited at the University of Oxford. The development of that website was funded by the Wellcome Trust.\"",
+    text: "GTDB is CC BY-SA 4.0 (attribution; adapted versions shared under the same licence): the species-check database is a converted form of GTDB R214 sketches. The Bakta database, the MOB-suite database and the CheckM reference data are CC BY 4.0 on Zenodo, and UniProt is CC BY 4.0. Hosting a mirror of any of these means keeping the attribution and the licence notice with it. NCBI places no restrictions on its molecular data and asks for acknowledgement.",
   },
   {
     id: "cite-versions",
