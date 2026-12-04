@@ -92,6 +92,8 @@ export const snippy = {
     { name: "snps.aligned.fa", label: "Core alignment input (FASTA)" },
     { name: "snps.log", label: "Full log" },
   ],
+  // the reference the user gave, then the reads against it and the calls
+  browse: [{ input: FASTA_RE }, { name: "snps.bam" }, { name: "snps.bam.bai" }, { name: "snps.vcf" }],
 
   buildEnv() {
     return { PERL5LIB: "/opt/bioperl/lib", TMPDIR: "/tmp", HOME: "/work" };

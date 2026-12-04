@@ -625,5 +625,44 @@
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
+
+  <template id="tpl-browser">
+    <section class="wf-head">
+      <p class="eyebrow">Genome browser</p>
+      <h2>Look at reads, variants and genes</h2>
+      <p class="lede">Open a reference with its alignments, variants and annotations, or an assembly graph. Files are read where they are, nothing is copied or uploaded; a missing FASTA or BAM index is made here.</p>
+    </section>
+
+    <div class="panel inputs gb-inputs">
+      <div class="field reads">
+        <span class="label">Files</span>
+        <label class="drop" id="gb-drop">
+          <input type="file" id="gb-files" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop a reference and its tracks</strong> or click to choose<br><small>FASTA · GenBank (.gbff) · GFF3 · BAM/CRAM (+ index) · VCF · BED · GFA assembly graph</small></span>
+        </label>
+        <div class="picked" id="gb-loaded" hidden></div>
+      </div>
+      <div class="actions">
+        <span class="hint" id="gb-status" role="status" aria-live="polite"></span>
+        <button type="button" class="link gb-clear" id="gb-clear">Close all</button>
+      </div>
+    </div>
+
+    <p class="gb-empty" id="gb-empty">Tip: the Variants, Annotation and assembly workflows have an <em>Open in genome browser</em> button next to their downloads.</p>
+    <div id="gb-stage" hidden>
+      <section class="panel gb-graph-panel" id="gb-graph-panel" hidden>
+        <div class="results-head">
+          <h3>Assembly graph</h3>
+          <p class="verdict mono" id="gb-graph-title"></p>
+        </div>
+        <canvas class="gb-graph" id="gb-graph" aria-label="Assembly graph"></canvas>
+        <p class="gb-graph-info" id="gb-graph-info"></p>
+      </section>
+      <section class="panel gb-igv-panel">
+        <div id="gb-igv" class="gb-igv"></div>
+      </section>
+    </div>
+  </template>
 </body>
 </html>

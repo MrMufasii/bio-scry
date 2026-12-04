@@ -4,6 +4,7 @@ import { WORKFLOWS } from "./workflows/index.js";
 import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles } from "./engine/tools.js";
 import * as datastore from "./engine/datastore.js";
 import { servePython } from "./engine/pool.js";
+import { genomeBrowser } from "./browser/genome-browser.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -37,11 +38,17 @@ for (const wf of WORKFLOWS) {
 }
 
 let running = null; // { worker, timer }
+let shown = null; // the workflow on screen
 
 function openWorkflow(wf) {
   if (running) return;
   for (const w of WORKFLOWS) w.button.setAttribute("aria-current", String(w === wf));
   const main = $("#workflow");
+  // A workflow with results keeps its page while another view is open (genome browser).
+  if (shown && !shown.mount) shown.saved = $("#results", main) && !$("#results", main).hidden ? [...main.childNodes] : null;
+  shown = wf;
+  if (wf.mount) { wf.mount(main); return; }
+  if (wf.saved) { main.replaceChildren(...wf.saved); return; }
   main.replaceChildren($("#" + wf.template).content.cloneNode(true));
   if (missing.length) {
     const n = document.createElement("div");
@@ -214,7 +221,7 @@ function run(wf, root, files, values) {
     });
     if (!ok && current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
     $("h3", progress).textContent = ok ? `Finished in ${elapsed.textContent}` : "Stopped with an error";
-    showResults(wf, root, outputs, ok);
+    showResults(wf, root, outputs, ok, files);
   }
   function failed(message) {
     finish();
@@ -281,6 +288,35 @@ function registerTools(tools) {
 function outputName(out, outputs) {
   if (out.name) return outputs[out.name] ? out.name : null;
   return Object.keys(outputs).find((k) => k.endsWith(out.suffix)) || null;
+}
+
+/**
+ * "Open in genome browser": the files a workflow names in wf.browse, each an
+ * output spec ({ name } or { suffix }, as in wf.outputs) or { input: RegExp } for
+ * one of the files the user gave (Snippy's reference).
+ */
+function addBrowseButton(wf, downloads, outputs, inputs) {
+  const files = [];
+  for (const spec of wf.browse) {
+    if (spec.input) {
+      const f = inputs.find((x) => spec.input.test(x.name));
+      if (f) files.push(f);
+      continue;
+    }
+    const name = outputName(spec, outputs);
+    if (name) files.push(new File([outputs[name]], name));
+  }
+  if (!files.length) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "browse";
+  b.textContent = "Open in genome browser";
+  b.title = files.map((f) => f.name).join(", ");
+  b.addEventListener("click", () => {
+    openWorkflow(genomeBrowser);
+    genomeBrowser.open(files);
+  });
+  downloads.prepend(b);
 }
 
 // --- reference databases ----------------------------------------------------------------
@@ -371,7 +407,7 @@ function setupData(wf, root, onReady) {
 }
 
 // --- results ---------------------------------------------------------------------------
-async function showResults(wf, root, outputs, ok) {
+async function showResults(wf, root, outputs, ok, inputs = []) {
   const results = $("#results", root);
   const downloads = $("#downloads", root);
   downloads.replaceChildren();
@@ -388,6 +424,7 @@ async function showResults(wf, root, outputs, ok) {
     a.querySelector("small").textContent = name;
     downloads.append(a);
   }
+  if (ok && wf.browse) addBrowseButton(wf, downloads, outputs, inputs);
   results.hidden = false;
   const verdict = $("#verdict", root);
   if (wf.renderResults) {
@@ -535,8 +572,8 @@ openWorkflow(WORKFLOWS[0]);
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
   // Render a results screen from sample outputs.
   globalThis.benchtopDebug = {
-    showResults: (outputs, id = "flye") =>
-      showResults(WORKFLOWS.find((w) => w.id === id), $("#workflow"), outputs, true),
+    showResults: (outputs, id = "flye", inputs = []) =>
+      showResults(WORKFLOWS.find((w) => w.id === id), $("#workflow"), outputs, true, inputs),
   };
   // ?wf=spades&autorun=<url>[,<url>]&type=--nano-hq&mode=--isolate&threads=8 : load
   // reads from URLs and run, then store timings in localStorage("autorun-result").

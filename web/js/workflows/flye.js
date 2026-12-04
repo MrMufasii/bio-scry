@@ -45,6 +45,7 @@ flye_fast.install()
     { name: "assembly_info.txt", label: "Contig table" },
     { name: "flye.log", label: "Full log" },
   ],
+  browse: [{ name: "assembly.fasta" }, { name: "assembly_graph.gfa" }],
 
   /** Contig records for the results screen. */
   async contigs(outputs) {

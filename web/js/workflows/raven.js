@@ -55,6 +55,7 @@ export const raven = {
     { name: "assembly.gfa", label: "Assembly graph (GFA)" },
     { name: "raven.log", label: "Full log" },
   ],
+  browse: [{ name: "assembly.fasta" }, { name: "assembly.gfa" }],
   coverage: false,
 
   async contigs(outputs) {
