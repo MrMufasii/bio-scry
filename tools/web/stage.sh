@@ -286,3 +286,11 @@ du -sh "$VENDOR"/*
 
 # igv.js for the genome browser view (web/vendor/igv)
 "$REPO/tools/igv/fetch.sh"
+
+# Genome browser tools: Primer3 (primer3_core 2.6.1) for primer design (web/vendor/primer3)
+if [ -f "$BUILD_ROOT/dist-web/primer3/primer3_core.wasm" ]; then
+    mkdir -p "$VENDOR/primer3"
+    cp "$BUILD_ROOT"/dist-web/primer3/primer3_core.{js,wasm} "$BUILD_ROOT/dist-web/primer3/LICENSE" "$VENDOR/primer3/"
+else
+    echo "skipping Primer3 (build: TARGET=web tools/primer3/build.sh)" >&2
+fi
