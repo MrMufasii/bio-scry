@@ -53,9 +53,9 @@ build_muslm() {
 }
 
 build_hmmer() {
-    # Infernal 1.1.5 / HMMER 3.4 with Bakta's patches plus ours (tools/checkm/patches):
-    # Easel's CPU check on arm64, and a 4 KB stdio buffer for SSI lookups in
-    # WebAssembly (hmmfetch -f with 650 keys: 30 s -> 2 s).
+    # Infernal 1.1.5 / HMMER 3.4 with Bakta's patches plus ours (tools/checkm/patches:
+    # Easel's CPU check on arm64). hmmfetch's SSI lookups (seek, read a few bytes)
+    # are fast in WebAssembly through tools/common/stdio-buffers.c's read-ahead.
     fetch http://eddylab.org/infernal/infernal-1.1.5.tar.gz infernal-1.1.5.tar.gz
     local src="$SRC/infernal" p
     if [ ! -d "$src" ]; then
