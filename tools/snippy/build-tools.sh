@@ -20,6 +20,10 @@ WORK="$BUILD_ROOT/build-snippy-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/snippy-tools"; else OUT="$BUILD_ROOT/dist-$TARGET/snippy"; fi
 TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(htslib samtools bcftools bwa seqtk)
 NAME=snippy-tools
+# 32-bit WebAssembly (faster; see toolchain.sh): bwa (~850 MB with 8 threads, whatever
+# the input size) and freebayes (tens of MB), with vcflib, which reuses freebayes's
+# objects. samtools stays 64-bit: its sort holds up to Snippy's --ram in memory.
+WASM_MEM32_TOOLS="bwa freebayes vcflib"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
 
@@ -58,12 +62,13 @@ make_target() { # make args... (LDFLAGS set to the real link flags for WebAssemb
 
 HTS_CONF=(--disable-lzma --disable-libcurl --disable-gcs --disable-s3 --without-libdeflate --disable-plugins)
 
-build_htslib() {
+build_htslib() { # [lib]: the library only (as a dependency), without installing bgzip/tabix
     fetch https://github.com/samtools/htslib/releases/download/1.25/htslib-1.25.tar.bz2 htslib-1.25.tar.bz2
     unpack htslib-1.25.tar.bz2 htslib
     work_copy htslib
     autoconf_build htslib "${HTS_CONF[@]}"
     make_target lib-static bgzip tabix
+    [ "${1:-}" = lib ] && return
     install_bin "$WORK/htslib/bgzip$EXE" bgzip
     install_bin "$WORK/htslib/tabix$EXE" tabix
 }
@@ -71,7 +76,7 @@ build_htslib() {
 build_samtools() {
     fetch https://github.com/samtools/samtools/releases/download/1.25/samtools-1.25.tar.bz2 samtools-1.25.tar.bz2
     unpack samtools-1.25.tar.bz2 samtools
-    [ -f "$WORK/htslib/libhts.a" ] || build_htslib
+    [ -f "$WORK/htslib/libhts.a" ] || build_htslib lib
     work_copy samtools
     autoconf_build samtools --with-htslib="$WORK/htslib" --without-curses
     make_target samtools
@@ -81,7 +86,7 @@ build_samtools() {
 build_bcftools() {
     fetch https://github.com/samtools/bcftools/releases/download/1.25/bcftools-1.25.tar.bz2 bcftools-1.25.tar.bz2
     unpack bcftools-1.25.tar.bz2 bcftools
-    [ -f "$WORK/htslib/libhts.a" ] || build_htslib
+    [ -f "$WORK/htslib/libhts.a" ] || build_htslib lib
     work_copy bcftools
     autoconf_build bcftools --with-htslib="$WORK/htslib"
     make_target bcftools
@@ -164,7 +169,7 @@ build_freebayes() {
     fetch https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz simde-0.8.2.tar.gz
     unpack simde-0.8.2.tar.gz simde
     rm -rf "$SRC/include/simde"; cp -R "$SRC/simde/simde" "$SRC/include/simde"
-    [ -f "$WORK/htslib/libhts.a" ] || build_htslib
+    [ -f "$WORK/htslib/libhts.a" ] || build_htslib lib
     local S="$SRC/freebayes" O="$WORK/freebayes"
     local inc=(-I"$S/src" -I"$S/contrib" -I"$S/contrib/ttmath" -I"$S/contrib/vcflib-min/include"
                -I"$S/contrib/vcflib-min/include/vcflib" -I"$S/contrib/fastahack"
@@ -214,7 +219,7 @@ build_vcflib() {
 build_vt() {
     fetch https://github.com/atks/vt/archive/refs/tags/0.57721.tar.gz vt-0.57721.tar.gz
     unpack vt-0.57721.tar.gz vt
-    [ -f "$WORK/htslib/libhts.a" ] || build_htslib
+    [ -f "$WORK/htslib/libhts.a" ] || build_htslib lib
     work_copy vt
     cd "$WORK/vt"
     sed -i.orig -e "s#-I./lib/htslib#-I$WORK/htslib#" -e "s#^LIBHTS = .*#LIBHTS = $WORK/htslib/libhts.a#" \

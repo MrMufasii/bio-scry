@@ -9,11 +9,15 @@
 #   64 (the default): Memory64, 64-bit pointers and size_t, up to 16 GB.
 #   32: classic 32-bit WebAssembly, up to 4 GB. Faster: V8 checks 32-bit memory
 #       accesses with guard pages, but has to bounds-check every 64-bit one.
-#       Note that `long` and size_t are 32-bit there (64-bit natively).
-# A build script picks its default with WASM_MEM_DEFAULT before sourcing this file;
-# WASM_MEM=32|64 in the environment overrides it. Also provided for WebAssembly
-# builds: MEM64 (the -sMEMORY64 flag or nothing), WASM_LIBDIR (Emscripten's library
-# dir for this memory model), EMBUILDER_ARCH (--wasm64 or nothing).
+#       Note that `long` and size_t are 32-bit there (64-bit natively), so a tool
+#       qualifies only if it fits in 4 GB on real bacterial data and does not count
+#       in `long` (see README, "32-bit WebAssembly").
+# A build script names its 32-bit tools in WASM_MEM32_TOOLS (and the tools of this
+# run in TOOLS); a run that spans both models runs the script once per model.
+# WASM_MEM=32|64 in the environment overrides that for every tool. 32-bit builds
+# use their own build directory (<WORK>-m32). Also provided for WebAssembly builds:
+# MEM64 (the -sMEMORY64 flag or nothing), WASM_LIBDIR (Emscripten's library dir for
+# this memory model), EMBUILDER_ARCH (--wasm64 or nothing).
 # Experiments (all off by default):
 #   WASM_VARIANT=name   build into build-<x>-<target>-name and dist-<target>/<x>-name,
 #                       so a variant does not replace the regular build
@@ -21,10 +25,22 @@
 #   WASM_LTO=1          -flto at compile and link time
 #   WASM_LINK_EXTRA=... appended to the link flags
 COMMON="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WASM_MEM="${WASM_MEM:-${WASM_MEM_DEFAULT:-64}}"
+if [ "$TARGET" != native ] && [ -z "${WASM_MEM:-}" ] && [ -n "${WASM_MEM32_TOOLS:-}" ]; then
+    _m32=(); _m64=()
+    for _t in "${TOOLS[@]}"; do
+        case " $WASM_MEM32_TOOLS " in *" $_t "*) _m32+=("$_t") ;; *) _m64+=("$_t") ;; esac
+    done
+    if [ ${#_m32[@]} -gt 0 ] && [ ${#_m64[@]} -gt 0 ]; then
+        WASM_MEM=64 "$0" "${_m64[@]}" && WASM_MEM=32 "$0" "${_m32[@]}"
+        exit $?
+    fi
+    if [ ${#_m32[@]} -gt 0 ]; then WASM_MEM=32; else WASM_MEM=64; fi
+fi
+WASM_MEM="${WASM_MEM:-64}"
 case "$WASM_MEM" in 32|64) ;; *) echo "WASM_MEM must be 32 or 64" >&2; exit 1 ;; esac
-if [ "$TARGET" != native ] && [ -n "${WASM_VARIANT:-}" ]; then
-    WORK="$WORK-$WASM_VARIANT"; OUT="$OUT-$WASM_VARIANT"
+if [ "$TARGET" != native ]; then
+    if [ "$WASM_MEM" = 32 ]; then WORK="$WORK-m32"; fi
+    if [ -n "${WASM_VARIANT:-}" ]; then WORK="$WORK-$WASM_VARIANT"; OUT="$OUT-$WASM_VARIANT"; fi
 fi
 mkdir -p "$DL" "$SRC" "$WORK" "$OUT"
 

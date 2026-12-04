@@ -24,6 +24,10 @@ WORK="$BUILD_ROOT/build-qc-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/qc"; else OUT="$BUILD_ROOT/dist-$TARGET/qc"; fi
 TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats)
 NAME=qc
+# 32-bit WebAssembly (faster; see toolchain.sh): Filtlong (~250 MB whatever the input
+# size; counts in long long). fastp stays 64-bit: it counts bases in `long` and sizes
+# its duplicate filter in it (2^32 bits), both 32-bit in 32-bit WebAssembly.
+WASM_MEM32_TOOLS="filtlong"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
 PREFIX="$WORK/prefix"
