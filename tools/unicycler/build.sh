@@ -148,8 +148,9 @@ if [ "$TARGET" != native ]; then
         SHIMB="$BUILD_ROOT/wasm-shim"
         for t in app/blast/tblastn app/blastdb/makeblastdb; do
             b="$(basename "$t")"
-            line="$(grep -E "emxx-exec .* -o $b\$" "$BW.make.log" | tail -1)"
-            [ -n "$line" ] || die "no link command for $b in $BW.make.log"
+            mlog="$BW/build/$(dirname "$t")/make_$b.log"  # the toolkit keeps a log per program
+            line="$(grep -E "emxx-exec .* -o $b\$" "$mlog" | tail -1 || true)"
+            [ -n "$line" ] || die "no link command for $b in $mlog"
             say "relink $b"
             args="${line#*emxx-exec}"; args="${args% -o $b}"
             # shellcheck disable=SC2086

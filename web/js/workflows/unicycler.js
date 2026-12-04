@@ -38,6 +38,21 @@ export const unicycler = {
     makeblastdb: "vendor/unicycler/makeblastdb",
     tblastn: "vendor/unicycler/tblastn",
   },
+  // Helper Pythons align long reads and finalise long-read bridges in parallel (see
+  // tools/unicycler/py/unicycler_web.py); each needs Unicycler and its C++ library.
+  python: {
+    packages: [{ url: "vendor/unicycler/unicycler-py.zip", extractDir: "/opt/unicycler" }],
+    helperSetup: `
+sys.path[:0] = ["/opt/unicycler"]
+import unicycler_web
+unicycler_web.setup_helper()
+import js
+from pyodide.http import pyfetch
+_so = await (await pyfetch(str(js.bioRoot) + "vendor/unicycler/cpp_functions.so")).bytes()
+with open("/opt/unicycler/unicycler/cpp_functions.so", "wb") as _f:
+    _f.write(_so)
+`,
+  },
   example: {
     files: [
       { url: "vendor/unicycler/examples/short_reads_1.fastq.gz", name: "short_reads_1.fastq.gz" },

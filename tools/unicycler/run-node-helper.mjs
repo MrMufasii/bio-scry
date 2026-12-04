@@ -19,6 +19,8 @@ import sys
 sys.path[:0] = ["/opt", "/opt/unicycler"]
 import biobridge
 biobridge.install()
+import unicycler_web
+unicycler_web.setup_helper()
 `);
 const runJob = pyodide.pyimport("biobridge").run_job;
 parentPort.on("message", (m) => {

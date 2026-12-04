@@ -48,13 +48,7 @@ def setup(spades_py, cpp_functions=None):
         os.chmod(path, 0o755)
     os.environ["PATH"] = BIN_DIR + os.pathsep + os.environ.get("PATH", "/usr/bin")
 
-    # multiprocessing.dummy.Pool: Unicycler's thread pools (long-read alignment goes
-    # to helper Pythons when enable_parallel() was called; see below).
-    mp = sys.modules["multiprocessing"]
-    dummy = types.ModuleType("multiprocessing.dummy")
-    dummy.Pool = _make_pool(biobridge._Pool)
-    mp.dummy = dummy
-    sys.modules["multiprocessing.dummy"] = dummy
+    setup_helper()
 
     # poll() is None until the captured stdout has been read.
     base = subprocess.Popen
@@ -99,19 +93,52 @@ def enable_parallel(workers):
 def _make_pool(base):
     class Pool(base):
         def imap(self, func, iterable, chunksize=None):
-            if _parallel_workers > 1 and getattr(func, "__name__", "") == "seqan_alignment_one_arg":
+            name = getattr(func, "__name__", "")
+            if _parallel_workers > 1 and name == "seqan_alignment_one_arg":
                 return _parallel_seqan(func, list(iterable))
+            if _parallel_workers > 1 and name == "finalise_bridge":
+                return _parallel_finalise(list(iterable))
             return base.imap(self, func, iterable, chunksize)
 
         imap_unordered = imap
     return Pool
 
 
-def _parallel_seqan(func, arg_list):
+def _pmap(calls):
+    """Run [(function, args, kwargs)] on the helper Pythons; results in call order."""
     import pickle
     import biobridge
     import js
     from pyodide.ffi import run_sync, to_js
+    ctx = pickle.dumps(calls, protocol=pickle.HIGHEST_PROTOCOL)
+    res = run_sync(js.bioParallelMap(biobridge._CALL_JOB, "", to_js(memoryview(ctx)), len(calls),
+                                     to_js([]), _parallel_workers))
+    out = []
+    for r in res:
+        ok, value = pickle.loads(bytes(r.to_py()))
+        if not ok:
+            raise value
+        out.append(value)
+    return out
+
+
+def _chunks(items, nchunks, size):
+    """Consecutive chunks of items, of about equal total size(item)."""
+    nchunks = max(1, min(len(items), nchunks))
+    total = sum(size(x) for x in items) or 1
+    chunks, cur, acc = [], [], 0
+    for x in items:
+        cur.append(x)
+        acc += size(x)
+        if acc >= total * (len(chunks) + 1) / nchunks:
+            chunks.append(cur)
+            cur = []
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def _parallel_seqan(func, arg_list):
     import unicycler.unicycler_align as ua
 
     if not arg_list:
@@ -125,28 +152,10 @@ def _parallel_seqan(func, arg_list):
     reads = [(a[0].name, a[0].sequence, ';'.join(x.get_concise_string() for x in a[9]))
              for a in arg_list if a[0].get_length() >= min_align_length]
 
-    # Chunks of about equal bases, in read order.
-    nchunks = max(1, min(len(reads), _parallel_workers * _CHUNKS_PER_WORKER))
-    total = sum(len(r[1]) for r in reads) or 1
-    chunks, cur, acc = [], [], 0
-    for r in reads:
-        cur.append(r)
-        acc += len(r[1])
-        if acc >= total * (len(chunks) + 1) / nchunks:
-            chunks.append(cur)
-            cur = []
-    if cur:
-        chunks.append(cur)
-
-    calls = [(align_chunk, (refs, params, chunk), {}) for chunk in chunks]
-    ctx = pickle.dumps(calls, protocol=pickle.HIGHEST_PROTOCOL)
-    res = run_sync(js.bioParallelMap(biobridge._CALL_JOB, "", to_js(memoryview(ctx)), len(calls),
-                                     to_js([]), _parallel_workers))
+    chunks = _chunks(reads, _parallel_workers * _CHUNKS_PER_WORKER, lambda r: len(r[1]))
+    results = _pmap([(align_chunk, (refs, params, chunk), {}) for chunk in chunks])
     done = {}
-    for chunk, r in zip(chunks, res):
-        ok, value = pickle.loads(bytes(r.to_py()))
-        if not ok:
-            raise value
+    for chunk, value in zip(chunks, results):
         for (name, _seq, _mm), per_sensitivity in zip(chunk, value):
             for s, out in enumerate(per_sensitivity):
                 done[(name, s)] = out
@@ -188,6 +197,52 @@ def align_chunk(refs, params, chunk):
                                    gap_extend, threshold, keep_bad, s)
              for s in range(sensitivity + 1)]
             for name, seq, mm in chunk]
+
+
+# Long-read bridges: each bridge's finalise() (consensus of its reads, then the best
+# graph path for it; C++ alignment and Python path search) depends only on that bridge
+# and the graph, and sets attributes of the bridge. Helpers finalise chunks of bridges
+# and return each bridge's new attributes, set here in the original order.
+
+def _parallel_finalise(arg_list):
+    if not arg_list:
+        return iter(())
+    chunks = _chunks(list(range(len(arg_list))), _parallel_workers * _CHUNKS_PER_WORKER * 2,
+                     lambda i: arg_list[i][0].predicted_time_to_finalise() + 0.01)
+    # Spread the slow bridges (Unicycler lists them first) over the chunks.
+    order = [i for c in chunks for i in c]
+    n = len(chunks)
+    chunks = [order[k::n] for k in range(n)]
+    results = _pmap([(finalise_chunk, ([arg_list[i] for i in c],), {}) for c in chunks])
+    outputs = [None] * len(arg_list)
+    for c, value in zip(chunks, results):
+        for i, (output, state) in zip(c, value):
+            arg_list[i][0].__dict__.update(state)
+            outputs[i] = output
+    return iter(outputs)
+
+
+def finalise_chunk(chunk):
+    """Helper side: finalise each bridge; return its output and its attributes."""
+    from unicycler.bridge_long_read import finalise_bridge
+    out = []
+    for args in chunk:
+        output = finalise_bridge(args)
+        state = {k: v for k, v in args[0].__dict__.items() if k != "graph"}
+        out.append((output, state))
+    return out
+
+
+def setup_helper():
+    """multiprocessing.dummy.Pool: Unicycler's thread pools (long-read alignment and
+    bridges go to helper Pythons when enable_parallel() was called; see above). Also
+    all a helper Python needs, after biobridge.install()."""
+    import biobridge
+    mp = sys.modules["multiprocessing"]
+    dummy = types.ModuleType("multiprocessing.dummy")
+    dummy.Pool = _make_pool(biobridge._Pool)
+    mp.dummy = dummy
+    sys.modules["multiprocessing.dummy"] = dummy
 
 
 def run(args):

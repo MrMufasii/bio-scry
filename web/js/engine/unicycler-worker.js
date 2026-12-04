@@ -8,8 +8,8 @@
 // tools/unicycler/py/unicycler_web.py for the few things set up for a Python without
 // processes or threads.
 //
-// Messages in:  { type: "run", files: File[], args: string[], env?: {} }
-//               replies: { type: "tool-result", id, result | error }
+// Messages in:  { type: "run", files: File[], args: string[], env?: {}, pythonWorkers?: n }
+//               replies: { type: "tool-result" | "pmap-result", id, result | error }
 // Messages out: { type: "log", text } | { type: "stage", name }
 //               | { type: "tool" | "share", ... } (requests to the page)
 //               | { type: "done", code, outputs: {name: Blob} } | { type: "error", message }
@@ -41,7 +41,7 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-async function runUnicycler({ files, args, env }) {
+async function runUnicycler({ files, args, env, pythonWorkers }) {
   log("Loading Python (Pyodide)…");
   const [pyodide, so] = await Promise.all([
     createPython(UNICYCLER_PACKAGES, log),
@@ -82,13 +82,18 @@ async function runUnicycler({ files, args, env }) {
     }
   };
 
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers);
+
   pyodide.globals.set("uni_args", pyodide.toPy([...args, "-o", OUT_DIR]));
+  pyodide.globals.set("python_workers", pythonWorkers || 1);
   const code = await pyodide.runPythonAsync(`
 import os, sys
 sys.path[:0] = ["/opt", "/opt/unicycler"]
 os.chdir("/work")
 import unicycler_web
 unicycler_web.setup("/opt/spades/bin/spades.py")
+unicycler_web.enable_parallel(python_workers)  # helper Pythons (long-read alignment, bridges)
 unicycler_web.run(list(uni_args))
 `);
 
