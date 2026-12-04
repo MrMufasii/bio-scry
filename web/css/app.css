@@ -786,3 +786,17 @@ svg.chart .ra-rev.alt { fill: color-mix(in srgb, var(--accent) 80%, var(--ink));
 .gbt-status { margin: 8px 0 0; min-height: 1.2em; font-size: 13px; }
 .gbt-status:empty { display: none; }
 @media (max-width: 720px) { .gbt-form .wide2 { grid-column: 1 / -1; } }
+
+/* --- genome browser as a workspace: once something is open, the intro goes and the files become a strip --- */
+.view-browser { padding: 14px 18px 32px; }
+.view-browser > * { max-width: none; }
+.browser-view:has(#gb-stage:not([hidden])) .wf-head { display: none; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; margin-bottom: 10px; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; flex: 1; min-width: 0; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .label { display: none; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop { padding: 5px 10px; gap: 8px; flex: 0 0 auto; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-icon { width: 20px; height: 20px; font-size: 12px; border: 0; background: transparent; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-text { font-size: 13px; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-text small, .browser-view:has(#gb-stage:not([hidden])) .gb-inputs .drop-text br { display: none; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .picked { margin: 0; }
+.browser-view:has(#gb-stage:not([hidden])) .gb-inputs .actions { margin: 0; padding: 0; border: 0; flex: 0 1 auto; gap: 12px; }

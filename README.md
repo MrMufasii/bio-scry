@@ -432,6 +432,25 @@ over 512 MB (usually reads) are not kept: the sample keeps its assembly and resu
 asks for the reads again before a read step can be re-run. Runs on the Tools pages are
 not kept. A running step has a Stop button; stopping it also stops its pipeline.
 
+### Genome browser tools
+
+A toolbar over the igv.js view works on the region shown, a typed region or a clicked
+gene: sequence and translation (table 11), primer design and in-silico PCR, feature / DNA
+/ protein motif search, ORFs, restriction maps and digests, GC content and skew tracks,
+BLAST against the reference, bookmarks, SVG/PNG export. Results are tables that navigate,
+tracks in the browser, and TSV/BED/FASTA downloads.
+
+- Primers are picked and scored by Primer3 2.6.1 compiled to 32-bit WebAssembly; 71
+  Boulder-IO inputs give byte-identical output to the native build
+  (`tools/primer3/test-node.sh`).
+- The restriction table has 133 common enzymes, each checked against REBASE
+  (`tools/browser/verify-enzymes.mjs`).
+- Whole-genome scans run in a Web Worker (all 133 enzymes over 4.6 Mb in about 1.3 s).
+- `tools/browser/test.sh` runs the known-answer tests (lambda and pUC19 digests, Cro/cI
+  translation, MG1655 scans) and a scripted run through the whole panel under Node.
+- Limits: contigs are treated separately (no PCR products across a circular origin);
+  tracks show at most 50,000 features; no plasmid maps or cloning tools.
+
 ### Reference-guided assembly
 
 `ref-asm` (Tools > Assembly) builds a genome along a reference in two ways, chosen from
