@@ -11,14 +11,15 @@ import { typing } from "./typing.js";
 import { raven } from "./raven.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
 import { polish } from "./polish.js";
-
 import { plasmids } from "./plasmids.js";
+import { unicycler } from "./unicycler.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
   raven,
   spades,
+  unicycler,
   polish,
   bakta,
   typing,
