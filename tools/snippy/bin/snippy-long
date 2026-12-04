@@ -4,19 +4,39 @@
 # snps.tab columns of Snippy (which is built for Illumina reads: bwa mem + freebayes).
 #
 #   map       minimap2 -ax map-ont | map-hifi | map-pb --secondary=no | samtools sort
+#             (CLR: with --cap-kalloc 100m. Raw CLR reads make minimap2 hold 0.4 GB per
+#             thread, 3.6 GB with 8 threads on a 40x E. coli set, more than 32-bit
+#             WebAssembly has; the cap frees each thread's memory pool when it passes
+#             100 MB: 2.2 GB, the same alignments)
 #   call      bcftools mpileup -X <preset> -a FORMAT/AD,FORMAT/DP | bcftools call -mv --ploidy 1
 #             per piece of the reference (pieces of 250 kb, --cpus at a time), joined
 #             in order with bcftools concat; then bcftools norm (left-aligned indels)
 #   filter    QUAL >= --minqual; reads at the site (sum of AD) >= --mincov; fraction of
-#             them with the variant >= --minfrac; and, with --homopolymer N (N > 0), no
-#             insertion or deletion that only changes the length of a run of N or more
-#             identical bases (the usual error of nanopore reads)
+#             them with the variant >= --minfrac; and, with --homopolymer N (N > 0), a
+#             rule for insertions and deletions that only change the length of a run of
+#             N or more identical bases (a homopolymer), where nanopore reads are often
+#             wrong (see below)
 #   consensus bcftools consensus: the reference with the kept variants applied
 #
 #   read type   minimap2   bcftools mpileup -X   mincov  minfrac  minqual  homopolymer
 #   ont         map-ont    ont-sup               5       0.6      30       4
-#   hifi        map-hifi   pacbio-ccs            5       0.8      30       0 (off)
-#   clr         map-pb     ont (no indels)       5       0.6      30       0 (no indels are called)
+#   hifi        map-hifi   pacbio-ccs            5       0.7      30       0 (off)
+#   clr         map-pb     ont (no indels)       5       0.6      15       0 (no indels are called)
+#
+# Homopolymers (--homopolymer N, N > 0; --hpindels says what happens in runs of N or more):
+#   strong  (default) insertions are kept; a deletion is kept when QUAL >= --hpqual (60),
+#           the fraction of the counted reads with it (AD) >= --hpfrac (0.9) and the
+#           fraction of all reads at the site with an indel (INFO/IMF) >= --hpimf (0.75).
+#           Nanopore reads often show a run shorter than it is, on both strands, so a
+#           false deletion looks like a real one except that fewer reads agree; a run
+#           read longer than it is, is rare. Measured in tools/snippy/test-long-node.sh
+#           (cases ont-hp, r10-hp): reads of the current chemistry (R10.4.1, sup) keep
+#           nearly all real ones; with older reads about a third are kept and a few
+#           false deletions per genome pass.
+#   drop    every insertion and deletion in such a run is left out
+#   (to keep them all: --homopolymer 0)
+# What the rule leaves out is written to PREFIX.homopolymer.vcf and counted in the log
+# and the summary; kept variants in such runs carry INFO/HRUN (the length of the run).
 #
 # The pieces do not depend on --cpus, so the result is the same for any number of
 # threads. The same script is the driver on every target: natively it starts the
@@ -27,6 +47,8 @@
 #   PREFIX.bam, .bam.bai   reads on the reference
 #   PREFIX.raw.vcf         every call, normalised, before the filters
 #   PREFIX.vcf             the kept variants (INFO/TYPE, AO, RO added as in Snippy)
+#   PREFIX.homopolymer.vcf with --homopolymer N: the insertions and deletions in
+#                          homopolymers that passed the other filters and were left out
 #   PREFIX.tab             Snippy's table: CHROM POS TYPE REF ALT EVIDENCE and the
 #                          (empty) annotation columns
 #   PREFIX.consensus.fa    the reference with the kept variants applied
@@ -34,15 +56,17 @@
 #   ref.fa, ref.fa.fai     the reference as used
 #
 # Usage: snippy-long --ref ref.fa --outdir DIR --platform ont|hifi|clr --reads reads.fq [--reads ...]
-#          [--prefix snps] [--cpus N] [--mincov D] [--minfrac F] [--minqual Q] [--homopolymer N]
+#          [--prefix snps] [--cpus N] [--mincov D] [--minfrac F] [--minqual Q]
+#          [--homopolymer N] [--hpindels strong|drop] [--hpqual Q] [--hpfrac F] [--hpimf F]
 use strict;
 use warnings;
 use Getopt::Long;
 
 my %PLATFORM = (
     ont  => { preset => "map-ont",  config => "ont-sup",    mincov => 5, minfrac => 0.6, minqual => 30, homopolymer => 4 },
-    hifi => { preset => "map-hifi", config => "pacbio-ccs", mincov => 5, minfrac => 0.8, minqual => 30, homopolymer => 0 },
-    clr  => { preset => "map-pb",   config => "ont",        mincov => 5, minfrac => 0.6, minqual => 30, homopolymer => 0 },
+    hifi => { preset => "map-hifi", config => "pacbio-ccs", mincov => 5, minfrac => 0.7, minqual => 30, homopolymer => 0 },
+    clr  => { preset => "map-pb",   config => "ont",        mincov => 5, minfrac => 0.6, minqual => 15, homopolymer => 0,
+              map => "--cap-kalloc 100m" },
 );
 my $PIECE = 250_000;   # bases of the reference per mpileup run
 my $MAX_JOBS = 64;     # most mpileup runs (a draft reference: its contigs are grouped)
@@ -50,10 +74,12 @@ my $MAX_JOBS = 64;     # most mpileup runs (a draft reference: its contigs are g
 my ($ref, $outdir, $prefix, $platform) = ("", "", "snps", "");
 my @reads;
 my ($cpus, $mincov, $minfrac, $minqual, $homopolymer) = (4, -1, -1, -1, -1);
+my ($hpindels, $hpqual, $hpfrac, $hpimf) = ("strong", 60, 0.9, 0.75);
 GetOptions(
     "ref=s" => \$ref, "outdir=s" => \$outdir, "prefix=s" => \$prefix, "platform=s" => \$platform,
     "reads=s" => \@reads, "cpus=i" => \$cpus, "mincov=i" => \$mincov, "minfrac=f" => \$minfrac,
     "minqual=f" => \$minqual, "homopolymer=i" => \$homopolymer,
+    "hpindels=s" => \$hpindels, "hpqual=f" => \$hpqual, "hpfrac=f" => \$hpfrac, "hpimf=f" => \$hpimf,
 ) or die "snippy-long: bad options\n";
 
 my @LOG;
@@ -83,6 +109,7 @@ $mincov = $P->{mincov} if $mincov < 0;
 $minfrac = $P->{minfrac} if $minfrac <= 0;
 $minqual = $P->{minqual} if $minqual < 0;
 $homopolymer = $P->{homopolymer} if $homopolymer < 0;
+$hpindels eq "strong" || $hpindels eq "drop" or fail("--hpindels must be strong or drop");
 
 # Names below are relative to the output folder, so that the command lines
 # recorded in the BAM and VCF headers do not depend on where it is.
@@ -96,7 +123,8 @@ my $sort_threads = $cpus > 4 ? 4 : $cpus;
 msg("=== step: reference");
 msg("Read type $platform: minimap2 -ax $P->{preset}, bcftools mpileup -X $P->{config}; minimum depth $mincov, " .
     "minimum fraction $minfrac, minimum quality $minqual" .
-    ($homopolymer > 0 ? "; indels in runs of $homopolymer or more identical bases are left out" : ""));
+    ($homopolymer == 0 ? "" : $hpindels eq "drop" ? "; indels in runs of $homopolymer or more identical bases are left out"
+        : "; in runs of $homopolymer or more identical bases insertions are kept, deletions when quality >= $hpqual, fraction >= $hpfrac and fraction of all reads >= $hpimf"));
 # the reference in upper case (as Snippy makes it): soft-masked or GenBank-derived
 # sequences would otherwise give lower-case alleles
 {
@@ -123,7 +151,7 @@ close $fai;
 # --- map + sort ------------------------------------------------------------------------
 msg("=== step: map");
 my $rg = "\@RG\\tID:$prefix\\tSM:$prefix";
-run("minimap2 -ax $P->{preset} --secondary=no -t $cpus -R " . sq($rg) . " ref.fa " .
+run("minimap2 -ax $P->{preset} --secondary=no " . ($P->{map} ? "$P->{map} " : "") . "-t $cpus -R " . sq($rg) . " ref.fa " .
     join(" ", map { sq($_) } @reads) . " | samtools sort -@ $sort_threads -m 256M -T tmp/sort -o $bam -");
 run("samtools index -@ $sort_threads $bam");
 
@@ -158,7 +186,7 @@ for (my $i = 0; $i < @jobs; $i += $cpus) {
     my $last = $i + $cpus - 1;
     $last = $#jobs if $last > $#jobs;
     run(join(" ", map {
-        "bcftools mpileup -X $P->{config} -f ref.fa -a FORMAT/AD,FORMAT/DP -R tmp/regions.$_.tsv -Ou $bam 2> tmp/mpileup.$_.log" .
+        "bcftools mpileup -X $P->{config} -f ref.fa -a FORMAT/AD,FORMAT/ADF,FORMAT/ADR,FORMAT/DP -R tmp/regions.$_.tsv -Ou $bam 2> tmp/mpileup.$_.log" .
         " | bcftools call -mv --ploidy 1 -Ob -o $parts[$_] &"
     } $i .. $last) . " wait");
 }
@@ -204,20 +232,26 @@ sub homopolymer_run {
 }
 my %kept = map { $_ => 0 } qw(snp mnp ins del complex);
 my %dropped = (qual => 0, depth => 0, fraction => 0, homopolymer => 0, genotype => 0);
+my $hp_kept = 0;   # kept insertions and deletions in homopolymers
 my $raw = 0;
 open(my $in, "<", "$prefix.raw.vcf") or fail("no calls were written: $!");
 open(my $vcf, ">", "$prefix.vcf") or fail("cannot write $prefix.vcf: $!");
 open(my $tab, ">", "$prefix.tab") or fail("cannot write $prefix.tab: $!");
+my $hpv;
+if ($homopolymer > 0) { open($hpv, ">", "$prefix.homopolymer.vcf") or fail("cannot write $prefix.homopolymer.vcf: $!"); }
 print $tab join("\t", qw(CHROM POS TYPE REF ALT EVIDENCE FTYPE STRAND NT_POS AA_POS EFFECT LOCUS_TAG GENE PRODUCT)), "\n";
 while (my $line = <$in>) {
     if ($line =~ /^#/) {
         if ($line =~ /^#CHROM/) {
-            print $vcf qq{##INFO=<ID=TYPE,Number=A,Type=String,Description="Variant type: snp, mnp, ins, del or complex">\n};
-            print $vcf qq{##INFO=<ID=AO,Number=A,Type=Integer,Description="Reads with the variant (FORMAT/AD)">\n};
-            print $vcf qq{##INFO=<ID=RO,Number=1,Type=Integer,Description="Reads with the reference (FORMAT/AD)">\n};
-            print $vcf qq{##snippy-long="platform=$platform preset=$P->{preset} config=$P->{config} mincov=$mincov minfrac=$minfrac minqual=$minqual homopolymer=$homopolymer"\n};
+            my $info = qq{##INFO=<ID=TYPE,Number=A,Type=String,Description="Variant type: snp, mnp, ins, del or complex">\n} .
+                qq{##INFO=<ID=AO,Number=A,Type=Integer,Description="Reads with the variant (FORMAT/AD)">\n} .
+                qq{##INFO=<ID=RO,Number=1,Type=Integer,Description="Reads with the reference (FORMAT/AD)">\n};
+            my $hrun = qq{##INFO=<ID=HRUN,Number=1,Type=Integer,Description="Length of the run of identical bases (homopolymer) of the reference that this insertion or deletion lengthens or shortens">\n};
+            my $how = qq{##snippy-long="platform=$platform preset=$P->{preset} config=$P->{config} mincov=$mincov minfrac=$minfrac minqual=$minqual homopolymer=$homopolymer} .
+                ($homopolymer > 0 ? " hpindels=$hpindels" . ($hpindels eq "strong" ? " hpqual=$hpqual hpfrac=$hpfrac hpimf=$hpimf" : "") : "") . qq{"\n};
+            for my $o ($vcf, $hpv) { print $o $info, ($homopolymer > 0 ? $hrun : ""), $how if $o; }
         }
-        print $vcf $line;
+        for my $o ($vcf, $hpv) { print $o $line if $o; }
         next;
     }
     chomp $line;
@@ -239,18 +273,26 @@ while (my $line = <$in>) {
     if (!$depth || $ao / $depth < $minfrac) { $dropped{fraction}++; next; }
     my $a = $alt[$gt - 1];
     my $type = var_type(uc $r, uc $a);
-    if ($homopolymer > 0 && ($type eq "ins" || $type eq "del") && homopolymer_run($chr, $pos, uc $r, uc $a) >= $homopolymer) {
-        $dropped{homopolymer}++; next;
+    my $run = $homopolymer > 0 && ($type eq "ins" || $type eq "del") ? homopolymer_run($chr, $pos, uc $r, uc $a) : 0;
+    $run = 0 if $run < $homopolymer;
+    $f[7] = ($f[7] eq "." ? "" : "$f[7];") . "TYPE=$type;AO=$ao;RO=$ro" . ($run ? ";HRUN=$run" : "");
+    if ($run) {
+        my $imf = $f[7] =~ /(?:^|;)IMF=([^;]+)/ ? $1 : 0;
+        my $keep = $hpindels eq "strong" && ($type eq "ins" || ($qual >= $hpqual && $ao / $depth >= $hpfrac && $imf >= $hpimf));
+        if (!$keep) { $dropped{homopolymer}++; print $hpv join("\t", @f), "\n"; next; }
+        $hp_kept++;
     }
     $kept{$type}++;
-    $f[7] = ($f[7] eq "." ? "" : "$f[7];") . "TYPE=$type;AO=$ao;RO=$ro";
     print $vcf join("\t", @f), "\n";
     print $tab join("\t", $chr, $pos, $type, $r, $a, "$a:$ao $r:$ro", ("") x 8), "\n";
 }
 close $in; close $vcf; close $tab;
+close $hpv if $hpv;
 my $n_kept = 0; $n_kept += $_ for values %kept;
 msg("$raw call(s); $n_kept kept. Left out: $dropped{qual} low quality, $dropped{depth} low depth, " .
     "$dropped{fraction} low fraction, $dropped{homopolymer} homopolymer indel(s), $dropped{genotype} without one clear allele");
+msg("Homopolymers (runs of $homopolymer or more identical bases): $hp_kept insertion(s) and deletion(s) kept, " .
+    "$dropped{homopolymer} left out (they are in $prefix.homopolymer.vcf)") if $homopolymer > 0;
 
 # --- consensus -------------------------------------------------------------------------
 msg("=== step: consensus");
@@ -275,6 +317,10 @@ print $sm "$_->[0]\t$_->[1]\n" for (
     [ReadType => $platform],
     [Reads => $flag_total // "NA"], [ReadsMapped => $flag_mapped // "NA"],
     [MinDepth => $mincov], [MinFraction => $minfrac], [MinQuality => $minqual], [HomopolymerFilter => $homopolymer],
+    ($homopolymer > 0 ? ([HomopolymerIndels => $hpindels],
+        ($hpindels eq "strong" ? ([HomopolymerDeletionMinQuality => $hpqual], [HomopolymerDeletionMinFraction => $hpfrac],
+            [HomopolymerDeletionMinFractionOfAllReads => $hpimf]) : ()),
+        [KeptHomopolymerIndel => $hp_kept]) : ()),
     ["Variant-COMPLEX" => $kept{complex}], ["Variant-DEL" => $kept{del}], ["Variant-INS" => $kept{ins}],
     ["Variant-MNP" => $kept{mnp}], ["Variant-SNP" => $kept{snp}], [VariantTotal => $n_kept],
     [CallsBeforeFilters => $raw],

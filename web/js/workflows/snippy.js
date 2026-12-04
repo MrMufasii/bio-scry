@@ -41,8 +41,8 @@ const OUT = "/work/out";
 export const READ_TYPES = {
   illumina: { label: "Illumina", long: false, mincov: 10, minfrac: 0, minqual: 100, homopolymer: 0 },
   ont: { label: "Nanopore", long: true, mincov: 5, minfrac: 0.6, minqual: 30, homopolymer: 4 },
-  hifi: { label: "PacBio HiFi", long: true, mincov: 5, minfrac: 0.8, minqual: 30, homopolymer: 0 },
-  clr: { label: "PacBio CLR", long: true, mincov: 5, minfrac: 0.6, minqual: 30, homopolymer: 0 },
+  hifi: { label: "PacBio HiFi", long: true, mincov: 5, minfrac: 0.7, minqual: 30, homopolymer: 0 },
+  clr: { label: "PacBio CLR", long: true, mincov: 5, minfrac: 0.6, minqual: 15, homopolymer: 0 },
 };
 const FILTER_FIELDS = ["mincov", "minfrac", "minqual", "homopolymer"];
 
@@ -123,9 +123,12 @@ function applyReadType(root) {
   if (note) {
     note.textContent = type.long
       ? "Long reads: minimap2, then bcftools (haploid calls). " + ({
-        ont: "Insertions and deletions inside runs of one base are left out by default: they are the usual error of nanopore reads.",
+        ont: "Nanopore reads often show a run of one base (4 or more) shorter than it is. In such runs insertions are kept, " +
+          "and a deletion only when nearly all reads show it (quality 60, 90 % of the reads); the others are left out, " +
+          "counted with the result and written to snps.homopolymer.vcf. Advanced has the options to leave out or keep them all.",
         hifi: "",
-        clr: "Substitutions only: insertions and deletions are not called from CLR reads.",
+        clr: "Substitutions only: insertions and deletions are not called from CLR reads. Checked on one read set (RS II, P5-C3, 26x): " +
+          "9 of 10 planted substitutions found; more depth finds more.",
       })[$("#readtype", root).value]
       : "Short reads: Snippy (bwa mem, freebayes).";
   }
@@ -337,6 +340,7 @@ export const snippy = {
     { name: "snps.html", label: "Report (HTML)" },
     { name: "snps.aligned.fa", label: "Core alignment input (FASTA)" },
     { name: "snps.raw.vcf", label: "Calls before the filters (VCF)" },
+    { name: "snps.homopolymer.vcf", label: "Insertions and deletions in runs of one base that were left out (VCF)" },
     { name: "snps.txt", label: "Summary" },
     { name: "reference.fa", label: "Reference as used (FASTA)" },
     { name: "reference.gff3", label: "Genes of the reference (GFF3)" },
@@ -379,7 +383,7 @@ export const snippy = {
 
   /**
    * The program and its arguments: Snippy for Illumina reads, snippy-long otherwise.
-   * @param {object} values  the form: threads, readtype, mincov, minfrac, minqual, homopolymer
+   * @param {object} values  the form: threads, readtype, mincov, minfrac, minqual, homopolymer, hpindels
    * @param {string} ref     path of the reference FASTA
    * @param {string[]} reads paths of the read files
    */
@@ -394,7 +398,12 @@ export const snippy = {
       if (num(values.mincov) != null) args.push("--mincov", String(Math.round(num(values.mincov))));
       if (num(values.minfrac) > 0) args.push("--minfrac", String(num(values.minfrac)));
       if (num(values.minqual) != null) args.push("--minqual", String(num(values.minqual)));
-      if (num(values.homopolymer) != null) args.push("--homopolymer", String(Math.round(num(values.homopolymer))));
+      // runs of one base: "strong" keeps what has strong evidence, "drop" leaves all out, "keep" keeps all
+      if (values.hpindels === "keep") args.push("--homopolymer", "0");
+      else {
+        if (num(values.homopolymer) != null) args.push("--homopolymer", String(Math.round(num(values.homopolymer))));
+        if (values.hpindels === "strong" || values.hpindels === "drop") args.push("--hpindels", values.hpindels);
+      }
       return { tool: "snippy-long", args, type };
     }
     const args = ["--cpus", threads, "--outdir", OUT, "--prefix", "snps", "--ref", ref];
@@ -470,9 +479,14 @@ export const snippy = {
     }
     const changing = [...worst.values()].filter((x) => x < 2).length;
     verdict.className = "verdict";
-    verdict.textContent = !n ? "No variants: the reads match the reference."
+    // long reads: what the rule for runs of one base left out (they are not in the table)
+    const leftOut = outputs["snps.homopolymer.vcf"]
+      ? (await outputs["snps.homopolymer.vcf"].text()).split("\n").filter((l) => l && !l.startsWith("#")).length : 0;
+    verdict.textContent = (!n ? "No variants: the reads match the reference."
       : `${n.toLocaleString()} variant${n === 1 ? "" : "s"} against the reference` +
-        (annotated ? `; ${changing.toLocaleString()} change${changing === 1 ? "s" : ""} a protein.` : ".");
+        (annotated ? `; ${changing.toLocaleString()} change${changing === 1 ? "s" : ""} a protein.` : ".")) +
+      (leftOut ? ` ${leftOut.toLocaleString()} insertion${leftOut === 1 ? "" : "s"} or deletion${leftOut === 1 ? "" : "s"} in runs of one base ` +
+        `${leftOut === 1 ? "was" : "were"} left out (weak evidence, or all by choice): see snps.homopolymer.vcf in the downloads.` : "");
     const stat = (label, v) => `<div><dt>${label}</dt><dd>${Number(v).toLocaleString()}</dd></div>`;
     $("#stats", root).innerHTML = [
       stat("Variants", n),

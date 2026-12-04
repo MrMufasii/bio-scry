@@ -67,6 +67,14 @@ await test("command lines", () => {
   assert.deepEqual(ont.args, ["--ref", "/input/ref.fa", "--outdir", "/work/out", "--prefix", "snps", "--platform", "ont", "--cpus", "8",
     "--reads", "/input/r.fq.gz", "--mincov", "5", "--minfrac", "0.6", "--minqual", "30", "--homopolymer", "4"]);
   assert.equal(snippy.plan({ threads: 1, readtype: "hifi" }, "r", ["x"]).args.includes("--mincov"), false);
+  // runs of one base: the rule (strong evidence), leave all out, keep all
+  const hp = (hpindels, homopolymer = "4") => snippy.plan({ threads: 1, readtype: "ont", homopolymer, hpindels }, "r", ["x"]).args.slice(-4);
+  assert.deepEqual(hp("strong"), ["--homopolymer", "4", "--hpindels", "strong"]);
+  assert.deepEqual(hp("drop"), ["--homopolymer", "4", "--hpindels", "drop"]);
+  assert.deepEqual(hp("keep").slice(-2), ["--homopolymer", "0"]);
+  assert.equal(hp("keep").includes("--hpindels"), false);
+  assert.deepEqual([READ_TYPES.ont.homopolymer, READ_TYPES.hifi.minfrac, READ_TYPES.clr.minqual, READ_TYPES.hifi.homopolymer], [4, 0.7, 15, 0]);
+  assert.ok(snippy.outputs.some((o) => o.name === "snps.homopolymer.vcf"));
   assert.throws(() => snippy.plan({ threads: 1 }, "r", []), /Add the reads/);
   assert.deepEqual(Object.keys(READ_TYPES), ["illumina", "ont", "hifi", "clr"]);
   for (const id of ["snippy-long", "minimap2", "bcftools", "samtools", "bgzip", "tabix"]) assert.ok(snippy.tools[id], id);
