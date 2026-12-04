@@ -26,10 +26,11 @@ BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
 THREADS="${1:-8}"
 GENOME="${2:-$BUILD_ROOT/data/MG1655.fasta}"
 DB="$BUILD_ROOT/bakta-db/db-light"
-DIST="$BUILD_ROOT/dist-node/bakta"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+DIST="$BUILD_ROOT/dist-node/bakta$V"
 NATIVE="$BUILD_ROOT/native/bakta-tools"
 BAKTA="$BUILD_ROOT/bakta-venv/bin/bakta"
-WORK="$BUILD_ROOT/test-bakta-node"
+WORK="$BUILD_ROOT/test-bakta-node$V"
 ARGS=(--db "$DB" --skip-trna --skip-ori -t "$THREADS" --prefix genome --keep-contig-headers)
 
 rm -rf "$WORK"; mkdir -p "$WORK/bin"

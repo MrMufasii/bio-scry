@@ -1,0 +1,14 @@
+kseq.h's kroundup64 shifts by 32, which is undefined for a 32-bit size_t (32-bit
+WebAssembly): at -O2/-O3 clang turns it into garbage sizes and the heap is corrupted.
+Shift by half the width instead; unchanged where size_t is 64-bit.
+--- a/kseq.h
++++ b/kseq.h
+@@ -92,7 +92,7 @@
+ #endif
+
+ #ifndef kroundup64
+-#define kroundup64(x) (--(x), (x)|=(x)>>1, (x)|=(x)>>2, (x)|=(x)>>4, (x)|=(x)>>8, (x)|=(x)>>16, (x)|=(x)>>32, ++(x))
++#define kroundup64(x) (--(x), (x)|=(x)>>1, (x)|=(x)>>2, (x)|=(x)>>4, (x)|=(x)>>8, (x)|=(x)>>16, (x)|=(sizeof(x) > 4 ? (x)>>(sizeof(x)*4) : 0), ++(x))
+ #endif
+
+ #define __KS_GETUNTIL(__read, __bufsize) \

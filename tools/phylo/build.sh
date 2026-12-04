@@ -34,7 +34,7 @@ if [ "$TARGET" = native ]; then
     fi
 else
     mkdir -p "$WORK"
-    emcc -O2 -pthread -sMEMORY64=1 -c "$HERE/../spades/shim/kmp-lock-default.c" -o "$WORK/kmp-lock-default.o"
+    emcc -O2 -pthread $MEM64 -c "$HERE/../spades/shim/kmp-lock-default.c" -o "$WORK/kmp-lock-default.o"
     OMP_C="-fopenmp"; OMP_L="-fopenmp $WORK/kmp-lock-default.o"
 fi
 

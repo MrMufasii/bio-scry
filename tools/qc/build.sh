@@ -33,6 +33,10 @@ WORK="$BUILD_ROOT/build-qc-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/qc"; else OUT="$BUILD_ROOT/dist-$TARGET/qc"; fi
 TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(fastp filtlong readstats fracgather chopper porechop)
 NAME=qc
+# 32-bit WebAssembly (faster; see toolchain.sh): Filtlong (~250 MB whatever the input
+# size; counts in long long). fastp stays 64-bit: it counts bases in `long` and sizes
+# its duplicate filter in it (2^32 bits), both 32-bit in 32-bit WebAssembly.
+WASM_MEM32_TOOLS="filtlong"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
 PREFIX="$WORK/prefix"
@@ -103,10 +107,11 @@ build_fastp() {
 build_filtlong() {
     fetch https://github.com/rrwick/Filtlong/archive/refs/tags/v0.3.1.tar.gz filtlong-0.3.1.tar.gz
     unpack filtlong-0.3.1.tar.gz filtlong
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng   # reads its gzip input twice
     local O="$WORK/filtlong"; mkdir -p "$O"
     # shellcheck disable=SC2086
-    $CXX $OPT -O3 -std=c++14 -w -I"$SRC/filtlong/src" "$SRC"/filtlong/src/*.cpp \
-        -o "$O/filtlong$EXE" $LINK -lz -lpthread 2> "$O/build.log" || { tail -20 "$O/build.log"; die "Filtlong failed"; }
+    $CXX $OPT -O3 -std=c++14 -w -I"$ZNG/include" -I"$SRC/filtlong/src" "$SRC"/filtlong/src/*.cpp \
+        -o "$O/filtlong$EXE" "$ZNG/lib/libz.a" $LINK -lpthread 2> "$O/build.log" || { tail -20 "$O/build.log"; die "Filtlong failed"; }
     install_bin "$O/filtlong$EXE" filtlong
 }
 

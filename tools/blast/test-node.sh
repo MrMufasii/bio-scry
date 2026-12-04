@@ -9,7 +9,8 @@
 # Usage: tools/blast/test-node.sh <genome.fna> <proteins.faa> <bakta db dir> <amrfinder db dir>
 set -euo pipefail
 BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
-WASM="$BUILD_ROOT/dist-node/blast"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+WASM="$BUILD_ROOT/dist-node/blast$V"
 GENOME="$1"; PROT="$2"; BAKTA_DB="$3"; AMR_DB="$4"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 wasm() { local p="$1"; shift; node --stack-size=8000 "$WASM/$p.js" "$@"; }

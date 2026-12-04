@@ -5,7 +5,8 @@
 #
 #   aragorn   1.2.41  tmRNA                     (C, one file)
 #   pilercr   1.06    CRISPR arrays             (C++)
-#   cmscan    Infernal 1.1.5: rRNA, ncRNA       (C, Easel/HMMER inside)
+#   cmscan    Infernal 1.1.5: rRNA, ncRNA       (C, Easel/HMMER inside; also cmsearch)
+#   hmmsearch HMMER 3.4 (in Infernal)           (AMRFinderPlus; 32-bit WebAssembly)
 #   diamond   2.1.24  protein homology search   (C++)
 #
 # TARGET=native | node (NODERAWFS, for validation) | web (ES module, for the site)
@@ -20,9 +21,13 @@ DL="$BUILD_ROOT/dl"
 SRC="$BUILD_ROOT/src/bakta-tools"
 WORK="$BUILD_ROOT/build-bakta-$TARGET"
 if [ "$TARGET" = native ]; then OUT="$BUILD_ROOT/native/bakta-tools"; else OUT="$BUILD_ROOT/dist-$TARGET/bakta"; fi
-TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(aragorn pilercr cmscan diamond)
+TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(aragorn pilercr cmscan hmmsearch diamond)
 
 NAME=bakta-tools
+# 32-bit WebAssembly (faster; see toolchain.sh): hmmsearch (small searches, ~25% faster),
+# from its own Infernal build. cmscan (4.1 GB natively with 8 threads on E. coli) and
+# DIAMOND (2.7 GB) stay 64-bit.
+WASM_MEM32_TOOLS="hmmsearch"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
 
@@ -44,7 +49,7 @@ build_pilercr() {
     install_bin "$WORK/pilercr/pilercr$EXE" pilercr
 }
 
-build_cmscan() {
+build_infernal() { # configure and make Infernal (with its HMMER) in $WORK/infernal
     fetch http://eddylab.org/infernal/infernal-1.1.5.tar.gz infernal-1.1.5.tar.gz
     unpack infernal-1.1.5.tar.gz infernal
     local b="$WORK/infernal"
@@ -67,10 +72,19 @@ build_cmscan() {
         # the real link flags (node or web) replace configure's at build time
         $MAKE_ -j "$JOBS" LDFLAGS="$LINK" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
     fi
+    cd - >/dev/null
+}
+
+build_cmscan() {
+    build_infernal
+    local b="$WORK/infernal"
     install_bin "$b/src/cmscan$EXE" cmscan
     install_bin "$b/src/cmsearch$EXE" cmsearch   # for tRNAscan-SE
-    install_bin "$b/hmmer/src/hmmsearch$EXE" hmmsearch   # for AMRFinderPlus (HMMER 3.4)
-    cd - >/dev/null
+}
+
+build_hmmsearch() { # for AMRFinderPlus (HMMER 3.4)
+    build_infernal
+    install_bin "$WORK/infernal/hmmer/src/hmmsearch$EXE" hmmsearch
 }
 
 build_diamond() {
@@ -83,11 +97,11 @@ build_diamond() {
         if [ "$TARGET" = native ]; then
             cmake "$SRC/diamond" -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1 || die "configure failed ($b)"
         else
-            embuilder build sqlite3-mt --wasm64 >/dev/null  # threaded variant (shared memory)
+            embuilder build sqlite3-mt $EMBUILDER_ARCH >/dev/null  # threaded variant (shared memory)
             local sysroot; sysroot="$(em-config CACHE)/sysroot"
             emcmake cmake "$SRC/diamond" -DCMAKE_BUILD_TYPE=Release \
                 -DSQLite3_INCLUDE_DIR="$sysroot/include" \
-                -DSQLite3_LIBRARY="$sysroot/lib/wasm64-emscripten/libsqlite3-mt.a" \
+                -DSQLite3_LIBRARY="$sysroot/lib/$WASM_LIBDIR/libsqlite3-mt.a" \
                 -DCMAKE_C_FLAGS="$OPT" -DCMAKE_CXX_FLAGS="$OPT" -DCMAKE_EXE_LINKER_FLAGS="$LINK" \
                 -DX86=OFF -DARM=OFF -DWITH_ZSTD=OFF \
                 > configure.log 2>&1 || { tail -20 configure.log; die "configure failed ($b)"; }

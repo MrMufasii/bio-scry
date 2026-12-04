@@ -33,8 +33,9 @@ GTDB="$BUILD_ROOT/data/sourmash"
 LCA="$GTDB/gtdb-rs214-reps.k31.lca.json.gz"
 FGDB="$GTDB/gtdb-rs214-reps.k31.fgdb"
 N="$BUILD_ROOT/native/qc"
-W="$BUILD_ROOT/dist-node/qc"
-WORK="$BUILD_ROOT/test-qc-node"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+W="$BUILD_ROOT/dist-node/qc$V"
+WORK="$BUILD_ROOT/test-qc-node$V"
 rm -rf "$WORK"; mkdir -p "$WORK/native" "$WORK/wasm"
 
 timed() { # label command...

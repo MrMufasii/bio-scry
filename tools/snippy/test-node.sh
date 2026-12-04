@@ -22,9 +22,10 @@ R2="${4:-$BUILD_ROOT/data/SRR4189641_650k_2.fastq.gz}"
 SNIPPY="$BUILD_ROOT/src/snippy"
 BIOPERL="$BUILD_ROOT/src/bioperl/lib"
 PERL="$BUILD_ROOT/build-perl"
-DIST="$BUILD_ROOT/dist-node/snippy"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+DIST="$BUILD_ROOT/dist-node/snippy$V"
 NATIVE="$BUILD_ROOT/native/snippy-tools"
-WORK="$BUILD_ROOT/test-snippy-node"
+WORK="$BUILD_ROOT/test-snippy-node$V"
 
 rm -rf "$WORK"; mkdir -p "$WORK/bin"
 for tool in samtools bcftools bwa seqtk freebayes vt bgzip tabix; do

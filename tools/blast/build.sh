@@ -19,13 +19,17 @@ TARGET="${TARGET:-node}"
 JOBS="${JOBS:-12}"
 DL="$BUILD_ROOT/dl"
 SRC="$BUILD_ROOT/src/blast"
-W="$BUILD_ROOT/build-blast-node"
-OUT="$BUILD_ROOT/dist-$TARGET/blast"
+# WASM_MEM=32: 32-bit WebAssembly (see tools/common/toolchain.sh), in its own build tree.
+WASM_MEM="${WASM_MEM:-64}"
+if [ "$WASM_MEM" = 32 ]; then MEM64=""; MAXMEM=4GB; M=-m32; else MEM64="-sMEMORY64=1"; MAXMEM=16GB; M=""; fi
+V="${WASM_VARIANT:+-$WASM_VARIANT}"
+W="$BUILD_ROOT/build-blast-node$M$V"
+OUT="$BUILD_ROOT/dist-$TARGET/blast$V"
 say() { printf '\033[36m[blast %s]\033[0m %s\n' "$TARGET" "$*"; }
 die() { printf '\033[31m[blast] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v emcc >/dev/null || die "emcc not found; run: source ~/.local/emsdk/emsdk_env.sh"
 mkdir -p "$DL" "$OUT" "$BUILD_ROOT/bin"
-SHIM="$BUILD_ROOT/wasm-shim"; mkdir -p "$SHIM/sys"
+SHIM="$BUILD_ROOT/wasm-shim$M"; mkdir -p "$SHIM/sys"
 cp "$HERE/../common/"*.h "$HERE/../common/node-stdin.js" "$SHIM/"; cp "$HERE/../common/sys/"*.h "$SHIM/sys/"
 cp "$HERE/../common/emcc-exec" "$BUILD_ROOT/bin/emcc-exec"; cp "$HERE/../common/emcc-exec" "$BUILD_ROOT/bin/emxx-exec"
 cp "$HERE/wasm-prelude.h" "$SHIM/blast-prelude.h"
@@ -40,24 +44,24 @@ fi
 # 64-bit memory, threads, SIMD (SSE via WebAssembly SIMD; BitMagic's own WASM mode)
 # The forced prelude is left out while configure runs: it includes system headers
 # first, which breaks configure's function checks ("char strdup();" conflicts).
-BASE_CFLAGS="-sMEMORY64=1 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
+BASE_CFLAGS="$MEM64 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm \
   -I$SHIM -sUSE_ZLIB=1 -sUSE_BZIP2=1 -DBMWASMSIMDOPT"
 export EMCC_CFLAGS="$BASE_CFLAGS"
 # System V IPC stubs (see sysv-ipc-stubs.c), linked into every program
-emcc -O2 -sMEMORY64=1 -pthread -c "$HERE/sysv-ipc-stubs.c" -o "$SHIM/blast-sysv-ipc.o"
-export EMCC_EXEC_LDFLAGS="$SHIM/blast-sysv-ipc.o -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
+emcc -O2 $MEM64 -pthread -c "$HERE/sysv-ipc-stubs.c" -o "$SHIM/blast-sysv-ipc.o"
+export EMCC_EXEC_LDFLAGS="$SHIM/blast-sysv-ipc.o -sMAXIMUM_MEMORY=$MAXMEM -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
   -sPTHREAD_POOL_SIZE_STRICT=0 -sDEFAULT_PTHREAD_STACK_SIZE=4MB --pre-js $SHIM/node-stdin.js"
 
 # SQLite (BLAST's taxonomy lookups; the toolkit skips every BLAST program without
 # it). Emscripten's own port is not built for shared memory, so build it here.
-SQL="$BUILD_ROOT/wasm-sqlite"
+SQL="$BUILD_ROOT/wasm-sqlite$M"
 if [ ! -f "$SQL/lib/libsqlite3.a" ]; then
     [ -f "$DL/sqlite-amalgamation-3460100.zip" ] || curl -fsSL -o "$DL/sqlite-amalgamation-3460100.zip" \
         https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
     rm -rf "$SQL"; mkdir -p "$SQL/src" "$SQL/lib" "$SQL/include"
     unzip -q -o "$DL/sqlite-amalgamation-3460100.zip" -d "$SQL/src"
     a="$SQL/src/sqlite-amalgamation-3460100"
-    emcc -O2 -sMEMORY64=1 -pthread -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -c "$a/sqlite3.c" -o "$SQL/sqlite3.o"
+    emcc -O2 $MEM64 -pthread -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -c "$a/sqlite3.c" -o "$SQL/sqlite3.o"
     emar cr "$SQL/lib/libsqlite3.a" "$SQL/sqlite3.o"
     cp "$a/sqlite3.h" "$a/sqlite3ext.h" "$SQL/include/"
 fi
@@ -91,7 +95,7 @@ else
     [ -f "$W.make.log" ] || die "build TARGET=node first"
     # Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
     # shellcheck source=../common/stdio-lib.sh
-    . "$HERE/../common/stdio-lib.sh" "$SHIM"
+    . "$HERE/../common/stdio-lib.sh" "$SHIM" "$MEM64"
     for t in ${BLAST_PROGS:-blastn blastp blastx tblastn makeblastdb blastdbcmd}; do
         line="$(grep -E "emxx-exec .* -o $t\$" "$W.make.log" | tail -1)"
         [ -n "$line" ] || die "no link command for $t in $W.make.log"
@@ -99,7 +103,7 @@ else
         say "relink $t"
         # shellcheck disable=SC2086
         args="${line#*emxx-exec}"; args="${args% -o $t}"
-        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" $STDIO_LINK -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
+        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" $STDIO_LINK -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=$MAXMEM \
             -sINITIAL_MEMORY=256MB -sSTACK_SIZE=4MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 \
             -sPTHREAD_POOL_SIZE_STRICT=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web,worker -sMODULARIZE=1 \
             -sEXPORT_ES6=1 -sINVOKE_RUN=0 -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1 \

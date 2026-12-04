@@ -15,7 +15,8 @@ REF="$1"; shift
 SNIPPY="$BUILD_ROOT/src/snippy"
 BIOPERL="$BUILD_ROOT/src/bioperl/lib"
 PERL="$BUILD_ROOT/build-perl"
-WORK="$BUILD_ROOT/test-phylo-node"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+WORK="$BUILD_ROOT/test-phylo-node$V"
 NATIVE_PATH="$BUILD_ROOT/native/snippy-tools:$BUILD_ROOT/native/phylo"
 
 rm -rf "$WORK"; mkdir -p "$WORK/bin" "$WORK/stubs" "$WORK/native" "$WORK/wasm"
@@ -30,8 +31,8 @@ cat "\$tmp/out"; rm -rf "\$tmp"; exit \$rc
 EOF
     chmod +x "$WORK/bin/$1"
 }
-wrap samtools "$BUILD_ROOT/dist-node/snippy/samtools.js"
-for t in snp-sites snp-dists FastTree; do wrap "$t" "$BUILD_ROOT/dist-node/phylo/$t.js"; done
+wrap samtools "$BUILD_ROOT/dist-node/snippy$V/samtools.js"
+for t in snp-sites snp-dists FastTree; do wrap "$t" "$BUILD_ROOT/dist-node/phylo$V/$t.js"; done
 cat > "$WORK/bin/perl" <<EOF
 #!/bin/sh
 tmp=\$(mktemp -d)
