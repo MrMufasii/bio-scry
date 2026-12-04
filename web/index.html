@@ -323,20 +323,32 @@
   <template id="tpl-snippy">
     <section class="wf-head">
       <p class="eyebrow">Variants vs reference</p>
-      <h2>Find variants with Snippy</h2>
-      <p class="lede">Maps reads to a reference genome and reports SNPs and small insertions and deletions, with a consensus genome. Snippy, bwa, freebayes and bcftools run in this browser.</p>
-      <p class="note">The reference must be FASTA for now: variant effects on genes (snpEff, from a GenBank reference) are not in the browser version yet.</p>
+      <h2>Find variants against a reference</h2>
+      <p class="lede">Maps reads to a reference genome and reports SNPs and small insertions and deletions, with a consensus genome. Illumina reads go through Snippy (bwa, freebayes); Nanopore and PacBio reads through minimap2 and bcftools. Everything runs in this browser.</p>
+      <p class="note">Give the reference as GenBank (.gbk, .gbff), or as FASTA with its GFF3 file, to see what each variant does: the gene, the amino acid change, and the nearest genes for variants between genes. A plain FASTA reference gives positions only.</p>
     </section>
 
     <form id="snippy-form" class="panel inputs" autocomplete="off">
       <div class="field reads">
         <span class="label">Reads and reference</span>
         <label class="drop" id="drop">
-          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fna,.fa,.fasta.gz,.fna.gz,.fa.gz" multiple>
+          <input type="file" id="reads" accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fna,.fa,.fasta.gz,.fna.gz,.fa.gz,.gbk,.gbff,.gb,.gbk.gz,.gbff.gz,.gb.gz,.gff,.gff3,.gff.gz,.gff3.gz" multiple>
           <span class="drop-icon" aria-hidden="true">⇣</span>
-          <span class="drop-text"><strong>Drop the reads (R1, R2) and the reference genome</strong> or click to choose<br><small>reads as FASTQ, the reference as FASTA</small></span>
+          <span class="drop-text"><strong>Drop the reads and the reference genome</strong> or click to choose<br><small>reads as FASTQ (Illumina pairs, Nanopore or PacBio); the reference as GenBank, or FASTA with or without GFF3</small></span>
         </label>
         <div class="picked" id="picked" hidden></div>
+        <p class="hint" id="ref-note"></p>
+      </div>
+
+      <div class="field">
+        <label class="label" for="readtype">Read type <small>(chosen from the reads; change it if it is wrong)</small></label>
+        <select id="readtype">
+          <option value="illumina">Illumina (short reads)</option>
+          <option value="ont">Nanopore</option>
+          <option value="hifi">PacBio HiFi</option>
+          <option value="clr">PacBio CLR</option>
+        </select>
+        <p class="hint" id="readtype-note"></p>
       </div>
 
       <div class="field">
@@ -348,10 +360,14 @@
         <summary>Advanced</summary>
         <label class="label" for="mincov">Minimum depth to call a variant</label>
         <input id="mincov" type="number" min="1" max="1000" value="10">
-        <label class="label" for="minfrac">Minimum fraction of reads with the variant <small>(0 = Snippy's default)</small></label>
+        <label class="label" for="minfrac">Minimum fraction of reads with the variant <small>(0 = the default of the read type)</small></label>
         <input id="minfrac" type="number" min="0" max="1" step="0.05" value="0">
         <label class="label" for="minqual">Minimum quality</label>
         <input id="minqual" type="number" min="1" max="10000" value="100">
+        <div data-long-only hidden>
+          <label class="label" for="homopolymer">Leave out insertions and deletions in runs of one base this long or longer <small>(0 = keep them all)</small></label>
+          <input id="homopolymer" type="number" min="0" max="50" value="0">
+        </div>
       </details>
 
       <div class="actions">
@@ -378,7 +394,14 @@
         <p class="verdict" id="verdict"></p>
       </div>
       <dl class="stats" id="stats"></dl>
-      <div class="table-wrap"><table class="contigs features" id="variant-table"></table></div>
+      <h4 class="sub-head" id="effect-head" hidden>What the variants do <small>(each variant counted once, by its most severe effect)</small></h4>
+      <dl class="stats var-effects" id="effect-stats"></dl>
+      <div class="var-filters" id="var-filters" hidden>
+        <select id="var-effect" aria-label="Effect"></select>
+        <input id="var-search" type="search" aria-label="Filter the table" spellcheck="false">
+        <span class="hint" id="var-count"></span>
+      </div>
+      <div class="table-wrap"><table class="contigs features variants" id="variant-table"></table></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>

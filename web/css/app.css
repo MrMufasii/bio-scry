@@ -811,3 +811,20 @@ svg.chart .ra-rev.alt { fill: color-mix(in srgb, var(--accent) 80%, var(--ink));
 /* --- site links on the licences page ------------------------------------------------ */
 .about-links { display: flex; gap: 16px; flex-wrap: wrap; }
 .about-links:empty { display: none; }
+
+/* --- variants: effects, filters, sortable table ------------------------------------- */
+.var-effects:empty { display: none; }
+.var-effects dt::first-letter { text-transform: uppercase; }
+.var-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 0 0 10px; }
+.var-filters input[type="search"] { flex: 1 1 220px; max-width: 360px; }
+.var-filters .hint { margin: 0; }
+table.variants th { cursor: pointer; user-select: none; white-space: nowrap; }
+table.variants th:hover { color: var(--ink); }
+table.variants th[aria-sort="ascending"]::after { content: " \2191"; color: var(--accent-text); }
+table.variants th[aria-sort="descending"]::after { content: " \2193"; color: var(--accent-text); }
+table.variants th:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+table.variants td.effect { white-space: nowrap; }
+table.variants td.effect[data-impact="high"] { color: var(--bad); }
+table.variants td.effect[data-impact="moderate"] { color: var(--warn); }
+table.variants td.effect[data-impact="low"] { color: var(--ink-2); }
+table.variants td.change { font-family: var(--mono); font-size: 12px; white-space: nowrap; }

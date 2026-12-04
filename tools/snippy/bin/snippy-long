@@ -97,8 +97,21 @@ msg("=== step: reference");
 msg("Read type $platform: minimap2 -ax $P->{preset}, bcftools mpileup -X $P->{config}; minimum depth $mincov, " .
     "minimum fraction $minfrac, minimum quality $minqual" .
     ($homopolymer > 0 ? "; indels in runs of $homopolymer or more identical bases are left out" : ""));
-if ($ref =~ /\.gz$/i) { run("gzip -dc " . sq($ref) . " > ref.fa"); }
-else { run("cp " . sq($ref) . " ref.fa"); }
+# the reference in upper case (as Snippy makes it): soft-masked or GenBank-derived
+# sequences would otherwise give lower-case alleles
+{
+    msg("Reading the reference: " . (split m{/}, $ref)[-1]);
+    my $in;
+    if ($ref =~ /\.gz$/i) { open($in, "gzip -dc " . sq($ref) . " |") or fail("cannot read $ref: $!"); }
+    else { open($in, "<", $ref) or fail("cannot read $ref: $!"); }
+    open(my $out, ">", "ref.fa") or fail("cannot write ref.fa: $!");
+    while (my $line = <$in>) {
+        $line =~ s/[\r\n]+$//;
+        next if $line eq "";
+        print $out ($line =~ /^>/ ? $line : uc $line), "\n";
+    }
+    close $in; close $out;
+}
 run("samtools faidx ref.fa");
 my (@refs, %ref_len);
 my $total = 0;

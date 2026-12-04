@@ -22,6 +22,11 @@
 #                     settings: exercises those presets (native = WebAssembly); these
 #                     are nanopore reads, so the calls themselves mean nothing.
 #           threads   ont-mut natively with 1 thread: the same VCF as with [threads].
+#           genbank   (when $BUILD_ROOT/data/NC_000913.3.gbk is there: NCBI RefSeq MG1655 as
+#                     GenBank with its sequence, 11 MB, efetch rettype=gbwithparts) the page's
+#                     route for a GenBank reference: the FASTA made from it by the page's
+#                     code (tools/snippy/long/effects.mjs), the same reads, then the gene
+#                     effects (web/js/lib/variant-effects.js) on native and WebAssembly output.
 #
 # Each side writes into its own folder with the same relative names. BAM files are
 # compared as SAM text without @PG lines (they record each program's path); VCF
@@ -109,6 +114,22 @@ echo "[test] threads"
 (PATH="$WORK/nbin:$PATH" perl "$DRIVER" --outdir "$WORK/native/one-thread" --cpus 1 --ref "$DATA/MG1655-mut.fasta" \
     --platform ont --reads "$DATA/ERR14686362.fastq.gz" < /dev/null > "$WORK/native/one-thread.log" 2>&1)
 same "snps.vcf with 1 thread = with $T threads (native)" <(novers "$WORK/native/one-thread/snps.vcf") <(novers "$WORK/native/ont-mut/snps.vcf")
+
+# --- a GenBank reference, with gene effects ----------------------------------------------
+if [ -f "$DATA/NC_000913.3.gbk" ]; then
+    mkdir -p "$WORK/gb"
+    echo "[test] genbank: $(node "$HERE/long/effects.mjs" fasta "$DATA/NC_000913.3.gbk" "$WORK/gb/NC_000913.ref.fa" "$WORK/gb/reference.gff3")"
+    run_case genbank --ref "$WORK/gb/NC_000913.ref.fa" --platform ont --reads "$DATA/ERR14686362.fastq.gz"
+    for side in native wasm; do
+        node "$HERE/long/effects.mjs" annotate "$DATA/NC_000913.3.gbk" "$WORK/$side/genbank/snps.tab" "$WORK/$side/genbank/snps.vcf" \
+            "$WORK/$side/genbank" > "$WORK/$side/genbank/effects.txt"
+    done
+    same "snps.annotated.tab" "$WORK/native/genbank/snps.annotated.tab" "$WORK/wasm/genbank/snps.annotated.tab"
+    same "snps.annotated.vcf (without ##bcftools_ lines)" <(novers "$WORK/native/genbank/snps.annotated.vcf") <(novers "$WORK/wasm/genbank/snps.annotated.vcf")
+    sed 's/^/[test]   /' "$WORK/wasm/genbank/effects.txt"
+    # the annotated VCF is still a VCF bcftools reads, and Snippy's own table reader finds ANN in it
+    "$NT/bcftools" view -H "$WORK/wasm/genbank/snps.annotated.vcf" | grep -c 'ANN=' | sed 's/^/[test]   records with ANN read back by bcftools: /'
+fi
 
 # --- against the planted differences ----------------------------------------------------
 echo "[test] ont-mut against the planted differences (MG1655-mut.truth.tsv)"
