@@ -104,7 +104,8 @@ with open("/opt/unicycler/unicycler/cpp_functions.so", "wb") as _f:
     const args = [];
     if (pairs.length) args.push("-1", pairs[0][0], "-2", pairs[0][1]);
     if (singles.length) args.push("-l", singles[0]);
-    args.push("-t", String(values.threads));
+    // (SPAdes inside runs out of memory past 12 threads: see spades.js)
+    args.push("-t", String(Math.min(values.threads, 8)));
     if (values["uni-mode"]) args.push("--mode", values["uni-mode"]);
     if (values["uni-no-rotate"]) args.push("--no_rotate");
     return args;

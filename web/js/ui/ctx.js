@@ -1,0 +1,3 @@
+// What the views need from the frame (filled in by app.js): go(hash), openSample(s, key),
+// chooseFiles(into), addFiles(files, into), loadExample(btn), runPrimary, toolStep(id), ...
+export const app = {};

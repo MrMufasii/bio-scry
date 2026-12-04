@@ -36,11 +36,48 @@ function pump() {
     pump();
   });
 }
+// --- job records (the Activity panel: what ran this session, with its log) -------------
+const history = [];
+const logListeners = new Set();
+let jobSeq = 0;
+/** Every run of this session, oldest first: { id, step, state, queuedAt, startedAt, seconds, log[] }. */
+export const jobs = () => history.slice();
+/** Called with (job, text) for each chunk of log output. */
+export function onLog(fn) { logListeners.add(fn); return () => logListeners.delete(fn); }
+/** Forget finished runs (running and queued ones stay). */
+export function clearHistory() {
+  for (let i = history.length - 1; i >= 0; i--) if (!["queued", "running"].includes(history[i].state)) history.splice(i, 1);
+  emit(null);
+}
+function newJob(step) {
+  const job = { id: ++jobSeq, step, state: "queued", queuedAt: Date.now(), startedAt: 0, seconds: 0, log: [] };
+  history.push(job);
+  if (history.length > 200) history.splice(history.findIndex((j) => !["queued", "running"].includes(j.state)), 1);
+  step.job = job;
+  return job;
+}
+/** Move a queued step one place earlier (or to the front). */
+export function moveUp(step, toFront = false) {
+  const i = queue.findIndex((j) => j.step === step);
+  if (i <= 0) return;
+  const [job] = queue.splice(i, 1);
+  queue.splice(toFront ? 0 : i - 1, 0, job);
+  emit(step);
+}
+/** Threads a new form starts with (Preferences can lower it). */
+export function defaultThreads() {
+  const most = Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1));
+  let pref = 0;
+  try { pref = Number(localStorage.getItem("bioscry.threads")) || 0; } catch { /* private mode */ }
+  return pref ? Math.max(1, Math.min(most, pref)) : most;
+}
+
 /** Take a queued step out of the queue. */
 export function cancelQueued(step) {
   const i = queue.findIndex((j) => j.step === step);
   if (i < 0) return;
   const [job] = queue.splice(i, 1);
+  if (step.job) step.job.state = "cancelled";
   step.setState("idle");
   job.resolve({ ok: false, cancelled: true, outputs: {} });
 }
@@ -117,6 +154,7 @@ export function createStep(wf, { fixedInputs = false } = {}) {
       }
       return new Promise((resolve) => {
         queue.push({ step, resolve });
+        newJob(step);
         step.setState("queued");
         pump();
       });
@@ -177,7 +215,7 @@ export function createStep(wf, { fixedInputs = false } = {}) {
     step.setFiles(next);
   }
 
-  $("#threads", root).value = Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 1));
+  $("#threads", root).value = defaultThreads();
   const dataChecked = wf.data ? setupData(wf, root, (ready) => { dataReady = ready; refresh(); emit(step); }) : Promise.resolve();
   wf.setup?.(root); // workflow-specific controls (e.g. an optional database)
 
@@ -225,6 +263,9 @@ function execute(step) {
   step.ok = false;
   step.stage = null;
   step.startedAt = Date.now();
+  const job = step.job?.state === "queued" ? step.job : newJob(step);
+  job.state = "running";
+  job.startedAt = step.startedAt;
   step.setState("running");
 
   let stopBtn = $(".stop", progress);
@@ -274,6 +315,9 @@ function execute(step) {
     // timestamped copy for timing runs (autorun-result "log")
     if (globalThis.bioTimings) (globalThis.bioLog ||= []).push(((performance.now() / 1000) | 0) + " " + text);
     pending += text + "\n";
+    job.log.push(text);
+    if (job.log.length > 20000) job.log.splice(0, 5000);
+    for (const fn of logListeners) fn(job, text);
     if (!flushQueued) {
       flushQueued = true;
       // a timer, not requestAnimationFrame: keeps flushing while the tab is in the background
@@ -300,7 +344,7 @@ function execute(step) {
     step.seconds = Math.round((performance.now() - t0) / 1000);
     elapsed.textContent = clock(step.seconds);
   };
-  const timer = setInterval(() => { tick(); emit(step); }, 1000);
+  const timer = setInterval(() => { tick(); job.seconds = step.seconds; job.stage = step.stage; emit(step); }, 1000);
 
   registerTools(wf.tools);
   // Reference data for the tools (read from the browser's storage on demand).
@@ -337,6 +381,8 @@ function execute(step) {
     step.outputs = outputs;
     step.ok = ok;
     step.snap = wf.snapshot?.() ?? null; // what the results screen needs besides the files
+    job.state = ok ? "done" : "failed";
+    job.seconds = step.seconds;
     try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String((err && err.stack) || err)); }
     step.setState(ok ? "done" : "failed");
     resolve({ ok, outputs });
@@ -351,6 +397,8 @@ function execute(step) {
     if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
     step.outputs = {};
     step.stopped = stopped;
+    job.state = stopped ? "stopped" : "failed";
+    job.seconds = step.seconds;
     step.setState("failed");
     resolve({ ok: false, outputs: {} });
   }

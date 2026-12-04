@@ -86,7 +86,9 @@ export const spades = {
     singles.forEach((s, i) => args.push(`--s${i + 1}`, s));
     if (values.mode) args.push(values.mode);
     if (values.kmers) args.push("-k", values.kmers.replace(/\s+/g, ""));
-    args.push("-t", String(values.threads), "-m", String(values.memory || 12));
+    // SPAdes gives every thread ~560 MB of k-mer buffers up front; in WebAssembly that is
+    // real memory, and past 12 threads it runs out (lost k-mers, then mmap failures).
+    args.push("-t", String(Math.min(values.threads, 8)), "-m", String(values.memory || 12));
     // Corrected reads stay uncompressed: gzip in the browser's Python only costs time.
     args.push("--disable-gzip-output");
     return args;

@@ -78,12 +78,44 @@ export async function addFiles(fileList, into = null) {
   return { added: [...added], updated: [...updated], ignored };
 }
 
+/** Remove a sample. Returns undo(): its stored files are only deleted a little later. */
+const pendingDrops = new Map(); // sample -> timer
 export function removeSample(s) {
   const i = samples.indexOf(s);
-  if (i >= 0) samples.splice(i, 1);
-  store.dropSample(s.id).catch(() => {});
+  if (i < 0) return () => {};
+  samples.splice(i, 1);
+  const drop = () => { pendingDrops.delete(s); store.dropSample(s.id).catch(() => {}); };
+  pendingDrops.set(s, setTimeout(drop, 10000));
   changed();
+  return () => {
+    if (!pendingDrops.has(s)) return false;
+    clearTimeout(pendingDrops.get(s));
+    pendingDrops.delete(s);
+    samples.splice(Math.min(i, samples.length), 0, s);
+    changed();
+    return true;
+  };
 }
+addEventListener("pagehide", () => { for (const s of pendingDrops.keys()) store.dropSample(s.id).catch(() => {}); });
+
+export function setNotes(s, text) { s.notes = text; saveMeta(s); changed(); }
+
+// --- pipeline settings (per project) --------------------------------------------------
+/** Steps a pipeline run can leave out. */
+export const PIPELINE_STEPS = [
+  { id: "qc", label: "Read QC", note: "Trim and filter the reads, and check the species" },
+  { id: "assemble", label: "Assembly", note: "Reads to contigs" },
+  { id: "polish", label: "Polishing", note: "Correct a long-read assembly with short reads" },
+  { id: "quality", label: "Quality", note: "Completeness and contamination (CheckM)" },
+  { id: "annotate", label: "Annotation", note: "Genes and features (Bakta)" },
+  { id: "typing", label: "Typing", note: "MLST sequence type" },
+  { id: "amr", label: "Resistance", note: "Resistance and virulence genes (AMRFinderPlus)" },
+  { id: "plasmids", label: "Plasmids", note: "Plasmid reconstruction and typing (MOB-suite)" },
+];
+export const settings = { off: [], ...store.projects.settings() };
+export function saveSettings() { store.projects.saveSettings(settings); changed(); }
+/** Whether pipeline runs leave this step out. */
+export const isOff = (key) => settings.off.includes(key.startsWith("qc") ? "qc" : key);
 
 export function renameSample(s, name) {
   name = name.trim().replace(/[\s/\\]+/g, "_");
@@ -318,8 +350,9 @@ export async function runPipeline(s) {
         if (st !== "done") await idle(peekStep(s, def.key));
         continue;
       }
-      await runStep(s, def.key);
-      if (peekStep(s, def.key)?.stopped) break; // stopping a step stops the pipeline
+      if (isOff(def.key)) { s.skipped[def.key] = "Turned off in the pipeline settings"; changed(); continue; }
+      const r = await runStep(s, def.key);
+      if (r.cancelled || peekStep(s, def.key)?.stopped) break; // stopping a step stops the pipeline
     }
   } finally {
     s.pipeline = false;
@@ -339,7 +372,7 @@ export async function pipelinePreview(s) {
   const out = [];
   for (const def of stepDefs(s)) {
     const st = statusOf(s, def.key);
-    if (st === "done" || st === "running" || st === "queued") continue;
+    if (st === "done" || st === "running" || st === "queued" || isOff(def.key)) continue;
     const step = getStep(s, def.key);
     await step.settled;
     out.push({ ...def, blocked: !step.dataReady ? "needs its database" : "" });
@@ -447,7 +480,7 @@ function saveMeta(s) {
     steps[slotKey] = { ok: st.ok, seconds: st.seconds, ranSig: st.ranSig ?? null, snap: st.snap ?? null,
       values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= store.KEEP_MAX) };
   }
-  store.saveSample({ id: s.id, name: s.name, method: s.method, facts: s.facts, presets: s.presets || null, files, steps })
+  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps })
     .catch((err) => console.warn("workspace not saved:", err));
 }
 async function saveFiles(s) {
@@ -481,7 +514,8 @@ export async function restore() {
     try {
       nextId = Math.max(nextId, Number(rec.id) + 1);
       const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
-        facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined };
+        facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined,
+        notes: rec.notes || "" };
       for (const f of rec.files || []) {
         const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
         if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
@@ -520,14 +554,29 @@ export async function restore() {
 }
 
 /** The samples table as TSV. */
-export function summaryTsv() {
+export function summaryTsv(list = samples) {
   const head = ["Sample", "Species", "Assembly length", "Contigs", "N50", "Completeness", "Contamination",
-    "Scheme", "ST", "AMR genes", "AMR classes", "CDS"];
-  const rows = samples.map((s) => {
+    "Scheme", "ST", "AMR genes", "AMR classes", "CDS", "Notes"];
+  const rows = list.map((s) => {
     const f = s.facts;
     return [s.name, f.species?.name, f.assembly?.total, f.assembly?.contigs, f.assembly?.n50,
       f.quality?.completeness, f.quality?.contamination, f.mlst?.scheme, f.mlst?.st,
-      f.amr?.genes, f.amr?.classes.join(", "), f.annotation?.cds].map((x) => (x == null || Number.isNaN(x) ? "" : x));
+      f.amr?.genes, f.amr?.classes.join(", "), f.annotation?.cds, (s.notes || "").replace(/\s+/g, " ")].map((x) => (x == null || Number.isNaN(x) ? "" : x));
   });
   return [head, ...rows].map((r) => r.join("\t")).join("\n") + "\n";
 }
+
+/** Every result file of these samples, as zip entries: <sample>/<step>/<file>. */
+export function exportEntries(list = samples) {
+  const out = [{ path: "samples.tsv", blob: new Blob([summaryTsv(list)]) }];
+  for (const s of list) {
+    for (const def of stepDefs(s)) {
+      const st = peekStep(s, def.key);
+      if (st?.state !== "done" || !st.outputs) continue;
+      for (const [name, blob] of Object.entries(st.outputs)) out.push({ path: `${s.name}/${def.label}/${name}`, blob });
+    }
+  }
+  return out;
+}
+/** The open project ({ id, name }) and the others. */
+export const projects = store.projects;
