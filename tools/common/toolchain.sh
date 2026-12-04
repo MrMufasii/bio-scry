@@ -31,7 +31,7 @@ if [ "$TARGET" != native ] && [ -z "${WASM_MEM:-}" ] && [ -n "${WASM_MEM32_TOOLS
         case " $WASM_MEM32_TOOLS " in *" $_t "*) _m32+=("$_t") ;; *) _m64+=("$_t") ;; esac
     done
     if [ ${#_m32[@]} -gt 0 ] && [ ${#_m64[@]} -gt 0 ]; then
-        WASM_MEM=64 "$0" "${_m64[@]}" && WASM_MEM=32 "$0" "${_m32[@]}"
+        WASM_MEM=64 bash "$0" "${_m64[@]}" && WASM_MEM=32 bash "$0" "${_m32[@]}"
         exit $?
     fi
     if [ ${#_m32[@]} -gt 0 ]; then WASM_MEM=32; else WASM_MEM=64; fi
