@@ -61,6 +61,26 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
+/**
+ * pplacer (lineage_wf, reduced tree) holds ~14 GB. Browsers report at most 8 GB
+ * (navigator.deviceMemory), so less than 8 means it cannot work; then check that
+ * this browser grants a 64-bit WebAssembly memory that can grow to 16 GB.
+ */
+function checkLineageMemory() {
+  const gb = self.navigator?.deviceMemory;
+  if (gb && gb < 8) {
+    throw new Error(`Lineage-specific marker sets need about 14 GB of memory; this computer reports ${gb} GB. ` +
+      "Use the Bacteria or Archaea marker set instead.");
+  }
+  try {
+    new WebAssembly.Memory({ initial: 1, maximum: 262144, address: "i64", shared: true }); // 16 GB (64 KB pages)
+  } catch (_) {
+    try { new WebAssembly.Memory({ initial: 1n, maximum: 262144n, address: "i64", shared: true }); }
+    catch (err) { throw new Error("This browser cannot give WebAssembly the 16 GB that pplacer needs: " + err.message); }
+  }
+  log("Lineage-specific marker sets: pplacer will use about 14 GB of memory (a computer with 16 GB or more).");
+}
+
 /** A genome file's text (gzip decompressed). */
 async function fileText(file) {
   let stream = file.stream();
@@ -82,6 +102,7 @@ function binNames(files) {
 async function runCheckM({ files, args, data }) {
   const genomes = files.filter((f) => FASTA_RE.test(f.name));
   if (!genomes.length) throw new Error("Add genome assemblies as FASTA files (.fasta, .fna, .fa, optionally .gz).");
+  if (args[0] === "lineage_wf") checkLineageMemory();
 
   // QUAST metrics first (seconds), from the same text CheckM gets.
   self.postMessage({ type: "stage", name: "quast" });

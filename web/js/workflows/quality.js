@@ -6,7 +6,7 @@
 //   domain Bacteria / Archaea   CheckM's taxonomy_wf with the domain's marker set
 //                               (no tree placement; the default, light)
 //   a named taxon               taxonomy_wf with that taxon's set (e.g. genus Escherichia)
-//   lineage-specific            lineage_wf --reduced_tree: places each genome in
+//   lineage-specific (Advanced) lineage_wf --reduced_tree: places each genome in
 //                               CheckM's reduced reference tree with pplacer and
 //                               picks the marker set of its lineage; pplacer needs
 //                               about 14 GB of memory (CheckM's full tree, ~40 GB,
@@ -84,7 +84,7 @@ export const quality = {
   /** The CheckM command (the worker writes the genomes to /work/bins/<name>.fna). */
   buildArgs(values) {
     const common = ["-t", String(values.threads), "-x", "fna", "--tab_table", "-f", "/work/checkm.tsv"];
-    if (values.markers === "lineage") {
+    if (values.lineage) {
       return ["lineage_wf", "--reduced_tree", ...common, "/work/bins", "/work/out"];
     }
     let rank = "domain", taxon = "Bacteria";

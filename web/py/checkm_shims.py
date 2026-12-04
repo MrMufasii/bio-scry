@@ -11,6 +11,8 @@ CheckM's process patterns, run in one Python:
 * concurrent.futures.ProcessPoolExecutor (marker gene search): biobridge runs
   each call at submit(); the futures are done when cf.wait() looks at them.
 * bins are searched one at a time, each hmmsearch with all -t threads.
+* the marker HMMs for the tree are extracted with one hmmfetch -f, not one
+  hmmfetch per HMM; CheckM's "is the tool on PATH" runs (-h) are skipped.
 * matplotlib plots (checkm.plot) and pysam (coverage) are not used by the
   workflows run here and are not loaded.
 
@@ -113,6 +115,53 @@ def _whole_threads_per_search():
     mgf._searchBin = _searchBin
 
 
+def _batched_model_extraction():
+    """HmmerAligner._makeAlignmentModels: one hmmfetch -f for all HMMs (CheckM runs
+    one hmmfetch per HMM), written to the same per-HMM files: hmmfetch writes each
+    HMM as for a single key, in key order (SSI index)."""
+    import tempfile
+    import uuid
+    import checkm.hmmerAligner as ha
+    from checkm.hmmer import HMMERRunner
+
+    def _makeAlignmentModels(self, hmmModelFile, modelKeys, hmmModelFiles, bReportProgress=True):
+        if bReportProgress:
+            self.logger.info("Extracting %d HMMs with %d threads:" % (len(modelKeys), self.totalThreads))
+        keys = list(modelKeys)
+        for modelId in keys:
+            hmmModelFiles[modelId] = os.path.join(tempfile.gettempdir(), str(uuid.uuid4()))
+        if not keys:
+            return
+        base = os.path.join(tempfile.gettempdir(), str(uuid.uuid4()))
+        with open(base + ".keys", "w") as f:
+            f.write("".join(k + "\n" for k in keys))
+        HMMERRunner(mode="fetch").fetch(hmmModelFile, base + ".keys", base + ".hmm", bKeyFile=True)
+        with open(base + ".hmm") as f:
+            parts = f.read().split("//\n")
+        os.remove(base + ".keys")
+        os.remove(base + ".hmm")
+        if len(parts) - 1 != len(keys) or parts[-1]:
+            self.logger.error("hmmfetch returned %d of %d HMMs." % (len(parts) - 1, len(keys)))
+            sys.exit(1)
+        for modelId, model in zip(keys, parts):
+            with open(hmmModelFiles[modelId], "w") as f:
+                f.write(model + "//\n")
+        if bReportProgress and self.logger.getEffectiveLevel() <= 20:
+            sys.stderr.write("    Finished extracting %d of %d (100.00%%) HMMs.\n" % (len(keys), len(keys)))
+
+    ha.HmmerAligner._makeAlignmentModels = _makeAlignmentModels
+
+
+def _skip_tool_checks():
+    """CheckM runs a tool with -h each time it makes a runner (18 times per run) to
+    check it is on PATH; the tools here are always there."""
+    import checkm.hmmer, checkm.prodigal, checkm.pplacer
+    checkm.hmmer.HMMERRunner.checkForHMMER = lambda self: None
+    checkm.prodigal.ProdigalRunner.checkForProdigal = lambda self: None
+    checkm.pplacer.PplacerRunner._checkForPplacer = lambda self: None
+    checkm.pplacer.PplacerRunner._checkForGuppy = lambda self: None
+
+
 def install(tmpdir=None):
     """Patch multiprocessing (biobridge's) for CheckM; call after biobridge.install()."""
     mp = sys.modules["multiprocessing"]
@@ -133,6 +182,8 @@ def install(tmpdir=None):
     sys.modules["pysam"] = pysam
     _stub_plots()
     _whole_threads_per_search()
+    _batched_model_extraction()
+    _skip_tool_checks()
 
     if tmpdir:
         import tempfile

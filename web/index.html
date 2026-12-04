@@ -1099,8 +1099,7 @@
         <select id="markers">
           <option value="bacteria">Bacteria (domain marker set)</option>
           <option value="archaea">Archaea (domain marker set)</option>
-          <option value="taxon">A taxon's marker set (below)</option>
-          <option value="lineage">Lineage-specific: place in CheckM's tree (needs ~14 GB memory)</option>
+          <option value="taxon">A taxon's marker set (Advanced)</option>
         </select>
       </div>
       <div class="field">
@@ -1122,6 +1121,7 @@
         </select>
         <label class="label" for="taxon-name">Taxon name <small>(as in <code>checkm taxon_list</code>, e.g. <code>Escherichia</code>, <code>Staphylococcus aureus</code>)</small></label>
         <input id="taxon-name" type="text" spellcheck="false">
+        <label class="check"><input type="checkbox" id="lineage"> Lineage-specific marker sets: place each genome in CheckM's reference tree first (pplacer). Needs about 14 GB of memory for the browser tab, and a computer with 16 GB or more; replaces the marker set chosen above.</label>
       </details>
 
       <div class="actions">
