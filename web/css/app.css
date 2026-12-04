@@ -232,6 +232,8 @@ a.fact[href]:hover { background: var(--surface-2); }
 .files ul { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .files li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; font-size: 13px; }
 .files li + li { border-top: 1px solid var(--line); }
+.files li.gone .mono { color: var(--ink-3); text-decoration: line-through; }
+.files li.gone .size { color: var(--warn); font-family: var(--sans); white-space: normal; text-align: right; }
 .files .size { color: var(--ink-3); font: 12px var(--mono); white-space: nowrap; }
 
 /* --- a step: form, progress, results ---------------------------------------------------- */

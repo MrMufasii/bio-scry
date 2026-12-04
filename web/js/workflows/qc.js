@@ -260,6 +260,10 @@ export const qc = {
     return { code: species.code, outputs };
   },
 
+  /** The last run's results, to show them again later (restore). */
+  snapshot() { return { lastRun, assemblyOnly }; },
+  restore(s) { ({ lastRun, assemblyOnly } = s); },
+
   async renderResults(root, outputs, ok) {
     const verdict = $("#verdict", root);
     const stats = $("#stats", root);

@@ -414,7 +414,8 @@ const VIEWS = {
         todo.length && !s.pipeline ? h("button.btn.primary.big", { type: "button", disabled: missing.length > 0,
           onclick: () => project.runPipeline(s) }, icon("play"), "Run pipeline") : null);
       const pane = h("div.overview", runBox, h("div.facts", cards),
-        h("div.files", h("h3", "Files"), h("ul", files.map((x) => h("li", h("span.mono", x.name), h("span.size", fileSize(x.size))))),
+        h("div.files", h("h3", "Files"), h("ul", files.map((x) => h("li", h("span.mono", x.name), h("span.size", fileSize(x.size)))),
+          s.dropped.map((x) => h("li.gone", h("span.mono", x.name), h("span.size", "too large to keep: add it again to re-run its steps")))),
           h("button.link", { type: "button", onclick: () => chooseFiles(s) }, "Add files to this sample")));
       fill(content, pane);
       // steps that would be skipped for want of a database
@@ -438,6 +439,14 @@ const VIEWS = {
           project.removeSample(s);
           go("#/");
         } }, "Remove"),
+        project.currentAssembly(s) ? h("button.btn", { type: "button", title: "The assembly, with its annotation if there is one",
+          onclick: () => {
+            const files = [project.currentAssembly(s)];
+            const ann = project.peekStep(s, "annotate");
+            const gff = ann?.ok && Object.keys(ann.outputs || {}).find((k) => k.endsWith(".gff3"));
+            if (gff) files.push(new File([ann.outputs[gff]], gff));
+            hooks.openBrowser(files);
+          } }, icon("browser"), "View genome") : null,
         h("button.btn", { type: "button", onclick: () => chooseFiles(s) }, icon("plus"), "Add files"),
         h("button.btn.primary", { type: "button", disabled: s.pipeline || missing.length > 0, onclick: () => project.runPipeline(s) },
           icon("play"), s.pipeline ? "Pipeline running…" : "Run pipeline"));
@@ -600,6 +609,7 @@ addEventListener("beforeunload", (e) => {
 });
 
 show(true);
+project.restore().then(() => show(true));
 
 // Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {

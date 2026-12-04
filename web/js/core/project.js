@@ -7,6 +7,7 @@ import { guessReadType } from "../lib/reads.js";
 import { nx } from "../lib/assembly.js";
 import { summarizeSpecies, parseCsv } from "../workflows/qc.js";
 import { parseBaktaSummary } from "../workflows/bakta.js";
+import * as store from "./store.js";
 
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
@@ -38,7 +39,7 @@ async function gunzip(file) {
 
 function newSample(name) {
   const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
-    facts: {}, skipped: {}, pipeline: false };
+    facts: {}, skipped: {}, pipeline: false, dropped: [] };
   samples.push(s);
   return s;
 }
@@ -69,6 +70,10 @@ export async function addFiles(fileList, into = null) {
       updateAssemblyFacts(s);
     }
   }
+  for (const s of [...added, ...updated]) {
+    s.dropped = s.dropped.filter((d) => ![...s.short, ...s.long, ...(s.assembly ? [s.assembly] : [])].some((f) => f.name === d.name));
+    saveFiles(s);
+  }
   changed();
   return { added: [...added], updated: [...updated], ignored };
 }
@@ -76,6 +81,7 @@ export async function addFiles(fileList, into = null) {
 export function removeSample(s) {
   const i = samples.indexOf(s);
   if (i >= 0) samples.splice(i, 1);
+  store.dropSample(s.id).catch(() => {});
   changed();
 }
 
@@ -84,6 +90,7 @@ export function renameSample(s, name) {
   if (!name || name === s.name) return;
   s.name = name;
   fileCache.delete(s);
+  saveMeta(s);
   changed();
 }
 
@@ -95,7 +102,9 @@ export function mergeSamples(into, others) {
     into.long.push(...o.long);
     into.assembly ||= o.assembly;
     samples.splice(samples.indexOf(o), 1);
+    store.dropSample(o.id).catch(() => {});
   }
+  saveFiles(into);
   updateAssemblyFacts(into);
   changed();
 }
@@ -117,7 +126,7 @@ export function methodsFor(s) {
   return ids.map((id) => ({ id, ...METHODS[id] }));
 }
 export const methodOf = (s) => (methodsFor(s).some((m) => m.id === s.method) ? s.method : methodsFor(s)[0]?.id) || null;
-export function setMethod(s, id) { s.method = id; updateAssemblyFacts(s); changed(); }
+export function setMethod(s, id) { s.method = id; saveMeta(s); updateAssemblyFacts(s); changed(); }
 
 /** The sample's steps, in order: { key, label, wf, needs } (needs: "reads" | "assembly"). */
 export function stepDefs(s) {
@@ -165,7 +174,7 @@ function cachedFile(s, key, blob, name) {
   if (!m) fileCache.set(s, (m = new Map()));
   const c = m.get(key);
   if (c && c.blob === blob && c.file.name === name) return c.file;
-  const file = new File([blob], name);
+  const file = new File([blob], name, { lastModified: 0 }); // (so a reload does not look like a change)
   m.set(key, { blob, file });
   return file;
 }
@@ -368,7 +377,7 @@ async function updateFacts(s, key, step) {
   f.notes ||= {};
   const v = step.root.querySelector("#verdict");
   f.notes[key] = step.ok ? (v?.textContent || "").trim() : "";
-  if (!step.ok) return changed();
+  if (!step.ok) { saveStep(s, key, step); return changed(); }
   try {
     if (key === "qc-short" || key === "qc-long") {
       if (out["species.csv"]) {
@@ -406,6 +415,7 @@ async function updateFacts(s, key, step) {
       if (m) f.plasmids = { text: m[0] };
     }
   } catch (err) { console.warn("summary of", key, err); }
+  saveStep(s, key, step);
   changed();
 }
 
@@ -419,6 +429,95 @@ onStepChange((step) => {
   }
   changed();
 });
+
+// --- kept between visits ----------------------------------------------------------------
+// Samples, their files and every finished step's results are stored in this browser
+// (core/store.js) and put back when the page opens. Files over store.KEEP_MAX are
+// not kept: the sample then lists them as "dropped", to be added again.
+const fileRec = (f, kind) => ({ name: f.name, size: f.size, kind, kept: f.size <= store.KEEP_MAX });
+
+function saveMeta(s) {
+  if (!samples.includes(s)) return;
+  const files = [...s.short.map((f) => fileRec(f, "short")), ...s.long.map((f) => fileRec(f, "long")),
+    ...(s.assembly ? [fileRec(s.assembly, "assembly")] : []),
+    ...s.dropped.filter((d) => ![...s.short, ...s.long].some((f) => f.name === d.name))];
+  const steps = {};
+  for (const [slotKey, st] of Object.entries(s.steps)) {
+    if (st.state !== "done" || !st.outputs) continue;
+    steps[slotKey] = { ok: st.ok, seconds: st.seconds, ranSig: st.ranSig ?? null, snap: st.snap ?? null,
+      values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= store.KEEP_MAX) };
+  }
+  store.saveSample({ id: s.id, name: s.name, method: s.method, facts: s.facts, presets: s.presets || null, files, steps })
+    .catch((err) => console.warn("workspace not saved:", err));
+}
+async function saveFiles(s) {
+  try {
+    await store.dropBlobs(`${s.id}:in:`);
+    for (const [kind, list] of [["short", s.short], ["long", s.long], ["assembly", s.assembly ? [s.assembly] : []]]) {
+      for (const f of list) if (f.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:in:${kind}:${f.name}`, f);
+    }
+  } catch (err) { console.warn("files not saved:", err); }
+  saveMeta(s);
+}
+async function saveStep(s, key, step) {
+  const slotKey = Object.keys(s.steps).find((k) => s.steps[k] === step);
+  if (!slotKey || !samples.includes(s)) return;
+  try {
+    await store.dropBlobs(`${s.id}:out:${slotKey}:`);
+    if (step.state === "done") {
+      for (const [name, blob] of Object.entries(step.outputs || {})) {
+        if (blob.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:out:${slotKey}:${name}`, blob);
+      }
+    }
+  } catch (err) { console.warn("results not saved:", err); }
+  saveMeta(s);
+}
+
+/** Put back the stored workspace (once, when the page opens). */
+export async function restore() {
+  let recs = [];
+  try { recs = await store.loadSamples(); } catch (err) { console.warn("workspace not readable:", err); }
+  for (const rec of recs) {
+    try {
+      nextId = Math.max(nextId, Number(rec.id) + 1);
+      const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
+        facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined };
+      for (const f of rec.files || []) {
+        const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
+        if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
+        const file = blob instanceof File ? blob : new File([blob], f.name, { lastModified: 0 });
+        if (f.kind === "assembly") s.assembly = file; else s[f.kind].push(file);
+      }
+      const stored = {}; // slot -> { rec, outputs }
+      for (const [slotKey, r] of Object.entries(rec.steps || {})) {
+        const outputs = {};
+        for (const name of r.outputs) {
+          const b = await store.getBlob(`${s.id}:out:${slotKey}:${name}`);
+          if (b) outputs[name] = b;
+        }
+        stored[slotKey] = { r, outputs };
+      }
+      // reads that were not kept: keep at least the assembly they gave
+      if (!s.short.length && !s.long.length && !s.assembly) {
+        const asm = Object.entries(stored).find(([k]) => k.startsWith("assemble:"));
+        const blob = stored.polish?.outputs["polished.fasta"]
+          || (asm && Object.values(asm[1].outputs).find((b, i) => /\.fasta$/.test(Object.keys(asm[1].outputs)[i])));
+        if (blob) s.assembly = new File([blob], s.name + ".fasta", { lastModified: 0 });
+      }
+      if (!s.short.length && !s.long.length && !s.assembly && !s.dropped.length) continue;
+      samples.push(s);
+      for (const def of stepDefs(s)) {
+        const hit = stored[slot(s, def.key)];
+        if (!hit || !Object.keys(hit.outputs).length) continue;
+        const step = getStep(s, def.key);
+        await step.setFiles(inputsFor(s, def.key) || []);
+        step.ranSig = hit.r.ranSig;
+        await step.revive({ outputs: hit.outputs, ok: hit.r.ok, seconds: hit.r.seconds, snap: hit.r.snap, values: hit.r.values });
+      }
+    } catch (err) { console.warn("sample not restored:", rec.name, err); }
+  }
+  changed();
+}
 
 /** The samples table as TSV. */
 export function summaryTsv() {

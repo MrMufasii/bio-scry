@@ -402,8 +402,11 @@ whose steps feed each other:
 - Compare builds the core-genome tree from the samples; every tool is also available on
   its own under Tools, and databases are managed under Databases & storage.
 
-Samples and results are kept in memory: reloading the page clears them (downloads are
-the record). A running step has a Stop button; stopping it also stops its pipeline.
+Samples, their files and every finished step's results are kept in this browser
+(IndexedDB, `web/js/core/store.js`) and come back when the page is opened again. Files
+over 512 MB (usually reads) are not kept: the sample keeps its assembly and results, and
+asks for the reads again before a read step can be re-run. Runs on the Tools pages are
+not kept. A running step has a Stop button; stopping it also stops its pipeline.
 
 ## How the browser version works
 

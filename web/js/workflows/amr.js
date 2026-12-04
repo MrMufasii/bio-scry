@@ -309,6 +309,10 @@ export const amr = {
     return finish(0);
   },
 
+  /** The last run's results, to show them again later (restore). */
+  snapshot() { return last; },
+  restore(s) { last = s; },
+
   async renderResults(root, outputs, ok) {
     const verdict = $("#verdict", root);
     const matrix = $("#class-table", root);

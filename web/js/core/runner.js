@@ -122,6 +122,18 @@ export function createStep(wf, { fixedInputs = false } = {}) {
       });
     },
     execute: () => execute(step),
+    /** Show a finished run again from its stored results. */
+    async revive({ outputs, ok, seconds, snap, values }) {
+      for (const [id, v] of Object.entries(values || {})) {
+        const el = form.querySelector("#" + CSS.escape(id));
+        if (!el || el.type === "file") continue;
+        if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+      }
+      Object.assign(step, { outputs, ok, seconds, snap, inputs: files });
+      if (snap != null) wf.restore?.(snap);
+      try { await showResults(wf, root, outputs, ok, files); } catch (err) { console.warn("results of", wf.id, err); }
+      step.setState(ok ? "done" : "failed");
+    },
     /** Stop the step: out of the queue, or end the run (its partial results are dropped). */
     stop() {
       if (step.state === "queued") cancelQueued(step);
@@ -324,6 +336,7 @@ function execute(step) {
     if (!ok) $(".log-wrap", progress)?.setAttribute("open", "");
     step.outputs = outputs;
     step.ok = ok;
+    step.snap = wf.snapshot?.() ?? null; // what the results screen needs besides the files
     try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String((err && err.stack) || err)); }
     step.setState(ok ? "done" : "failed");
     resolve({ ok, outputs });

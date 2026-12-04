@@ -113,6 +113,10 @@ export const typing = {
     return { code: res.code, outputs };
   },
 
+  /** The last run's results, to show them again later (restore). */
+  snapshot() { return { lastRows, lastTies }; },
+  restore(s) { ({ lastRows, lastTies } = s); },
+
   async renderResults(root, outputs, ok) {
     const verdict = $("#verdict", root);
     const table = $("#mlst-table", root);
