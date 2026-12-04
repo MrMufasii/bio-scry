@@ -11,8 +11,9 @@
 #                                        (one folder per database, see the list printed
 #                                        at the end). Without it the app offers no
 #                                        database downloads, only "use a folder".
-#   SOURCE_URL=https://...               public address of this repository (the GPL
-#                                        programs require the source to be offered).
+#   SOURCE_URL=https://...               public address of this repository (default: the
+#                                        GitHub one; the GPL programs require the source
+#                                        to be offered).
 #
 # Run tools/web/stage.sh first. Nothing here uploads anything.
 set -euo pipefail
@@ -22,6 +23,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
 OUT="${1:-$ROOT/site/dist}"
 WEB="$ROOT/web"
+SOURCE_URL="${SOURCE_URL-https://github.com/MrMufasii/bio-scry}"   # (set it empty to leave the link out)
 MAX=$((25 * 1024 * 1024))          # Cloudflare Pages: 25 MiB a file
 APPSTORE="https://apps.apple.com/gb/app/bio-scry/id6788542112"
 # database mirrors: hosted apart from the site (too large for it)

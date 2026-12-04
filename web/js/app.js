@@ -586,6 +586,7 @@ const MENUS = {
     "-",
     { label: "Databases & storage", run: () => go("#/data") },
     { label: "Licences & references", run: () => go("#/about") },
+    ...(globalThis.BENCHTOP_CONFIG?.sourceUrl ? [{ label: "Source code", run: () => window.open(globalThis.BENCHTOP_CONFIG.sourceUrl, "_blank", "noopener") }] : []),
   ],
 };
 {

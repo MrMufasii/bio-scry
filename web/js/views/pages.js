@@ -63,7 +63,7 @@ export function aboutView(main) {
       h("p", "Bio-Scry runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
       h("p", "If you publish results, cite the tools that produced them, with the versions listed here. The citation each author asks for is given with its tool."),
       h("p.about-links",
-        globalThis.BENCHTOP_CONFIG?.sourceUrl ? h("a", { href: globalThis.BENCHTOP_CONFIG.sourceUrl, target: "_blank", rel: "noopener" }, "Source code and build scripts") : null,
+        globalThis.BENCHTOP_CONFIG?.sourceUrl ? h("a", { href: globalThis.BENCHTOP_CONFIG.sourceUrl, target: "_blank", rel: "noopener" }, "Source code, build scripts and patches") : null,
         globalThis.BENCHTOP_CONFIG?.legal ? [h("a", { href: "/app-privacy" }, "Privacy"), h("a", { href: "/app-terms" }, "Terms of use")] : null)),
     h("div.about-tools", search,
       h("button.btn.quiet", { type: "button", onclick: () => download("bio-scry-references.txt", refsText) }, "Download the reference list")),

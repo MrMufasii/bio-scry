@@ -484,7 +484,7 @@ The public site (bioscry.app) is a Cloudflare Worker with static assets, in `sit
 
 ```
 tools/web/stage.sh
-DATA_BASE=data SOURCE_URL=https://… tools/web/build-site.sh   # -> site/dist
+DATA_BASE=data tools/web/build-site.sh   # -> site/dist
 tools/web/upload-data.sh                                      # databases -> R2 (once, and on updates)
 (cd site && npx wrangler deploy)
 ```
@@ -500,8 +500,9 @@ tools/web/upload-data.sh                                      # databases -> R2 
   under `/data` by `site/worker.js`, on the same origin, so no CORS is involved. Files
   over 250 MB are stored in 200 MB parts (the upload tool's limit) and sent as one
   stream. Without `DATA_BASE` the app offers "use a folder" only.
-- `SOURCE_URL` puts the link to the source on the licences page; the GPL programs
-  require one on a public site.
+- The licences page, the Help menu and the legal pages link to the source
+  (github.com/MrMufasii/bio-scry; `SOURCE_URL` overrides it): the GPL programs require
+  the source to be offered on a public site.
 - `site/wrangler.jsonc` sets no custom domain: attaching bioscry.app is done by hand.
 - `node tools/web/serve.mjs 8081 site/dist` serves the build locally the way the
   Worker's assets would (without `/data`).
