@@ -1,0 +1,192 @@
+MOB-suite 3.1.9 for the browser and its native reference (same code on both sides):
+- pandas 2+: to_csv(line_terminator=) is now lineterminator= (Pyodide ships pandas 3)
+- deterministic output: contig lists were list(set(...)) of strings, whose order
+  depends on Python's per-run string hashing (and differs between 64-bit native and
+  32-bit WebAssembly); keep first-seen order instead. Phyla and PubMed ids are sorted
+  (upstream called sorted() and discarded the result).
+- pycurl is only needed by mob_init's download: import it there, not at module load
+- makeblastdb -blastdb_version 4: version 5 adds an LMDB index that cannot be written
+  in WebAssembly (LMDB needs a shared writable mmap); MOB-suite never uses it.
+- float parsing: read_csv(float_precision='round_trip'). pandas' default parser
+  is not correctly rounded and differs between arm64/x86-64 and WebAssembly (a BLAST
+  e-value re-read from MOB-suite's own tables came out 4.22e-95 in one and
+  4.2199999999999995e-95 in the other); Python's own parser is exact everywhere.
+
+--- a/mob_suite/blast/__init__.py	2023-08-29 21:48:52
++++ b/mob_suite/blast/__init__.py	2026-12-04 11:34:26
+@@ -41,16 +41,21 @@
+         self.fasta_path = fasta_path
+ 
+     def makeblastdb(self,fasta_path,dbtype,logging,parse_seqids=False):
++        # Version 4 databases (no LMDB accession index, which cannot be written in
++        # WebAssembly): MOB-suite never looks these up by accession, and searches
++        # give identical results.
+         if parse_seqids:
+             p = Popen(['makeblastdb',
+                       '-in', Path(fasta_path),
+                        '-parse_seqids',
++                      '-blastdb_version', '4',
+                       '-dbtype',dbtype],
+                       stdout=PIPE,
+                       stderr=PIPE)
+         else:
+             p = Popen(['makeblastdb',
+                       '-in', Path(fasta_path),
++                      '-blastdb_version', '4',
+                       '-dbtype',dbtype],
+                       stdout=PIPE,
+                       stderr=PIPE)
+@@ -187,7 +192,7 @@
+                 self.df = pd.DataFrame()
+                 return
+ 
+-            self.df = pd.read_csv(self.blast_outfile,sep="\t",header=None)
++            self.df = pd.read_csv(self.blast_outfile,sep="\t",header=None, float_precision='round_trip')
+ 
+             self.df.columns = BLAST_TABLE_COLS
+ 
+--- a/mob_suite/mob_cluster.py	2023-08-29 21:48:52
++++ b/mob_suite/mob_cluster.py	2026-12-04 11:34:26
+@@ -157,7 +157,7 @@
+ def read_user_new_sequence_info(file):
+     if os.path.getsize(file) == 0:
+         return dict()
+-    data = pd.read_csv(file, sep='\t', header=0, names=MOB_TYPER_REPORT_HEADER, index_col=0)
++    data = pd.read_csv(file, sep='\t', header=0, names=MOB_TYPER_REPORT_HEADER, index_col=0, float_precision='round_trip')
+     sequences = dict()
+     header = list(data.head())
+ 
+@@ -208,7 +208,7 @@
+ def build_cluster_db(distance_matrix_file, distances):
+ 
+     data = pd.read_csv(distance_matrix_file, sep='\t', header=0,
+-                       index_col=0)
++                       index_col=0, float_precision='round_trip')
+ 
+     distance_matrix = data.to_numpy()
+     condensed_matrix = scipy.spatial.distance.squareform(distance_matrix)
+--- a/mob_suite/mob_init.py	2024-06-04 04:09:28
++++ b/mob_suite/mob_init.py	2026-12-04 11:34:26
+@@ -1,6 +1,6 @@
+ #!/usr/bin/env python3
+ from mob_suite.version import __version__
+-import os, pycurl, tarfile, zipfile, gzip, multiprocessing, sys
++import os, tarfile, zipfile, gzip, multiprocessing, sys
+ import argparse
+ import hashlib
+ import json
+@@ -82,6 +82,7 @@
+     """
+ 
+     with open(file, 'wb') as f:
++        import pycurl  # only needed to download the databases
+         c = pycurl.Curl()
+         c.setopt(c.URL, url)
+         # Follow redirect.
+--- a/mob_suite/mob_recon.py	2024-06-04 04:09:28
++++ b/mob_suite/mob_recon.py	2026-12-04 11:34:26
+@@ -374,7 +374,7 @@
+         hit_scores[pID]['covered_bases'] += aln_length
+         hit_scores[pID]['score'] += score
+         hit_scores[pID]['contigs'].append(query)
+-        hit_scores[pID]['contigs'] = list(set(hit_scores[pID]['contigs']))
++        hit_scores[pID]['contigs'] = list(dict.fromkeys(hit_scores[pID]['contigs']))
+ 
+     return hit_scores
+ 
+@@ -448,7 +448,7 @@
+     for contig_id in contig_info:
+         if contig_info[contig_id][column_key] in reasons:
+             filtered.append(contig_id)
+-    return list(set(filtered))
++    return list(dict.fromkeys(filtered))
+ 
+ 
+ def get_contigs_with_value_set(contig_info, column_key):
+@@ -456,7 +456,7 @@
+     for contig_id in contig_info:
+         if contig_info[contig_id][column_key] is not None and contig_info[contig_id][column_key] != '':
+             filtered.append(contig_id)
+-    return list(set(filtered))
++    return list(dict.fromkeys(filtered))
+ 
+ 
+ def assign_contigs_to_clusters(contig_blast_df, reference_sequence_meta, contig_info, out_dir, contig_seqs, mash_db,
+--- a/mob_suite/utils.py	2024-06-04 04:09:28
++++ b/mob_suite/utils.py	2026-12-04 11:34:26
+@@ -196,8 +196,7 @@
+         if rank in taxa:
+             return [rank, taxa[rank]]
+ 
+-    phylla = list(set(phylla))
+-    sorted(phylla)
++    phylla = sorted(set(phylla))
+     if len(phylla) > 1:
+         return ('multi-phylla', ",".join(phylla))
+     elif len(phylla) == 1:
+@@ -230,8 +229,7 @@
+         lit_replicon_taxids = getAssocValues(replion_types, 'rep_type(s)', 'reported_host_range_taxid', lit)
+         lit_replicon_taxids = lit_replicon_taxids + getAssocValues(replion_types, 'rep_type(s)', 'host_taxid', lit)
+         pmids = list(set(getAssocValues(replion_types, 'rep_type(s)', 'pmid', lit)))
+-        sorted(pmids)
+-        pmids = filter_invalid_taxids(list(set(pmids)))
++        pmids = sorted(set(filter_invalid_taxids(pmids)))
+         host_range_predictions['associated_pmid(s)'] = '; '.join(str(x) for x in pmids)
+ 
+     else:
+@@ -335,7 +333,7 @@
+ 
+     blast_df = blast_df.reset_index(drop=True)
+     blast_df = fixStart(blast_df)
+-    blast_df.to_csv(blast_results_file, sep='\t', header=True, line_terminator='\n', index=False)
++    blast_df.to_csv(blast_results_file, sep='\t', header=True, lineterminator='\n', index=False)
+ 
+     return True
+ 
+@@ -362,7 +360,7 @@
+     blast_df = fixStart(blast_df)
+     blast_df = blast_df.sort_values(['sseqid', 'sstart', 'send', 'bitscore'], ascending=[True, True, True, False])
+     blast_df = blast_df.reset_index(drop=True)
+-    blast_df.to_csv(blast_results_file, sep='\t', header=True, line_terminator='\n', index=False)
++    blast_df.to_csv(blast_results_file, sep='\t', header=True, lineterminator='\n', index=False)
+ 
+     return True
+ 
+@@ -488,7 +486,7 @@
+ 
+ 
+ def read_file_to_dict(file, header, separater="\t"):
+-    data = pd.read_csv(file, sep=separater, header=0, names=header, encoding="UTF-8")
++    data = pd.read_csv(file, sep=separater, header=0, names=header, encoding="UTF-8", float_precision='round_trip')
+     records = []
+     header_len = len(header)
+     for index, row in data.iterrows():
+@@ -567,7 +565,7 @@
+ def read_sequence_info(file, header):
+     if os.path.getsize(file) == 0:
+         return dict()
+-    data = pd.read_csv(file, sep='\t', header=0, names=header)
++    data = pd.read_csv(file, sep='\t', header=0, names=header, float_precision='round_trip')
+     sequences = dict()
+     for index, row in data.iterrows():
+         sample_id = row['sample_id']
+@@ -1385,7 +1383,7 @@
+         file = parameters[label]['file']  
+         if not os.path.isfile(file):
+             continue
+-        blast_df = pd.read_csv(file, header=0, sep="\t")
++        blast_df = pd.read_csv(file, header=0, sep="\t", float_precision='round_trip')
+      
+         if len(blast_df) == 0:
+             continue
+--- a/mob_suite/wrappers/__init__.py	2023-08-29 21:48:52
++++ b/mob_suite/wrappers/__init__.py	2026-12-04 11:34:26
+@@ -101,7 +101,7 @@
+         blast_df = BlastReader(blast_results_file,logging).df
+         blast_df = blast_df.loc[blast_df['length'] >= min_length]
+         blast_df = blast_df.reset_index(drop=True)
+-        blast_df.to_csv(blast_results_file, sep='\t', header=False, line_terminator='\n', index=False)
++        blast_df.to_csv(blast_results_file, sep='\t', header=False, lineterminator='\n', index=False)
+ 
+     def overhangDetection(self,blast_results_file,logging,min_length=25):
+         if os.path.getsize(blast_results_file) == 0:

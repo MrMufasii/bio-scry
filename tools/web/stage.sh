@@ -172,6 +172,19 @@ cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDO
 cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
 # Raven
 cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
+# Plasmids: MOB-suite (Python, for Pyodide), Mash, the BLAST+ programs it adds, and
+# the zstd decoder for databases served as .zst (datastore.js)
+for f in mash/mash.wasm mobsuite/mobsuite-py.zip blast/tblastn.wasm blast/makeblastdb.wasm zstd/zstd-stream.wasm; do
+    [ -f "$BUILD_ROOT/dist-web/$f" ] || { echo "build first: dist-web/$f (TARGET=web tools/{mash,blast,zstd}/build.sh, tools/mobsuite/build.sh)" >&2; exit 1; }
+done
+rm -rf "$VENDOR"/{mash,mobsuite,zstd,mobsuite-db}
+mkdir -p "$VENDOR/mash" "$VENDOR/mobsuite" "$VENDOR/zstd"
+cp "$BUILD_ROOT"/dist-web/mash/mash.{js,wasm} "$VENDOR/mash/"
+cp "$BUILD_ROOT"/dist-web/blast/{tblastn,makeblastdb}.{js,wasm} "$VENDOR/blast/"
+cp "$BUILD_ROOT/dist-web/mobsuite/mobsuite-py.zip" "$VENDOR/mobsuite/"
+cp "$BUILD_ROOT"/dist-web/zstd/zstd-stream.{js,wasm} "$VENDOR/zstd/"
+# Local dev only: the database as a download mirror (MIRROR_MODE=--link tools/mobsuite/make-db.sh)
+[ -d "$BUILD_ROOT/mobsuite-db/mirror" ] && ln -sfn "$BUILD_ROOT/mobsuite-db/mirror" "$VENDOR/mobsuite-db"
 # Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
 

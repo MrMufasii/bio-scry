@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# BLAST+ 2.17.0 (blastn: Bakta's oriC/oriT; blastp: AMRFinderPlus) as WebAssembly,
+# BLAST+ 2.17.0 (blastn: Bakta's oriC/oriT, abricate, mlst; blastp/blastx/tblastn:
+# AMRFinderPlus protein and nucleotide searches) as WebAssembly,
 # from NCBI's C++ Toolkit source. The native reference is Homebrew's blast 2.17.0
 # (same version).
 #
@@ -9,7 +10,7 @@
 # every linked program also runs under Node. Target flags go in EMCC_CFLAGS.
 #
 # TARGET=node: the programs as Node scripts (NODERAWFS), for validation.
-# TARGET=web: relinks blastn/blastp from the same objects as ES modules.
+# TARGET=web: relinks the programs from the same objects as ES modules.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -78,10 +79,11 @@ export EMCC_CFLAGS="$BASE_CFLAGS -include $SHIM/blast-prelude.h"
 if [ "$TARGET" = node ]; then
     say "build (this takes a while)"
     (cd "$W/build" && make -j "$JOBS" -k all_p > "$W.make.log" 2>&1) || true
-    for t in blastn blastp; do
-        [ -f "$W/build/app/blast/$t.js" ] || { grep -E "error:" "$W.make.log" | head -20; die "$t was not built"; }
-        sed -e "s/new URL(\"$t\",/new URL(\"$t.js\",/g" "$W/build/app/blast/$t.js" > "$OUT/$t.js"
-        cp "$W/build/app/blast/$t.wasm" "$OUT/$t.wasm"
+    for t in ${BLAST_PROGS:-blastn blastp blastx tblastn makeblastdb blastdbcmd}; do
+        d="$W/build/app/blast"; case $t in makeblastdb|blastdbcmd) d="$W/build/app/blastdb" ;; esac
+        [ -f "$d/$t.js" ] || { grep -E "error:" "$W.make.log" | head -20; die "$t was not built"; }
+        sed -e "s/new URL(\"$t\",/new URL(\"$t.js\",/g" "$d/$t.js" > "$OUT/$t.js"
+        cp "$d/$t.wasm" "$OUT/$t.wasm"
     done
 else
     # Relink the Node build's objects as ES modules for the page's tool runner:
@@ -90,10 +92,10 @@ else
     # Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
     # shellcheck source=../common/stdio-lib.sh
     . "$HERE/../common/stdio-lib.sh" "$SHIM"
-    for t in blastn blastp; do
+    for t in ${BLAST_PROGS:-blastn blastp blastx tblastn makeblastdb blastdbcmd}; do
         line="$(grep -E "emxx-exec .* -o $t\$" "$W.make.log" | tail -1)"
         [ -n "$line" ] || die "no link command for $t in $W.make.log"
-        dir="$W/build/app/blast"
+        dir="$W/build/app/blast"; case $t in makeblastdb|blastdbcmd) dir="$W/build/app/blastdb" ;; esac
         say "relink $t"
         # shellcheck disable=SC2086
         args="${line#*emxx-exec}"; args="${args% -o $t}"

@@ -9,6 +9,7 @@ import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
 import { typing } from "./typing.js";
 import { raven } from "./raven.js";
+import { plasmids } from "./plasmids.js";
 
 export const WORKFLOWS = [
   qc,
@@ -17,7 +18,7 @@ export const WORKFLOWS = [
   spades,
   bakta,
   typing,
-  { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
+  plasmids,
   snippy,
   phylo,
 ];
