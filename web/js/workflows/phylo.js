@@ -208,7 +208,10 @@ export const phylo = {
     const svg = $("#tree", root);
     const matrix = $("#dist-table", root);
     if (!ok || !outputs["core.nwk"]) {
-      verdict.textContent = "No tree was produced. Check the log for details.";
+      const log = outputs["phylo.log"] ? await outputs["phylo.log"].text() : "";
+      verdict.textContent = /No SNPs were detected/.test(log)
+        ? "No tree: the genomes have no variable position that all of them cover. This happens when one genome matches only a small part of the reference, or when the genomes are identical. Leave out the genome with the least aligned sequence (see the per-sample summary) and run again."
+        : "No tree was produced. Check the log for details.";
       verdict.className = "verdict partial";
       stats.replaceChildren(); svg.replaceChildren(); matrix.replaceChildren();
       return;

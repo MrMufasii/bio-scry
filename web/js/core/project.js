@@ -462,7 +462,7 @@ async function updateFacts(s, key, step) {
         f.annotation = { cds: Number(a.CDSs) || 0, rrna: Number(a.rRNAs) || 0, trna: Number(a.tRNAs) || 0 };
       }
     } else if (key === "plasmids") {
-      const m = /(\d+|no|one|two|three)\s+plasmid/i.exec(f.notes[key]);
+      const m = /(\d+|no|one|two|three)\s+plasmids?/i.exec(f.notes[key]);
       if (m) f.plasmids = { text: m[0] };
     }
   } catch (err) { console.warn("summary of", key, err); }
@@ -560,14 +560,23 @@ export async function restore() {
       }
       if (!s.short.length && !s.long.length && !s.assembly && !s.dropped.length) continue;
       samples.push(s);
-      for (const def of stepDefs(s)) {
-        const hit = stored[slot(s, def.key)];
-        if (!hit || !Object.keys(hit.outputs).length) continue;
-        const step = getStep(s, def.key);
-        await step.setFiles(inputsFor(s, def.key) || []);
+      const revive = async (key) => {
+        const hit = stored[slot(s, key)];
+        if (!hit || !Object.keys(hit.outputs).length || s.steps[slot(s, key)]) return;
+        const step = getStep(s, key);
+        if (!step) return;
+        await step.setFiles(inputsFor(s, key) || []);
         step.ranSig = hit.r.ranSig;
         await step.revive({ outputs: hit.outputs, ok: hit.r.ok, seconds: hit.r.seconds, snap: hit.r.snap, values: hit.r.values });
+      };
+      // the assemblies made with the other methods too, so switching back finds them
+      const chosen = s.method;
+      for (const m of methodsFor(s)) {
+        if (m.id === methodOf(s) || !stored["assemble:" + m.id]) continue;
+        s.method = m.id;
+        try { await revive("assemble"); } finally { s.method = chosen; }
       }
+      for (const def of stepDefs(s)) await revive(def.key);
     } catch (err) { console.warn("sample not restored:", rec.name, err); }
   }
   changed();
