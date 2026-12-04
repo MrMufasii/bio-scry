@@ -207,6 +207,7 @@ export class GenomeView {
   destroy() {
     cancelAnimationFrame(this._raf); cancelAnimationFrame(this._anim);
     this._ro.disconnect(); this._mo.disconnect();
+    removeEventListener("scroll", this._onScroll, true);
     for (const t of [...this._all]) this._unmount(t);
     this.root.replaceChildren();
     this.root.classList.remove("gv");
@@ -266,6 +267,8 @@ export class GenomeView {
     this.lanes.addEventListener("wheel", (e) => this._wheel(e), { passive: false });
     this.overview.addEventListener("pointerdown", (e) => this._overviewDown(e));
     r.addEventListener("keydown", (e) => this._key(e));
+    this._onScroll = () => { this._closePop(); this.tip.hidden = true; };
+    addEventListener("scroll", this._onScroll, true);
     document.addEventListener("pointerdown", (e) => { if (!this.pop.hidden && !this.pop.contains(e.target) && !this.lanes.contains(e.target) && !e.target.closest?.(".gv-btn, .gv-menu")) this._closePop(); });
   }
 
@@ -314,11 +317,11 @@ export class GenomeView {
   }
   _place(box, clientX, clientY) {
     box.hidden = false;
-    const host = this.root.getBoundingClientRect();
+    // fixed to the window, so a card is never cut off by the panel the view sits in
     const bw = box.offsetWidth, bh = box.offsetHeight;
-    let x = clientX - host.left + 8, y = clientY - host.top + 10;
-    if (x + bw > host.width - 4) x = Math.max(4, clientX - host.left - bw - 8);
-    if (y + bh > host.height - 4) y = Math.max(4, clientY - host.top - bh - 10);
+    let x = clientX + 8, y = clientY + 10;
+    if (x + bw > innerWidth - 6) x = Math.max(6, clientX - bw - 8);
+    if (y + bh > innerHeight - 6) y = Math.max(6, clientY - bh - 10);
     box.style.left = x + "px";
     box.style.top = y + "px";
   }
