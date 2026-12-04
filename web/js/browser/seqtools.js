@@ -530,7 +530,10 @@ const unescapeGff = (s) => s.replace(/%([0-9A-Fa-f]{2})/g, (_, h) => String.from
 /**
  * The features of a GFF3 text (up to ##FASTA), for searching and for picking a
  * gene as the region to work on. Whole-sequence rows (region, source) are left out.
- * @returns {{ chr, start, end, strand, type, id, name, gene, locusTag, product, phase }[]}
+ * `parent` is the Parent attribute as written (several are comma-separated) and
+ * `attributes` holds every attribute of column 9, unescaped (data/features.js builds
+ * its feature model on these).
+ * @returns {{ chr, start, end, strand, type, id, name, gene, locusTag, product, phase, parent, source, score, attributes }[]}
  */
 export function parseGff3(text) {
   const out = [];
@@ -560,6 +563,7 @@ export function parseGff3(text) {
       id: attr.ID || "", name: attr.Name || attr.gene || attr.locus_tag || attr.ID || "",
       gene: attr.gene || "", locusTag: attr.locus_tag || "", product: attr.product || attr.Note || "",
       phase: c[7] === "1" ? 1 : c[7] === "2" ? 2 : 0,
+      parent: attr.Parent || "", source: c[1], score: c[5] === "." || c[5] === "" ? null : Number(c[5]), attributes: attr,
     });
   }
   return out;

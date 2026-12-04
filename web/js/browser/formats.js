@@ -135,6 +135,7 @@ export function genbankToFastaGff(text) {
   const lines = text.split(/\r?\n/);
   let i = 0;
   let auto = 0;
+  const used = new Set();
   while (i < lines.length) {
     const locus = /^LOCUS\s+(\S+)/.exec(lines[i]);
     if (!locus) { i++; continue; }
@@ -144,6 +145,7 @@ export function genbankToFastaGff(text) {
     const seq = [];
     let feat = null;
     let qual = null;
+    let open = false; // inside a quoted qualifier value
     for (i++; i < lines.length && !lines[i].startsWith("//"); i++) {
       const line = lines[i];
       if (/^VERSION\s+(\S+)/.test(line) && name === "") name = /^VERSION\s+(\S+)/.exec(line)[1];
@@ -152,7 +154,7 @@ export function genbankToFastaGff(text) {
       if (/^[A-Z]/.test(line)) { section = null; continue; }
       if (section === "origin") { seq.push(line.replace(/[^A-Za-z]/g, "")); continue; }
       if (section !== "features") continue;
-      const key = /^ {5}(\S+)\s+(.*)$/.exec(line);
+      const key = open ? null : /^ {5}(\S+)\s+(.*)$/.exec(line);
       if (key) {
         feat = { type: key[1], loc: key[2].trim(), q: {} };
         qual = null;
@@ -160,13 +162,23 @@ export function genbankToFastaGff(text) {
         continue;
       }
       const body = line.replace(/^\s+/, "");
-      if (body.startsWith("/")) {
+      // A line starting with "/" opens a qualifier, unless a quoted value is still
+      // open: a wrapped product can continue with "/acylaminoacyl-peptidase".
+      if (body.startsWith("/") && !open) {
         const m = /^\/([^=]+)(?:=(.*))?$/.exec(body);
         qual = m[1];
         feat.q[qual] = (m[2] ?? "").replace(/^"/, "");
+        open = (m[2] ?? "").startsWith('"') && ((m[2].match(/"/g) || []).length & 1) === 1;
       } else if (qual) {
-        // continuation of a qualifier (translations join without spaces)
-        feat.q[qual] += (qual === "translation" ? "" : " ") + body;
+        // Continuation of a qualifier. Translations join without spaces. So does a
+        // word too long for one line, which GenBank writers cut at the margin: the
+        // line before is then full and has no space in it. (A full line of one word
+        // that happened to end at a space looks the same and loses that space; cut
+        // words are the more common of the two in Bakta and NCBI files.)
+        const prev = lines[i - 1];
+        const cut = prev.length >= 80 && !/\s/.test(prev.trim());
+        feat.q[qual] += (qual === "translation" || cut ? "" : " ") + body;
+        if (open && ((body.match(/"/g) || []).length & 1) === 1) open = false;
       } else if (feat) feat.loc += body; // continuation of a location
     }
     i++;
@@ -182,7 +194,10 @@ export function genbankToFastaGff(text) {
       const strand = f.loc.includes("complement(") ? "-" : "+";
       const ranges = [...f.loc.matchAll(/<?(\d+)(?:\.\.>?(\d+))?/g)].map((m) => [Number(m[1]), Number(m[2] || m[1])]);
       if (!ranges.length) continue;
-      const id = f.q.locus_tag ? `${f.q.locus_tag}_${f.type}` : `feature_${++auto}`;
+      let id = f.q.locus_tag ? `${f.q.locus_tag}_${f.type}` : `feature_${++auto}`;
+      // an ID is shared only by the parts of one feature (a join), not by two features
+      if (used.has(id)) { let k = 2; while (used.has(`${id}_${k}`)) k++; id = `${id}_${k}`; }
+      used.add(id);
       const attrs = [`ID=${gffEscape(id)}`];
       const label = f.q.gene || f.q.locus_tag || f.q.product;
       if (label) attrs.push(`Name=${gffEscape(label)}`);
