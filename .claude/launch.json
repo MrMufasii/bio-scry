@@ -4,8 +4,21 @@
     {
       "name": "web",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["tools/web/serve.mjs", "8080"],
+      "runtimeArgs": [
+        "tools/web/serve.mjs",
+        "8080"
+      ],
       "port": 8080
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/web/serve.mjs",
+        "8081",
+        "/Users/alex/.cache/bioinfo-universal/site"
+      ],
+      "port": 8081
     }
   ]
 }

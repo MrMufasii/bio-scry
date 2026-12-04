@@ -807,3 +807,7 @@ svg.chart .ra-rev.alt { fill: color-mix(in srgb, var(--accent) 80%, var(--ink));
 /* --- data terms ------------------------------------------------------------------- */
 .terms-tag { margin-left: 6px; padding: 1px 6px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 11px; color: var(--ink-3); white-space: nowrap; cursor: help; }
 .terms-note { margin: 8px 0 0; font-size: 12.5px; max-width: 70ch; }
+
+/* --- site links on the licences page ------------------------------------------------ */
+.about-links { display: flex; gap: 16px; flex-wrap: wrap; }
+.about-links:empty { display: none; }

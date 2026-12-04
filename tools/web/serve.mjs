@@ -6,11 +6,22 @@
 //
 // Usage: node tools/web/serve.mjs [port]
 import { createServer } from "node:http";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(fileURLToPath(new URL("../../web", import.meta.url)));
+// A second argument serves another folder: the built site (tools/web/build-site.sh),
+// with what Cloudflare Pages does to it: /privacy answers with privacy.html, and the
+// pages its _headers file takes out of cross-origin isolation are served without it.
+const ROOT = resolve(process.argv[3] || fileURLToPath(new URL("../../web", import.meta.url)));
+const OPEN = new Set(); // paths without the isolation headers
+try {
+  let path = null;
+  for (const line of readFileSync(join(ROOT, "_headers"), "utf8").split("\n")) {
+    if (line && !/^\s/.test(line)) path = line.trim();
+    else if (/!\s*Cross-Origin-Embedder-Policy/.test(line) && path) OPEN.add(path);
+  }
+} catch { /* not a built site */ }
 const PORT = Number(process.argv[2] || process.env.PORT || 8080);
 
 const TYPES = {
@@ -37,14 +48,17 @@ createServer((req, res) => {
     return;
   }
   try {
+    if (!existsSync(path) && existsSync(path + ".html")) path += ".html"; // (clean addresses, as Pages)
     if (statSync(path).isDirectory()) path = join(path, "index.html");
     const st = statSync(path);
     res.writeHead(200, {
       "Content-Type": TYPES[extname(path)] || "application/octet-stream",
       "Content-Length": st.size,
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-      "Cross-Origin-Resource-Policy": "same-origin",
+      ...(OPEN.has(url.pathname) ? {} : {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+      }),
       "Cache-Control": "no-cache",
     });
     createReadStream(path).pipe(res);

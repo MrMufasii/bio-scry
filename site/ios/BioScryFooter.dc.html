@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+</helmet>
+<footer style="font-family:'JetBrains Mono',monospace;">
+  <section style="background:#F26A6A;border-top:3px solid #201A15;border-bottom:3px solid #201A15;">
+    <div style="max-width:1200px;margin:0 auto;padding:54px 22px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:28px;">
+      <div style="min-width:280px;flex:1 1 340px;">
+        <h2 style="margin:0 0 8px;font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(28px,4vw,42px);line-height:1.03;color:#fff;letter-spacing:-0.5px;">The lab comes to you.</h2>
+        <p style="margin:0;color:#3a1414;font-size:14px;font-weight:600;">Download Bio-Scry — a genomics lab in your pocket.</p>
+      </div>
+      <a href="https://apps.apple.com/gb/app/bio-scry/id6788542112" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:12px;text-decoration:none;background:#201A15;border:3px solid #201A15;border-radius:16px;box-shadow:4px 5px 0 #7a2b2b;padding:13px 22px;flex:none;" style-hover="transform:translate(2px,2px);box-shadow:2px 3px 0 #7a2b2b;">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="#fff"><path d="M16.4 12.7c0-2 1.6-2.9 1.7-3-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 8 .6 1 1.4 2.1 2.4 2 .9 0 1.3-.6 2.4-.6s1.4.6 2.4.6c1 0 1.6-1 2.2-2 .7-1.1 1-2.2 1-2.3 0 0-1.9-.7-1.9-2.8zM14.7 6.3c.5-.6.9-1.5.8-2.3-.8 0-1.7.5-2.2 1.1-.5.5-.9 1.4-.8 2.2.9.1 1.8-.4 2.2-1z"></path></svg>
+        <span style="display:flex;flex-direction:column;line-height:1.1;">
+          <span style="font-size:10px;color:#d9c9b4;letter-spacing:0.5px;">DOWNLOAD ON THE</span>
+          <span style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:19px;color:#fff;">App Store</span>
+        </span>
+      </a>
+    </div>
+  </section>
+  <section style="background:#EBDDC2;">
+    <div style="max-width:1200px;margin:0 auto;padding:48px 22px 34px;display:flex;flex-wrap:wrap;gap:36px;">
+      <div style="flex:1 1 300px;min-width:250px;">
+        <img src="assets/logo-mark.png" alt="Bio-Scry" style="width:158px;height:auto;display:block;margin-bottom:16px;">
+        <p style="margin:0;color:#6f6450;font-size:13px;line-height:1.6;max-width:270px;">Whole-genome analysis, entirely on your iPhone. No cloud, no upload, no account.</p>
+      </div>
+      <div style="flex:0 1 150px;min-width:128px;">
+        <h4 style="margin:0 0 14px;font-size:11px;letter-spacing:1px;color:#a2977f;text-transform:uppercase;font-weight:700;">Company</h4>
+        <div style="display:flex;flex-direction:column;gap:11px;">
+          <a href="/support" style="text-decoration:none;color:#201A15;font-size:13px;" style-hover="color:#F26A6A;">Support</a>
+          <a href="{{ mailto }}" style="text-decoration:none;color:#201A15;font-size:13px;word-break:break-all;" style-hover="color:#F26A6A;">{{ email }}</a>
+        </div>
+      </div>
+      <div style="flex:0 1 150px;min-width:128px;">
+        <h4 style="margin:0 0 14px;font-size:11px;letter-spacing:1px;color:#a2977f;text-transform:uppercase;font-weight:700;">Legal</h4>
+        <div style="display:flex;flex-direction:column;gap:11px;">
+          <a href="/privacy" style="text-decoration:none;color:#201A15;font-size:13px;" style-hover="color:#F26A6A;">Privacy Policy</a>
+          <a href="/terms" style="text-decoration:none;color:#201A15;font-size:13px;" style-hover="color:#F26A6A;">Terms of Service</a>
+          <a href="/acknowledgements" style="text-decoration:none;color:#201A15;font-size:13px;" style-hover="color:#F26A6A;">Acknowledgements</a>
+        </div>
+      </div>
+    </div>
+    <div style="border-top:2px solid #d9cbb0;">
+      <div style="max-width:1200px;margin:0 auto;padding:22px;display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;align-items:flex-start;">
+        <p style="margin:0;color:#8a7f6b;font-size:11.5px;line-height:1.6;max-width:720px;">Bio-Scry is provided for research and educational use only. It is not a certified diagnostic device and must not be used as the sole basis for clinical or treatment decisions. Bundled reference data is public-domain or openly licensed; full attributions appear in the app's Licenses screen.</p>
+        <p style="margin:0;color:#a2977f;font-size:11.5px;white-space:nowrap;">© 2026 Bio-Scry</p>
+      </div>
+    </div>
+  </section>
+</footer>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1200,&quot;height&quot;:420}}">
+class Component extends DCLogic {
+  renderVals() {
+    // Assembled client-side so the full address never appears in the served
+    // HTML — avoids Cloudflare's email obfuscation mangling it on re-render.
+    const user = 'contact';
+    const domain = 'nurtli.net';
+    const email = user + '@' + domain;
+    return { email, mailto: 'mailto:' + email };
+  }
+}
+</script>
+</body>
+</html>

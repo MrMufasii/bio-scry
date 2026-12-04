@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terms of use · Bio-Scry</title>
+<meta name="description" content="Terms of use for Bio-Scry on the web: free, for research and education, provided as is.">
+<style>
+@font-face { font-family: "IBM Plex Sans"; src: url("/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+:root { --bg: #fbfbfa; --ink: #1c1f23; --ink-2: #4b525b; --line: #e3e4e2; --accent: #0f6e63; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15171a; --ink: #e8eaec; --ink-2: #a9b0b8; --line: #2b2f34; --accent: #5cc4b5; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15.5px/1.65 "IBM Plex Sans", system-ui, sans-serif; }
+main { max-width: 68ch; margin: 0 auto; padding: 40px 22px 80px; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 30px; font-size: 14px; }
+header a.home { font-weight: 600; color: var(--ink); text-decoration: none; }
+nav a { margin-left: 16px; }
+a { color: var(--accent); }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; font-weight: 600; }
+h2 { font-size: 17px; margin: 30px 0 6px; font-weight: 600; }
+p, li { color: var(--ink-2); } p { margin: 8px 0; } ul { padding-left: 20px; margin: 8px 0; }
+.date { font-size: 13.5px; color: var(--ink-2); margin-bottom: 22px; }
+.lede { color: var(--ink); font-size: 17px; }
+footer { margin-top: 44px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<main>
+<header><a class="home" href="/">Bio-Scry</a><nav><a href="/app-privacy">Privacy</a><a href="/app-terms">Terms</a><a href="/#/about">Licences</a></nav></header>
+
+<h1>Terms of use</h1>
+<p class="date">Bio-Scry on the web · Last updated 4 December 2026</p>
+<p class="lede">Bio-Scry on the web is free. It is provided by Nurtli ("we") for research and education. By using it you agree to these terms.</p>
+
+<h2>1. Research and education only</h2>
+<p>Bio-Scry is not a medical device and is not validated for clinical use. Do not use its results to diagnose, treat or make decisions about the care of a patient, or as the sole basis for a public-health or regulatory decision. Check important results with an independent method.</p>
+
+<h2>2. Free of charge</h2>
+<p>There is no charge, no account and no subscription for the web version. (Bio-Scry Pro is a subscription for the separate iPhone app and is covered by that app's <a href="/terms">terms</a>.)</p>
+
+<h2>3. Open-source software</h2>
+<p>Bio-Scry is built from open-source programs that remain the work of their authors. Each keeps its own licence, including the GNU General Public License for many of them. The licences, versions, changes we made and the papers to cite are listed under <a href="/#/about">Licences &amp; references</a>, with a link to the source code. Those licences, not these terms, govern your rights to that software.</p>
+
+<h2>4. Reference data</h2>
+<p>Reference databases belong to their providers and have their own terms. Some may be used free of charge only for non-commercial work; the app marks these where you choose them. If you work for a company, or use results commercially, check the terms of each database you use. Please cite the tools and databases behind your results.</p>
+
+<h2>5. Your data</h2>
+<p>Your data is processed on your own computer and is not sent to us (see <a href="/app-privacy">Privacy</a>). You are responsible for having the right to analyse it, and for your own backups: results are kept only in your browser and can be lost if its data is cleared.</p>
+
+<h2>6. No warranty</h2>
+<p>The service is provided "as is" and "as available", without warranties of any kind, including accuracy, fitness for a particular purpose and uninterrupted availability. Results depend on your data, your settings and the versions of the tools and databases used.</p>
+
+<h2>7. Liability</h2>
+<p>To the extent the law allows, we are not liable for any loss or damage arising from use of the service or reliance on its results, including loss of data. Nothing in these terms limits liability that cannot be limited by law.</p>
+
+<h2>8. Acceptable use</h2>
+<p>Do not try to disrupt the site, or present the service or its output as a certified diagnostic product.</p>
+
+<h2>9. Changes</h2>
+<p>We may change or withdraw the service or these terms. The date above shows the current version.</p>
+
+<h2>10. Governing law</h2>
+<p>These terms are governed by the laws of England and Wales, and its courts have exclusive jurisdiction, except where consumer-protection law in your country gives you other rights.</p>
+
+<footer>
+<p>These pages cover Bio-Scry on the web. The Bio-Scry iPhone app has its own <a href="/privacy">privacy policy</a>, <a href="/terms">terms</a> and <a href="/support">support page</a>.</p>
+<p>Contact: <a id="mail" href="/support">see the support page</a></p>
+</footer>
+</main>
+<script>
+// put together here so the address is not in the served HTML
+(function () { var a = document.getElementById("mail"), e = "contact" + "@" + "nurtli.net"; a.href = "mailto:" + e; a.textContent = e; })();
+</script>
+</body>
+</html>

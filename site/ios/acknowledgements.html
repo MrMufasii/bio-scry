@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>Acknowledgements — Bio-Scry</title>
+  <meta name="description" content="The public reference databases and open-source foundations Bio-Scry is built on, with attributions and citations.">
+  <link rel="icon" type="image/png" href="/assets/logo-icon.png">
+  <link rel="apple-touch-icon" href="/assets/logo-icon.png">
+  <meta property="og:site_name" content="Bio-Scry">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Data sources, methods & credits — Bio-Scry">
+  <meta property="og:description" content="The public reference databases and open-source foundations Bio-Scry is built on, with attributions and citations.">
+  <meta property="og:url" content="https://bioscry.app/acknowledgements">
+  <meta property="og:image" content="https://bioscry.app/assets/og-cover.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Data sources, methods & credits — Bio-Scry">
+  <meta name="twitter:description" content="The public reference databases and open-source foundations Bio-Scry is built on, with attributions and citations.">
+  <meta name="twitter:image" content="https://bioscry.app/assets/og-cover.png">
+  <style>
+    html,body{margin:0;padding:0;background:#F1E6D1;}
+    *{box-sizing:border-box;}
+    a{color:#F26A6A;} a:hover{color:#d94f4f;}
+  </style>
+</helmet>
+<div style="background:#F1E6D1;background-image:radial-gradient(#ddcdad 1.4px, transparent 1.4px);background-size:26px 26px;font-family:'JetBrains Mono',monospace;color:#201A15;overflow-x:clip;">
+  <dc-import name="BioScryNav" active="acknowledgements" hint-size="100%,68px"></dc-import>
+
+  <header style="max-width:900px;margin:0 auto;padding:clamp(44px,6vw,80px) 22px clamp(14px,2vw,24px);">
+    <span style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#F26A6A;font-weight:700;">/ Acknowledgements</span>
+    <h1 style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(32px,5.2vw,58px);line-height:1;letter-spacing:-1.3px;margin:14px 0 0;max-width:720px;">Built on <span style="display:inline-block;background:#6BC6A0;color:#201A15;border:4px solid #201A15;border-radius:15px;padding:0 14px 3px;transform:rotate(-1.4deg);box-shadow:5px 6px 0 #201A15;">open science</span>.</h1>
+    <p style="font-size:16px;line-height:1.7;color:#574e3f;max-width:600px;margin:22px 0 0;">Bio-Scry stands on decades of open research and openly-licensed public data. This page credits the reference databases and foundations it relies on; the App's Licenses screen carries the full third-party software attributions.</p>
+  </header>
+
+  <!-- DATABASES -->
+  <section style="max-width:900px;margin:0 auto;padding:clamp(28px,4vw,48px) 22px 0;">
+    <h2 style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(22px,3.2vw,32px);letter-spacing:-0.5px;margin:0 0 6px;">Reference databases</h2>
+    <p style="font-size:13.5px;line-height:1.65;color:#574e3f;margin:0 0 22px;max-width:640px;">Bundled databases are public-domain or openly licensed and remain the work of their authors. Every typing and comparison result records the database name and version that produced it.</p>
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Antimicrobial resistance</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">Resistance-gene and point-mutation references from <strong>NCBI AMRFinderPlus</strong> (National Center for Biotechnology Information). Feldgarden <em>et al.</em>, <em>Antimicrobial Agents and Chemotherapy</em>, 2019.</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Sequence typing (MLST)</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">Seven-locus allele and profile definitions from <strong>PubMLST</strong> and <strong>Institut Pasteur</strong> MLST schemes. Jolley, Bray &amp; Maiden, <em>Wellcome Open Research</em>, 2018. This publication made use of the PubMLST website (pubmlst.org).</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Plasmid replicon typing</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">Replicon references from <strong>PlasmidFinder</strong> (Center for Genomic Epidemiology, DTU). Carattoli <em>et al.</em>, <em>Antimicrobial Agents and Chemotherapy</em>, 2014.</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Protein families</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">Protein-domain signatures from the <strong>Pfam</strong> database (EMBL-EBI). Mistry <em>et al.</em>, <em>Nucleic Acids Research</em>, 2021.</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Completeness markers</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">The universal single-copy bacterial marker set used by the assembly QC census follows the <strong>AMPHORA2 / PhyloSift</strong> markers. Wu &amp; Scott, <em>PLOS ONE</em>, 2012; Darling <em>et al.</em>, <em>PeerJ</em>, 2014.</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:18px;box-shadow:4px 5px 0 #201A15;padding:20px 22px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:17px;margin:0 0 5px;">Species identification &amp; other references</h3>
+        <p style="font-size:13px;line-height:1.6;color:#574e3f;margin:0;">Species identification uses public 16S rRNA reference sequences together with whole-genome average nucleotide identity against openly-available reference genomes. Virulence-factor and restriction-enzyme references are curated from public databases and primary literature. Full per-record provenance is recorded in each result's database stamp.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- METHODS + SOFTWARE -->
+  <section style="max-width:900px;margin:0 auto;padding:clamp(32px,4vw,52px) 22px clamp(48px,7vw,80px);">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px;">
+      <div style="background:#CFE9DA;border:3px solid #201A15;border-radius:20px;box-shadow:4px 5px 0 #201A15;padding:24px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:19px;margin:0 0 8px;">Methods &amp; citations</h3>
+        <p style="font-size:13px;line-height:1.65;color:#1f3a2d;margin:0;">Bio-Scry describes its techniques generically (for example, de Bruijn graph assembly, average nucleotide identity, the Nei–Gojobori estimator) and cites the underlying methods by author and year. Publication-grade reports generated in the App carry their full method and database citations with them.</p>
+      </div>
+      <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:20px;box-shadow:4px 5px 0 #201A15;padding:24px;">
+        <h3 style="font-family:'Baloo 2',sans-serif;font-weight:700;font-size:19px;margin:0 0 8px;">Open-source software</h3>
+        <p style="font-size:13px;line-height:1.65;color:#574e3f;margin:0;">The App is built on an embedded Python scientific stack and a number of open-source libraries. The complete list of third-party software components, with their copyright notices and licences, is available in the App's <strong>Licenses</strong> screen (Settings → Licenses).</p>
+      </div>
+    </div>
+    <p style="text-align:center;font-size:12px;line-height:1.7;color:#8a7f6b;margin:26px auto 0;max-width:620px;">Bio-Scry is provided for research and educational use only, and is not a certified diagnostic device. If you believe an attribution is missing or incorrect, please <a href="/support">let us know</a>.</p>
+  </section>
+
+  <dc-import name="BioScryFooter" hint-size="100%,420px"></dc-import>
+</div>
+</x-dc>
+</body>
+</html>

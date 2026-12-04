@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <title>Support — Bio-Scry</title>
+  <meta name="description" content="Get help with Bio-Scry — contact, common questions, and how to report an issue with a genomics app that runs entirely on your iPhone.">
+  <link rel="icon" type="image/png" href="/assets/logo-icon.png">
+  <link rel="apple-touch-icon" href="/assets/logo-icon.png">
+  <meta property="og:site_name" content="Bio-Scry">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Get help with Bio-Scry — Bio-Scry">
+  <meta property="og:description" content="Contact, common questions, and how to report an issue with Bio-Scry.">
+  <meta property="og:url" content="https://bioscry.app/support">
+  <meta property="og:image" content="https://bioscry.app/assets/og-cover.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Get help with Bio-Scry — Bio-Scry">
+  <meta name="twitter:description" content="Contact, common questions, and how to report an issue with Bio-Scry.">
+  <meta name="twitter:image" content="https://bioscry.app/assets/og-cover.png">
+  <style>
+    html,body{margin:0;padding:0;background:#F1E6D1;}
+    *{box-sizing:border-box;}
+    a{color:#F26A6A;} a:hover{color:#d94f4f;}
+  </style>
+</helmet>
+<div style="background:#F1E6D1;background-image:radial-gradient(#ddcdad 1.4px, transparent 1.4px);background-size:26px 26px;font-family:'JetBrains Mono',monospace;color:#201A15;overflow-x:clip;">
+  <dc-import name="BioScryNav" active="support" hint-size="100%,68px"></dc-import>
+
+  <!-- HERO -->
+  <header style="max-width:1000px;margin:0 auto;padding:clamp(46px,6vw,84px) 22px clamp(20px,3vw,28px);">
+    <span style="font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#F26A6A;font-weight:700;">/ Support</span>
+    <h1 style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(34px,5.8vw,64px);line-height:0.98;letter-spacing:-1.4px;margin:14px 0 0;max-width:680px;">Stuck on something? <span style="display:inline-block;background:#E9B93C;color:#201A15;border:4px solid #201A15;border-radius:15px;padding:0 14px 3px;transform:rotate(-1.6deg);box-shadow:5px 6px 0 #201A15;">We'll help</span>.</h1>
+    <p style="font-size:16px;line-height:1.7;color:#574e3f;max-width:560px;margin:22px 0 0;">Bio-Scry runs entirely on your device, so we can't see your data or your runs — which means the more detail you send, the faster we can help.</p>
+  </header>
+
+  <!-- CONTACT -->
+  <section style="max-width:1000px;margin:0 auto;padding:clamp(24px,3vw,40px) 22px;">
+    <div style="background:#201A15;border:3px solid #201A15;border-radius:24px;box-shadow:7px 8px 0 #cbb98f;padding:clamp(28px,4vw,44px);display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between;">
+      <div style="flex:1 1 320px;min-width:260px;">
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;letter-spacing:2px;text-transform:uppercase;color:#6BC6A0;font-weight:700;">Email us</span>
+        <h2 style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(22px,3vw,30px);margin:10px 0 8px;color:#fff;">We read every message.</h2>
+        <p style="font-size:13.5px;line-height:1.65;color:#cbbfa9;margin:0;">Questions, bug reports, feature ideas, or licensing — send them over and we'll get back to you, usually within a couple of business days.</p>
+      </div>
+      <a href="{{ mailto }}" style="flex:none;display:inline-block;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:14px;letter-spacing:0.5px;text-decoration:none;color:#201A15;background:#E9B93C;border:3px solid #E9B93C;border-radius:16px;padding:15px 26px;box-shadow:4px 5px 0 #7a611c;" style-hover="transform:translate(2px,2px);box-shadow:2px 3px 0 #7a611c;">{{ email }}</a>
+    </div>
+  </section>
+
+  
+
+  <!-- REPORTING A BUG -->
+  <section style="max-width:1000px;margin:0 auto;padding:clamp(24px,3vw,40px) 22px clamp(44px,6vw,72px);">
+    <div style="background:#FBF6EA;border:3px solid #201A15;border-radius:22px;box-shadow:5px 6px 0 #201A15;padding:clamp(26px,3vw,38px);">
+      <h2 style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:clamp(22px,3vw,30px);letter-spacing:-0.5px;margin:0 0 8px;">Reporting a problem</h2>
+      <p style="font-size:13.5px;line-height:1.7;color:#574e3f;margin:0 0 18px;max-width:640px;">Because nothing leaves your device, we can't reproduce an issue from our side. To help us pin it down fast, include what you can:</p>
+      <ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px;">
+        <li style="display:flex;gap:11px;align-items:flex-start;font-size:13.5px;line-height:1.6;color:#3f3a30;"><span style="width:9px;height:9px;margin-top:5px;border-radius:2px;background:#F26A6A;border:2px solid #201A15;flex:none;"></span><span>Your <strong>device and iOS version</strong> (e.g. iPhone 15 Pro, iOS 18.4).</span></li>
+        <li style="display:flex;gap:11px;align-items:flex-start;font-size:13.5px;line-height:1.6;color:#3f3a30;"><span style="width:9px;height:9px;margin-top:5px;border-radius:2px;background:#E9B93C;border:2px solid #201A15;flex:none;"></span><span>The <strong>tool or step</strong> you were using and what you expected to happen.</span></li>
+        <li style="display:flex;gap:11px;align-items:flex-start;font-size:13.5px;line-height:1.6;color:#3f3a30;"><span style="width:9px;height:9px;margin-top:5px;border-radius:2px;background:#6BC6A0;border:2px solid #201A15;flex:none;"></span><span>A <strong>screenshot</strong>, and the read type / approximate genome size if it's an assembly.</span></li>
+        <li style="display:flex;gap:11px;align-items:flex-start;font-size:13.5px;line-height:1.6;color:#3f3a30;"><span style="width:9px;height:9px;margin-top:5px;border-radius:2px;background:#B9A2E8;border:2px solid #201A15;flex:none;"></span><span>Please <strong>don't send patient-identifiable or sensitive data</strong> — a description or a synthetic example is plenty.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <dc-import name="BioScryFooter" hint-size="100%,420px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  renderVals() {
+    const email = 'contact' + '@' + 'nurtli.net';
+    return { email, mailto: 'mailto:' + email };
+  }
+}
+</script>
+</body>
+</html>

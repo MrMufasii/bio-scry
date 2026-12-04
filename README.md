@@ -478,6 +478,27 @@ short reads, then samtools 1.25 `consensus`), or scaffolds from a draft assembly
   add the reference genome when asked, and the consensus becomes the sample's assembly
   for annotation and the later steps. The reference is saved with the project.
 
+## Publishing the site
+
+`tools/web/build-site.sh` builds the public site (bioscry.app) as a folder of static
+files for Cloudflare Pages: the web app at `/`, the web app's own `/app-privacy` and
+`/app-terms`, and the iPhone app's pages at the addresses App Store Connect points to
+(`/privacy`, `/terms`, `/support`, `/acknowledgements`; sources in `site/ios/`, taken
+from the old site with its navigation trimmed). The old site's other pages redirect to
+the app.
+
+- The app needs cross-origin isolation, so `_headers` sends COOP/COEP on everything
+  except the four iPhone pages, which load fonts and a script from other sites.
+- The site itself is about 256 MB in 288 files, none over Pages' 25 MiB limit. The
+  reference databases (about 6 GB) are hosted apart from it, e.g. in an R2 bucket with a
+  public address and a CORS rule allowing the site: `DATA_BASE=https://… build-site.sh`
+  makes the app download them from there. Without `DATA_BASE` the app offers "use a
+  folder" only.
+- `SOURCE_URL=https://…` puts the link to the source on the licences page; the GPL
+  programs require one on a public site.
+- `node tools/web/serve.mjs 8081 ~/.cache/bioinfo-universal/site` serves the result
+  locally the way Pages would.
+
 ## How the browser version works
 
 ```

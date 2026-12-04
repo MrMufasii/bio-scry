@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+</helmet>
+<nav style="position:sticky;top:0;z-index:50;background:#F1E6D1;border-bottom:3px solid #201A15;font-family:'JetBrains Mono',monospace;">
+  <div style="max-width:1200px;margin:0 auto;padding:0 22px;height:68px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
+    <a href="/" style="display:flex;align-items:center;gap:11px;text-decoration:none;flex:none;">
+      <img src="assets/logo-icon.png" alt="Bio-Scry" style="width:44px;height:44px;object-fit:contain;flex:none;">
+      <span style="font-family:'Baloo 2',sans-serif;font-weight:800;font-size:21px;letter-spacing:-0.5px;color:#201A15;">BIO-SCRY</span>
+    </a>
+    <sc-if value="{{ desktop }}" hint-placeholder-val="{{ true }}">
+      <div style="display:flex;align-items:center;gap:24px;">
+        <sc-for list="{{ links }}" as="l" hint-placeholder-count="6">
+          <a href="{{ l.href }}" style="{{ l.style }}" style-hover="color:#F26A6A;">{{ l.label }}</a>
+        </sc-for>
+        <a href="https://apps.apple.com/gb/app/bio-scry/id6788542112" target="_blank" rel="noopener" style="font-family:'JetBrains Mono',monospace;font-weight:700;font-size:12.5px;letter-spacing:0.5px;text-transform:uppercase;text-decoration:none;color:#fff;background:#F26A6A;border:3px solid #201A15;border-radius:999px;padding:9px 17px;box-shadow:2px 3px 0 #201A15;white-space:nowrap;" style-hover="transform:translate(1px,1px);box-shadow:1px 2px 0 #201A15;">Download</a>
+      </div>
+    </sc-if>
+    <sc-if value="{{ mobile }}" hint-placeholder-val="{{ false }}">
+      <button onClick="{{ toggle }}" aria-label="Menu" style="width:46px;height:46px;flex:none;background:#FBF6EA;border:3px solid #201A15;border-radius:13px;box-shadow:2px 3px 0 #201A15;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;padding:0;">
+        <span style="width:20px;height:3px;background:#201A15;border-radius:2px;"></span>
+        <span style="width:20px;height:3px;background:#201A15;border-radius:2px;"></span>
+        <span style="width:20px;height:3px;background:#201A15;border-radius:2px;"></span>
+      </button>
+    </sc-if>
+  </div>
+  <sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="border-top:3px solid #201A15;background:#FBF6EA;padding:14px 22px 20px;display:flex;flex-direction:column;gap:4px;">
+      <sc-for list="{{ links }}" as="l" hint-placeholder-count="6">
+        <a href="{{ l.href }}" style="{{ l.mstyle }}">{{ l.label }}</a>
+      </sc-for>
+      <a href="https://apps.apple.com/gb/app/bio-scry/id6788542112" target="_blank" rel="noopener" style="margin-top:10px;text-align:center;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:14px;letter-spacing:0.5px;text-transform:uppercase;text-decoration:none;color:#fff;background:#F26A6A;border:3px solid #201A15;border-radius:999px;padding:13px 17px;box-shadow:2px 3px 0 #201A15;">Download</a>
+    </div>
+  </sc-if>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1200,&quot;height&quot;:68},&quot;active&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;home&quot;,&quot;features&quot;,&quot;assembler&quot;,&quot;how&quot;,&quot;pricing&quot;,&quot;faq&quot;],&quot;default&quot;:&quot;home&quot;,&quot;tsType&quot;:&quot;string&quot;}}">
+class Component extends DCLogic {
+  state = { open: false, w: (typeof window !== 'undefined' ? window.innerWidth : 1200) };
+  componentDidMount() {
+    this._r = () => this.setState({ w: window.innerWidth });
+    window.addEventListener('resize', this._r);
+  }
+  componentWillUnmount() { if (this._r) window.removeEventListener('resize', this._r); }
+  renderVals() {
+    const active = this.props.active || 'home';
+    const mobile = this.state.w < 880;
+    const base = "font-family:'JetBrains Mono',monospace;font-size:12.5px;letter-spacing:0.5px;text-transform:uppercase;text-decoration:none;white-space:nowrap;";
+    const defs = [
+      { key: 'home', label: 'Bio-Scry on the web', href: '/' },
+      { key: 'support', label: 'Support', href: '/support' },
+      { key: 'privacy', label: 'Privacy', href: '/privacy' },
+      { key: 'terms', label: 'Terms', href: '/terms' },
+    ];
+    const links = defs.map(d => {
+      const on = d.key === active;
+      return {
+        ...d,
+        style: base + (on ? 'color:#F26A6A;font-weight:700;' : 'color:#201A15;font-weight:500;'),
+        mstyle: "font-family:'JetBrains Mono',monospace;font-size:15px;letter-spacing:0.5px;text-transform:uppercase;text-decoration:none;font-weight:" + (on ? '700' : '500') + ';color:' + (on ? '#F26A6A' : '#201A15') + ';padding:11px 4px;border-bottom:2px solid #E7DcC6;',
+      };
+    });
+    return {
+      links,
+      desktop: !mobile,
+      mobile,
+      menuOpen: mobile && this.state.open,
+      toggle: () => this.setState(s => ({ open: !s.open })),
+    };
+  }
+}
+</script>
+</body>
+</html>
