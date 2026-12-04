@@ -1,0 +1,14 @@
+32-bit WebAssembly: size_t is unsigned long there, a 32-bit type that CJson_Object::insert
+has no overload for (it covers long only where long is 64-bit). Pass a Uint8 (the
+same value, and the overload 64-bit builds already end up in).
+--- a/c++/src/algo/blast/format/vecscreen_run.cpp
++++ b/c++/src/algo/blast/format/vecscreen_run.cpp
+@@ -476,7 +476,7 @@
+                     jobj.insert("query_end", align.GetSeqStop(0)+1);
+                     jobj.insert("query_strand", (align.GetSeqStrand(0)==eNa_strand_plus?"+":"-"));
+                     jobj.insert("match_strength", match_type_strs[match_score]);
+-                    jobj.insert("drop_count", mi->drops.size());
++                    jobj.insert("drop_count", (Uint8)mi->drops.size());
+                     jobj.insert("subject_id", sid);
+                     jobj.insert("subject_title", stitle);
+
