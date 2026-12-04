@@ -29,6 +29,15 @@ fetch https://github.com/ncbi/amr/archive/refs/tags/amrfinder_v4.2.7.tar.gz amrf
 unpack amrfinderplus-4.2.7.tar.gz amrfinder
 S="$SRC/amrfinder"
 echo "4.2.7" > "$S/version.txt"   # the release tarball has no version.txt (git describe)
+# StxTyper 1.0.45 (amrfinder's stx/ submodule at 4.2.7): Shiga toxin typing, which
+# amrfinder runs for -n ... -O Escherichia --plus. Its own driver; it runs
+# makeblastdb, tblastn and its fasta_check/fasta_extract (the same source as
+# amrfinder's) through system(), like amrfinder (patch stxtyper-01).
+fetch https://github.com/ncbi/stxtyper/archive/962ba3f08cd2626453a5f7137b6eed06d114b945.tar.gz stxtyper-962ba3f.tar.gz
+unpack stxtyper-962ba3f.tar.gz stxtyper
+X="$SRC/stxtyper"
+mkdir -p "$OUT/stx"
+cp "$X/stx.prot" "$OUT/stx/"
 
 PROGS="amrfinder amrfinder_index amr_report fasta_check fasta_extract fasta2parts gff_check dna_mutation disruption2genesymbol"
 objs_of() { # program -> its object names (from the Makefile)
@@ -55,6 +64,16 @@ if [ "$TARGET" = native ]; then
         # shellcheck disable=SC2086
         $CXX -pthread -o "$OUT/$p" $objs
     done
+    # StxTyper as upstream installs it: stx/ with its own fasta_check, fasta_extract
+    mkdir -p "$WORK/stx"
+    for o in stxtyper common tsv seq graph fasta_check fasta_extract; do
+        eval "$CXX $CXXF -D'SVN_REV=\"1.0.45\"' -c \"$X/$o.cpp\" -o \"$WORK/stx/$o.o\"" &
+    done
+    wait
+    W2="$WORK/stx"
+    $CXX -pthread -o "$OUT/stx/stxtyper" "$W2"/{stxtyper,common,tsv,seq,graph}.o
+    $CXX -pthread -o "$OUT/stx/fasta_check" "$W2"/{fasta_check,common}.o
+    $CXX -pthread -o "$OUT/stx/fasta_extract" "$W2"/{fasta_extract,common}.o
 else
     # Two builds of the objects: amrfinder (single-threaded, JSPI, system() bridge)
     # and the helpers (the usual threaded 64-bit builds).
@@ -64,6 +83,11 @@ else
     CXXF="$CXXF -I$SHIM -include $SHIM/amrfinder-stdio.h"
     for o in amrfinder common gff tsv; do
         eval "em++ -O2 -sMEMORY64=1 $EH ${CXXF/-O3/} -c \"$S/$o.cpp\" -o \"$DRV/$o.o\"" &
+    done
+    # StxTyper: a driver like amrfinder (its fasta_check/fasta_extract are amrfinder's)
+    mkdir -p "$DRV/stx"
+    for o in stxtyper common tsv seq graph; do
+        eval "em++ -O2 -sMEMORY64=1 $EH ${CXXF/-O3/} -D'SVN_REV=\"1.0.45\"' -c \"$X/$o.cpp\" -o \"$DRV/stx/$o.o\"" &
     done
     for o in amrfinder_index amr_report fasta_check fasta_extract fasta2parts gff_check dna_mutation \
              disruption2genesymbol common gff alignment seq graph; do
@@ -81,6 +105,9 @@ else
     # shellcheck disable=SC2086
     em++ -o "$DRV/amrfinder.js" "$DRV"/{amrfinder,common,gff,tsv,spawn}.o $DLINK
     install_bin "$DRV/amrfinder.js" amrfinder
+    # shellcheck disable=SC2086
+    em++ -o "$DRV/stx/stxtyper.js" "$DRV"/stx/{stxtyper,common,tsv,seq,graph}.o "$DRV/spawn.o" $DLINK
+    install_bin "$DRV/stx/stxtyper.js" stxtyper
     for p in $PROGS; do
         [ "$p" = amrfinder ] && continue
         objs=""; for o in $(objs_of "$p"); do objs="$objs $HLP/$o.o"; done

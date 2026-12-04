@@ -139,12 +139,14 @@ export async function installFromUrl(name, base, { onProgress, version } = {}) {
 
 /**
  * All files a workflow's data needs, by path relative to the data root: the
- * main database plus its extras (each { name, mount }), an extra's files placed
+ * main database (under data.mount, if set) plus its extras (each { name, mount }), an extra's files placed
  * under its mount and replacing whatever the main database has there (e.g. a
  * newer AMRFinderPlus database at amrfinderplus-db/latest).
  */
 export async function filesFor(data) {
-  const all = await files(data.name);
+  let all = await files(data.name);
+  // a main database with its own mount (e.g. the AMR workflow's AMRFinderPlus database)
+  if (data.mount) all = new Map([...all].map(([p, f]) => [data.mount.replace(/\/$/, "") + "/" + p, f]));
   for (const extra of data.extras || []) {
     const prefix = extra.mount.replace(/\/$/, "") + "/";
     for (const p of [...all.keys()]) if (p.startsWith(prefix)) all.delete(p);

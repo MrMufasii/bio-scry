@@ -409,3 +409,14 @@ svg.chart rect.s1 { fill: var(--accent); }
 .plasmids td.chrom { color: var(--ink-3); }
 .plasmids td.plasmid { font-weight: 600; }
 #contig-section h4 { margin: 1.5em 0 .5em; }
+
+/* --- AMR and virulence -------------------------------------------------------------- */
+.amr-classes td.genes { font: italic 13px var(--sans); }
+.amr-classes td.genes.hit { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.amr-classes thead th { text-transform: none; letter-spacing: 0; font-family: var(--mono); }
+.amr-filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.amr-hits td.gene { font-style: italic; white-space: nowrap; }
+.amr-hits td.product { min-width: 22ch; color: var(--ink-2); }
+.amr-hits tr.kind-mutation td:nth-child(3) { color: var(--warn); }
+.amr-hits tr.kind-virulence td:nth-child(3) { color: var(--accent); }
+.abr-dbs { display: grid; gap: 4px; margin-top: 4px; }

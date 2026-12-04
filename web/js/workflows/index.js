@@ -13,6 +13,7 @@ import { genomeBrowser } from "../browser/genome-browser.js";
 import { polish } from "./polish.js";
 import { plasmids } from "./plasmids.js";
 import { unicycler } from "./unicycler.js";
+import { amr } from "./amr.js";
 
 export const WORKFLOWS = [
   qc,
@@ -23,6 +24,7 @@ export const WORKFLOWS = [
   polish,
   bakta,
   typing,
+  amr,
   plasmids,
   snippy,
   phylo,

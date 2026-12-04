@@ -354,6 +354,15 @@ BUILTINS["["] = BUILTINS.test = async (args, io) => { // the common file tests o
   return { code: 1 };
 };
 
+// sh -c / bash -c '...' (abricate: bash -c 'set -euo pipefail; any2fasta ... | blastn ...'),
+// run by this shell in the same filesystem; set (options) is accepted and ignored.
+BUILTINS.sh = BUILTINS.bash = async (args, io) => {
+  const i = args.indexOf("-c");
+  if (i < 0 || i + 1 >= args.length) return { code: 2, stderr: "sh: only 'sh -c <command>' is supported\n" };
+  return runShell(args[i + 1], { ...io.ctx, FS: io.FS, cwd: io.cwd, env: io.env, stdin: io.stdin });
+};
+BUILTINS.set = async () => ({ code: 0 });
+
 export function isBuiltin(name) {
   return Object.prototype.hasOwnProperty.call(BUILTINS, name);
 }

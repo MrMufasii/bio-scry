@@ -600,6 +600,152 @@
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
+  <template id="tpl-amr">
+    <section class="wf-head">
+      <p class="eyebrow">AMR and virulence</p>
+      <h2>Find resistance genes, mutations and virulence factors</h2>
+      <p class="lede">Screens each assembly with NCBI's AMRFinderPlus (acquired resistance genes, resistance point mutations for the chosen organism, and virulence and stress genes) and with abricate against VFDB, PlasmidFinder and other databases, then puts every hit in one table. Everything runs in this browser; nothing is uploaded.</p>
+      <p class="note">Bakta's results can be screened too: add its <code>.faa</code>, <code>.gff3</code> and <code>.fna</code> files together, and AMRFinderPlus uses the annotated proteins as well as the genome.</p>
+    </section>
+
+    <section class="panel data" id="data-panel">
+      <div class="data-head">
+        <span class="label">Database</span>
+        <strong>AMRFinderPlus database 2026-10-29.1</strong>
+      </div>
+      <p class="data-state" id="data-state">Checking…</p>
+      <progress id="data-progress" hidden></progress>
+      <div class="data-actions">
+        <button type="button" class="secondary" id="data-download" hidden>Download into this browser (250 MB)</button>
+        <label class="secondary file-button">Use an indexed database folder…
+          <input type="file" id="data-folder" webkitdirectory hidden>
+        </label>
+        <button type="button" class="link" id="data-remove" hidden>Remove from this browser</button>
+      </div>
+      <p class="data-help">The same database the annotation workflow uses: if Bakta ran in this browser, it is installed already. abricate's databases (VFDB, PlasmidFinder, ResFinder, CARD, NCBI, E. coli VF; bundled with abricate 1.4.0) come with the tool.</p>
+    </section>
+
+    <form id="amr-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Genome assemblies</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fasta,.fna,.fa,.fas,.fasta.gz,.fna.gz,.fa.gz,.faa,.gff3,.gff" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop one or more assemblies</strong> or click to choose<br><small>FASTA, one genome per file; or Bakta's .faa + .gff3 + .fna</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+        <p class="data-help" id="organism-note"></p>
+      </div>
+
+      <div class="field">
+        <label class="label" for="organism">Organism <small>(for point mutations)</small></label>
+        <select id="organism">
+          <option value="auto">Detect from each FASTA header</option>
+          <option value="">None (genes only)</option>
+          <option value="Acinetobacter_baumannii">Acinetobacter baumannii</option>
+          <option value="Bordetella_pertussis">Bordetella pertussis</option>
+          <option value="Burkholderia_cepacia">Burkholderia cepacia</option>
+          <option value="Burkholderia_mallei">Burkholderia mallei</option>
+          <option value="Burkholderia_pseudomallei">Burkholderia pseudomallei</option>
+          <option value="Campylobacter">Campylobacter</option>
+          <option value="Citrobacter_freundii">Citrobacter freundii</option>
+          <option value="Clostridioides_difficile">Clostridioides difficile</option>
+          <option value="Corynebacterium_diphtheriae">Corynebacterium diphtheriae</option>
+          <option value="Enterobacter_asburiae">Enterobacter asburiae</option>
+          <option value="Enterobacter_cloacae">Enterobacter cloacae</option>
+          <option value="Enterococcus_faecalis">Enterococcus faecalis</option>
+          <option value="Enterococcus_faecium">Enterococcus faecium</option>
+          <option value="Escherichia">Escherichia</option>
+          <option value="Haemophilus_influenzae">Haemophilus influenzae</option>
+          <option value="Helicobacter_pylori">Helicobacter pylori</option>
+          <option value="Klebsiella_oxytoca">Klebsiella oxytoca</option>
+          <option value="Klebsiella_pneumoniae">Klebsiella pneumoniae</option>
+          <option value="Neisseria_gonorrhoeae">Neisseria gonorrhoeae</option>
+          <option value="Neisseria_meningitidis">Neisseria meningitidis</option>
+          <option value="Pseudomonas_aeruginosa">Pseudomonas aeruginosa</option>
+          <option value="Salmonella">Salmonella</option>
+          <option value="Serratia_marcescens">Serratia marcescens</option>
+          <option value="Staphylococcus_aureus">Staphylococcus aureus</option>
+          <option value="Staphylococcus_epidermidis">Staphylococcus epidermidis</option>
+          <option value="Staphylococcus_pseudintermedius">Staphylococcus pseudintermedius</option>
+          <option value="Streptococcus_agalactiae">Streptococcus agalactiae</option>
+          <option value="Streptococcus_pneumoniae">Streptococcus pneumoniae</option>
+          <option value="Streptococcus_pyogenes">Streptococcus pyogenes</option>
+          <option value="Vibrio_cholerae">Vibrio cholerae</option>
+          <option value="Vibrio_parahaemolyticus">Vibrio parahaemolyticus</option>
+          <option value="Vibrio_vulnificus">Vibrio vulnificus</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <div class="field">
+        <span class="label">Also search with abricate</span>
+        <div class="abr-dbs" id="abr-dbs">
+          <label class="check"><input type="checkbox" id="abr-vfdb" checked> VFDB (virulence factors)</label>
+          <label class="check"><input type="checkbox" id="abr-plasmidfinder" checked> PlasmidFinder (plasmid replicons)</label>
+          <label class="check"><input type="checkbox" id="abr-resfinder"> ResFinder (acquired resistance)</label>
+          <label class="check"><input type="checkbox" id="abr-card"> CARD (resistance)</label>
+          <label class="check"><input type="checkbox" id="abr-ncbi"> NCBI resistance genes (nucleotide BLAST)</label>
+          <label class="check"><input type="checkbox" id="abr-ecoli_vf"> <em>E. coli</em> virulence factors</label>
+        </div>
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="check"><input type="checkbox" id="plus" checked> AMRFinderPlus <code>--plus</code>: virulence, stress and biocide genes, Shiga toxin types</label>
+        <label class="label" for="minid">abricate: minimum DNA identity (%)</label>
+        <input id="minid" type="number" min="1" max="100" value="80">
+        <label class="label" for="mincov">abricate: minimum coverage (%)</label>
+        <input id="mincov" type="number" min="0" max="100" value="80">
+        <input id="bakta-organism" type="hidden">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Screen genomes</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap" open>
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Resistance and virulence</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <h4 class="sub-head">Drug classes per genome</h4>
+      <div class="table-wrap"><table class="contigs amr-classes" id="class-table"></table></div>
+      <h4 class="sub-head">All hits</h4>
+      <div class="amr-filters">
+        <select id="amr-kind" aria-label="Type">
+          <option value="">All types</option>
+          <option value="resistance">Resistance genes</option>
+          <option value="mutation">Point mutations</option>
+          <option value="virulence">Virulence factors</option>
+          <option value="stress">Stress / other</option>
+          <option value="plasmid">Plasmid replicons</option>
+        </select>
+        <select id="amr-genome" aria-label="Genome"></select>
+      </div>
+      <div class="table-wrap"><table class="contigs amr-hits" id="amr-table"></table></div>
+      <p class="data-help">AMRFinderPlus methods: <code>EXACTX/P</code>, <code>ALLELEX/P</code> exact matches; <code>BLASTX/P</code> close matches; <code>PARTIALX/P</code> partial; <code>POINTX/N</code> point mutations; <code>HMM</code> protein family. abricate hits are nucleotide BLAST matches (default at least 80% identity and coverage).</p>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
   <template id="tpl-raven">
     <section class="wf-head">
       <p class="eyebrow">Fast long-read assembly</p>

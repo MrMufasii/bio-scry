@@ -1,0 +1,14 @@
+--- a/c++/src/util/lmdb/mdb.c
++++ b/c++/src/util/lmdb/mdb.c
+@@ -4892,6 +4892,11 @@
+ 			goto fail;
+ 
+ 		rc = pthread_mutexattr_setpshared(&mattr, PTHREAD_PROCESS_SHARED);
++#ifdef __EMSCRIPTEN__
++		/* WebAssembly: one process, so process-shared mutexes (unsupported
++		 * there) are not needed; makeblastdb's writer opens with locking */
++		if (rc == ENOTSUP) rc = 0;
++#endif
+ #ifdef MDB_ROBUST_SUPPORTED
+ 		if (!rc) rc = pthread_mutexattr_setrobust(&mattr, PTHREAD_MUTEX_ROBUST);
+ #endif
