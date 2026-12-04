@@ -1,16 +1,18 @@
-freebayes de-duplicated its registered alleles (pointers into each read's allele
-storage) by sorting them by pointer value, so their order, and from there the order
-of observations and of the genotype-combination search, depended on where malloc had
-put each read. Results changed between builds: ODDS at NC_000913.3_mut:3412874 in the
-Snippy test was 42.89 natively and in 32-bit WebAssembly but 49.45 in 64-bit
-WebAssembly. Keep the first of each in its original (read) order instead.
+freebayes ordered two lists of read observations by pointer value: the registered
+alleles (de-duplicated by sorting the pointers) and the partial-observation groups
+(rebuilt from a map keyed by Allele*). The order feeds the genotype-combination
+search, so results followed malloc's placement of each read. They differed between
+native, 32-bit and 64-bit WebAssembly builds (ODDS at NC_000913.3_mut:3412874 in the
+Snippy test: 42.89 vs 49.45), and even between native runs: macOS's allocator hands
+out addresses per CPU, so 3 of 16 concurrent native runs on NC_000913.3_mut:314602-
+629204 gave another snps.raw.vcf (ODDS and QUAL at 589975). Keep both lists in
+observation (read) order instead.
 --- a/src/AlleleParser.cpp
 +++ b/src/AlleleParser.cpp
-@@ -6,6 +6,14 @@
- #include "Logging.h"
+@@ -7,6 +7,14 @@
  
  using namespace std;
-+
+ 
 +// Remove duplicate pointers, keeping the first of each in place: sorting by pointer
 +// value made the order (and so the results) depend on where malloc put each read.
 +static void uniqueInOrder(vector<Allele*>& v) {
@@ -18,9 +20,10 @@ WebAssembly. Keep the first of each in its original (read) order instead.
 +    for (Allele* a : v) if (seen.insert(a).second) out.push_back(a);
 +    v.swap(out);
 +}
- 
++
  namespace {  // anonymous namespace
  
+ // Convert a std::string into an integer, ignoring any commas.
 @@ -3410,8 +3418,7 @@
          // if so, homogenize them, and then re-sort the alleles
  
@@ -31,7 +34,22 @@ WebAssembly. Keep the first of each in its original (read) order instead.
  
          removeDuplicateAlleles(samples, alleleGroups, allowedAlleleTypes, haplotypeLength, refAllele);
  
-@@ -3506,8 +3513,7 @@
+@@ -3491,9 +3498,12 @@
+             }
+ 
+             // now regenerate partial observation groups using updated partial support
++            // (in observation order, as assignPartialSupport does, not in pointer order)
+             partialObservationGroups.clear();
+-            for (map<Allele*, set<Allele*> >::iterator p = partialObservationSupport.begin();
+-                 p != partialObservationSupport.end(); ++p) {
++            set<Allele*> grouped;
++            for (vector<Allele*>::iterator h = haplotypeObservations.begin(); h != haplotypeObservations.end(); ++h) {
++                map<Allele*, set<Allele*> >::iterator p = partialObservationSupport.find(*h);
++                if (p == partialObservationSupport.end() || !grouped.insert(*h).second) continue;
+                 set<Allele*>& supported = p->second;
+                 for (set<Allele*>::iterator s = supported.begin(); s != supported.end(); ++s) {
+                     partialObservationGroups[(*s)->currentBase].push_back(p->first);
+@@ -3506,8 +3516,7 @@
              addToRegisteredAlleles(haplotypeObservations);
  
              // clean up potential duplicates
