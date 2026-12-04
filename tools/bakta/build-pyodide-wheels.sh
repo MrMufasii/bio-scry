@@ -37,7 +37,11 @@ EMSDK_ENV="$(dirname "$(dirname "$(pyodide config get pyodide_root)")")/emsdk/em
 source "$EMSDK_ENV" >/dev/null 2>&1
 
 # --- pyhmmer --------------------------------------------------------------------------------
-if ! ls "$OUT"/pyhmmer-0.12.3-*.whl >/dev/null 2>&1; then
+# Built at -O3 (pyodide-build's default is -Oz): ~10% faster Pfam search, same output
+# (scores are identical; wasm has no fused multiply-add for the compiler to contract to).
+# The stamp file marks an -O3 build, so an older -Oz wheel is rebuilt.
+if ! ls "$OUT"/pyhmmer-0.12.3-*.whl >/dev/null 2>&1 || [ ! -f "$OUT/.pyhmmer-O3" ]; then
+    rm -f "$OUT"/pyhmmer-0.12.3-*.whl
     cd "$BUILD_ROOT/src/pyhmmer-sdist"
     [ -f pyhmmer-0.12.3.tar.gz ] || pip3 download -q pyhmmer==0.12.3 --no-binary :all: --no-deps -d .
     rm -rf pyhmmer-0.12.3; tar xzf pyhmmer-0.12.3.tar.gz
@@ -48,9 +52,14 @@ if ! ls "$OUT"/pyhmmer-0.12.3-*.whl >/dev/null 2>&1; then
     say "building pyhmmer (pyodide build)"
     # Static HMMER/Easel inside each extension module: Pyodide's loader does not find
     # shared libraries in the wheel's pyhmmer.libs/ folder.
-    (cd pyhmmer-0.12.3 && CFLAGS="-I$BUILD_ROOT/bakta-shim -msimd128 -msse4.1" BUILD_SHARED_LIBS=0 \
+    # SIDE_MODULE_*FLAGS replace pyodide-build's defaults (they must be expanded values).
+    CF="$(pyodide config get cflags | sed 's/-Oz/-O3/g')"
+    LF="$(pyodide config get ldflags | sed 's/-Oz/-O3/g')"
+    (cd pyhmmer-0.12.3 && SIDE_MODULE_CFLAGS="$CF" SIDE_MODULE_LDFLAGS="$LF" \
+        CFLAGS="-I$BUILD_ROOT/bakta-shim -msimd128 -msse4.1" BUILD_SHARED_LIBS=0 \
         pyodide build . -o "$OUT" > ../build.log 2>&1) \
         || { tail -30 build.log; exit 1; }
+    touch "$OUT/.pyhmmer-O3"
 fi
 
 # --- pure-Python dependencies -----------------------------------------------------------------

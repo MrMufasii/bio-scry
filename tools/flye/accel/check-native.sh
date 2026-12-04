@@ -9,7 +9,7 @@ FLYE="${FLYE:-$BUILD_ROOT/native/flye}"     # native Flye 2.9.6 (bin/ + flye/)
 WORK="${WORK:-$BUILD_ROOT/flye-accel-check}"
 : "${CONTIGS:?set CONTIGS}" "${READS:?set READS}"
 mkdir -p "$WORK"; cd "$WORK"
-cc -O2 -shared -undefined dynamic_lookup $(python3-config --includes) "$HERE/flye_accel.c" \
+cc -O2 -ffp-contract=off -shared -undefined dynamic_lookup $(python3-config --includes) "$HERE/flye_accel.c" \
     -o "flye_accel$(python3-config --extension-suffix)"
 cp "$CONTIGS" contigs.fasta
 PATH="$FLYE/bin:$PATH" PYTHONPATH="$FLYE" python3 -c "
