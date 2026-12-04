@@ -1,0 +1,17 @@
+bwa mem keeps seed chains in a B-tree whose order (keys per node) is derived from a
+512-byte node and the pointer size: t = 5 with 64-bit pointers, 6 with 32-bit ones.
+Chains with equal positions are then found in a different order, and in rare repeats
+a read gets a different MAPQ and XA list (2 of 200,000 records on E. coli MiSeq data).
+Size the node for t = 5 with either pointer size; unchanged where pointers are 64-bit.
+--- a/bwamem.c
++++ b/bwamem.c
+@@ -284,7 +284,8 @@
+
+ 	kv_init(chain);
+ 	if (len < opt->min_seed_len) return chain; // if the query is shorter than the seed length, no match
+-	tree = kb_init(chn, KB_DEFAULT_SIZE);
++	// the order the default 512-byte node gives with 64-bit pointers (t = 5), whatever the pointer size
++	tree = kb_init(chn, 4 + sizeof(void*) + 10 * (sizeof(void*) + sizeof(mem_chain_t)));
+
+ 	aux = buf? (smem_aux_t*)buf : smem_aux_init();
+ 	mem_collect_intv(opt, bwt, len, seq, aux);

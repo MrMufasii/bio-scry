@@ -83,11 +83,11 @@ build_diamond() {
         if [ "$TARGET" = native ]; then
             cmake "$SRC/diamond" -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1 || die "configure failed ($b)"
         else
-            embuilder build sqlite3-mt --wasm64 >/dev/null  # threaded variant (shared memory)
+            embuilder build sqlite3-mt $EMBUILDER_ARCH >/dev/null  # threaded variant (shared memory)
             local sysroot; sysroot="$(em-config CACHE)/sysroot"
             emcmake cmake "$SRC/diamond" -DCMAKE_BUILD_TYPE=Release \
                 -DSQLite3_INCLUDE_DIR="$sysroot/include" \
-                -DSQLite3_LIBRARY="$sysroot/lib/wasm64-emscripten/libsqlite3-mt.a" \
+                -DSQLite3_LIBRARY="$sysroot/lib/$WASM_LIBDIR/libsqlite3-mt.a" \
                 -DCMAKE_C_FLAGS="$OPT" -DCMAKE_CXX_FLAGS="$OPT" -DCMAKE_EXE_LINKER_FLAGS="$LINK" \
                 -DX86=OFF -DARM=OFF -DWITH_ZSTD=OFF \
                 > configure.log 2>&1 || { tail -20 configure.log; die "configure failed ($b)"; }

@@ -28,7 +28,7 @@ if [ "$TARGET" = native ]; then
 else
     ZFLAGS="-sUSE_ZLIB=1 -sUSE_BZIP2=1"
     OPT="$OPT $ZFLAGS"; LINK="$LINK $ZFLAGS"; LINK_CONFIGURE="$LINK_CONFIGURE $ZFLAGS"
-    embuilder build bzip2 --pthreads --wasm64 >/dev/null 2>&1 || embuilder build bzip2 --wasm64 >/dev/null
+    embuilder build bzip2 --pthreads $EMBUILDER_ARCH >/dev/null 2>&1 || embuilder build bzip2 $EMBUILDER_ARCH >/dev/null
 fi
 
 # A fresh copy of the source per target (these build in-tree).
@@ -166,7 +166,7 @@ build_freebayes() {
     # SeqLib still uses std::random_shuffle (removed in C++17); libc++ can keep it
     # glibc's __off64_t in freebayes's large-file header: off_t is 64-bit everywhere here
     local off64=(); [ "$TARGET" = native ] || off64=(-D__off64_t=off_t)
-    local flags=($OPT -std=c++17 -fpermissive -w -D_LIBCPP_ENABLE_CXX17_REMOVED_RANDOM_SHUFFLE "${off64[@]}"
+    local flags=($OPT -std=c++17 -fpermissive -w -D_LIBCPP_ENABLE_CXX17_REMOVED_RANDOM_SHUFFLE ${off64[@]+"${off64[@]}"}
                  -DVERSION_GIT=\"v1.3.10\" "${inc[@]}")
     compile_objs "$O" "$S" "${flags[@]}" -- "${FB_SRC[@]}" src/freebayes.cpp
     compile_objs "$O" "$SRC/tabixpp" "${flags[@]}" -- tabix.cpp
@@ -195,7 +195,7 @@ build_vcflib() {
                    "$WORK"/freebayes/ssw.cpp.o)
     for t in vcfstreamsort vcfuniq; do
         local off64=(); [ "$TARGET" = native ] || off64=(-D__off64_t=off_t)
-        $CXX $OPT -std=c++17 -fpermissive -w "${off64[@]}" "${inc[@]}" "$SRC/vcflib/src/$t.cpp" "${libobjs[@]}" \
+        $CXX $OPT -std=c++17 -fpermissive -w ${off64[@]+"${off64[@]}"} "${inc[@]}" "$SRC/vcflib/src/$t.cpp" "${libobjs[@]}" \
             "$WORK/htslib/libhts.a" -o "$O/$t$EXE" $LINK -lz -lbz2 -lm -lpthread 2>> "$O/build.log" \
             || { tail -20 "$O/build.log"; die "$t failed"; }
         install_bin "$O/$t$EXE" "$t"

@@ -16,8 +16,9 @@ R1="${2:-$BUILD_ROOT/data/SRR4189641_650k_1.fastq.gz}"
 R2="${3:-$BUILD_ROOT/data/SRR4189641_650k_2.fastq.gz}"
 LONG="${4:-$BUILD_ROOT/data/ERR14686362.fastq.gz}"
 N="$BUILD_ROOT/native/qc"
-W="$BUILD_ROOT/dist-node/qc"
-WORK="$BUILD_ROOT/test-qc-node"
+V="${WASM_VARIANT:+-$WASM_VARIANT}"   # test a variant build (toolchain.sh WASM_VARIANT)
+W="$BUILD_ROOT/dist-node/qc$V"
+WORK="$BUILD_ROOT/test-qc-node$V"
 rm -rf "$WORK"; mkdir -p "$WORK/native" "$WORK/wasm"
 
 timed() { # label command...
