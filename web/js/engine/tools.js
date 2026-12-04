@@ -190,7 +190,7 @@ const inputIds = new Map(); // File -> id (each File crosses to each host once)
 // its host's thread, and the file round trips of every tool's threads would
 // otherwise queue behind each other on one host.
 const hosts = []; // { worker, busy, inputs: Set<id> }
-const setup = new Map(); // "register:<name>" -> message, replayed to new hosts
+const setup = new Map(); // "tool:<name>" -> register message, replayed to new hosts
 let dataMsg = null;
 export const MAX_HOSTS = Math.max(2, Math.min(8, (globalThis.navigator?.hardwareConcurrency || 4) >> 1));
 
@@ -655,26 +655,26 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
   }
   function instantiate() {
     return factory({
-    ...spawnOpts,
-    instantiateWasm(imports, done) {
-      WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled));
-      return {};
-    },
-    preRun: [(m) => { if (env) Object.assign(m.ENV, env); }],
-    stdin: () => (stdin && si < stdin.length ? stdin[si++] : null),
-    stdout: (c) => { out.push(c); both.push(c); },
-    stderr: (c) => { err.push(c); both.push(c); },
-    onExit: (code) => resolveExit(code),
-    // An uncaught exception in the tool's main thread (a pthread under
-    // PROXY_TO_PTHREAD) is only reported here; without this the run would hang.
-    printErr: (text) => {
-      for (const ch of new TextEncoder().encode(text + "\n")) err.push(ch);
-      if (/^Pthread .* sent an error!/.test(text)) resolveExit(134);
-    },
-    onAbort: (what) => {
-      for (const ch of new TextEncoder().encode("\naborted: " + what + "\n")) err.push(ch);
-      resolveExit(134);
-    },
+      ...spawnOpts,
+      instantiateWasm(imports, done) {
+        WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled));
+        return {};
+      },
+      preRun: [(m) => { if (env) Object.assign(m.ENV, env); }],
+      stdin: () => (stdin && si < stdin.length ? stdin[si++] : null),
+      stdout: (c) => { out.push(c); both.push(c); },
+      stderr: (c) => { err.push(c); both.push(c); },
+      onExit: (code) => resolveExit(code),
+      // An uncaught exception in the tool's main thread (a pthread under
+      // PROXY_TO_PTHREAD) is only reported here; without this the run would hang.
+      printErr: (text) => {
+        for (const ch of new TextEncoder().encode(text + "\n")) err.push(ch);
+        if (/^Pthread .* sent an error!/.test(text)) resolveExit(134);
+      },
+      onAbort: (what) => {
+        for (const ch of new TextEncoder().encode("\naborted: " + what + "\n")) err.push(ch);
+        resolveExit(134);
+      },
     });
   }
   const tInst = performance.now();
