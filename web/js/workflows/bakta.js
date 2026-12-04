@@ -194,6 +194,26 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
       `${n("tRNAs")} tRNAs, ${n("rRNAs")} rRNAs, ${n("ncRNAs")} ncRNAs` +
       (n("CRISPR arrays") ? `, ${n("CRISPR arrays")} CRISPR array${n("CRISPR arrays") === 1 ? "" : "s"}` : "") + ".";
 
+    // Hand the proteins, GFF3 and genome to the AMR and virulence workflow
+    const amrFiles = [".faa", ".gff3", ".fna"].map((suffix) => outputName({ suffix })).filter(Boolean);
+    root.querySelector("#to-amr")?.remove();
+    if (amrFiles.length === 3 && globalThis.bioOpenWith) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "link";
+      btn.id = "to-amr";
+      btn.textContent = "Screen this genome for resistance and virulence genes →";
+      btn.addEventListener("click", async () => {
+        const gbff = outputName({ suffix: ".gbff" });
+        const head = gbff ? await outputs[gbff].slice(0, 8192).text() : "";
+        const organism = (/^\s+ORGANISM\s+(.+)$/m.exec(head) || [])[1] || "";
+        const { guessOrganism } = await import("./amr.js");
+        globalThis.bioOpenWith("amr", amrFiles.map((n) => new File([outputs[n]], n)),
+          { "bakta-organism": guessOrganism(organism) });
+      });
+      verdict.after(btn);
+    }
+
     const stat = (label, v, unit = "") => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
     const len = Number(sum.sequence.Length || 0);
     $("#stats", root).innerHTML = [

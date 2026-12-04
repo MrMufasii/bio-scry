@@ -36,10 +36,13 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/typing/mlst.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/amr/abricate.zip" ] || { echo "build first: tools/amr/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/blast/blastdbcmd.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh (blastx, tblastn, makeblastdb, blastdbcmd too)" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/amrfinder/stxtyper.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh (with StxTyper)" >&2; exit 1; }
 
-rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,pyodide,examples}
+rm -rf "$VENDOR"/{flye,spades,bakta,perl,trnascan,snippy,blast,amrfinder,phylo,qc,typing,raven,amr,pyodide,examples}
 mkdir -p "$VENDOR/flye" "$VENDOR/spades" "$VENDOR/bakta/wheels" "$VENDOR/pyodide" "$VENDOR/examples" \
-    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing" "$VENDOR/raven"
+    "$VENDOR/perl" "$VENDOR/trnascan" "$VENDOR/snippy" "$VENDOR/blast" "$VENDOR/amrfinder" "$VENDOR/phylo" "$VENDOR/qc" "$VENDOR/typing" "$VENDOR/raven" "$VENDOR/amr"
 
 cp "$DIST"/flye-{modules,minimap2,samtools}.{js,wasm} "$VENDOR/flye/"
 
@@ -94,18 +97,21 @@ cp "$SPADES_NATIVE"/share/spades/test_dataset/ecoli_1K_{1,2}.fq.gz "$VENDOR/exam
 # and the Pyodide wheels Pyodide does not ship.
 cp "$BAKTA_DIST"/{aragorn,pilercr,cmscan,cmsearch,hmmsearch,diamond}.{js,wasm} "$VENDOR/bakta/"
 # BLAST+ (blastn: oriC/oriT; blastp: AMRFinderPlus) and AMRFinderPlus
-cp "$BUILD_ROOT"/dist-web/blast/{blastn,blastp}.{js,wasm} "$VENDOR/blast/"
+cp "$BUILD_ROOT"/dist-web/blast/{blastn,blastp,blastx,tblastn,makeblastdb,blastdbcmd}.{js,wasm} "$VENDOR/blast/"
 cp "$BUILD_ROOT"/dist-web/amrfinder/*.{js,wasm} "$VENDOR/amrfinder/"
-# amrfinder checks its programs exist in its own directory: placeholders there
-python3 - "$VENDOR/amrfinder/amrfinder-bin.zip" <<'EOF'
+# amrfinder checks its programs exist in its own directory: placeholders there,
+# and in StxTyper's (stx/: its protein file and placeholders)
+python3 - "$VENDOR/amrfinder/amrfinder-bin.zip" "$BUILD_ROOT/dist-web/amrfinder/stx/stx.prot" <<'EOF'
 import sys, zipfile
 progs = ["blastp", "blastn", "blastx", "tblastn", "hmmsearch", "amr_report", "fasta_check", "fasta_extract",
-         "fasta2parts", "gff_check", "dna_mutation", "disruption2genesymbol", "amrfinder", "amrfinder_update"]
+         "fasta2parts", "gff_check", "dna_mutation", "disruption2genesymbol", "amrfinder", "amrfinder_update",
+         "stx/stxtyper", "stx/fasta_check", "stx/fasta_extract", "stx/makeblastdb", "stx/tblastn"]
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     for p in progs:
         info = zipfile.ZipInfo(p)
         info.external_attr = 0o100755 << 16
         z.writestr(info, b"")
+    z.write(sys.argv[2], "stx/stx.prot")
 EOF
 python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" <<'EOF'
 import os, sys, zipfile
@@ -174,6 +180,8 @@ cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats}.{js,wasm} "$VENDOR/qc/"
 cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
 # Typing: mlst (Perl, with its database and CPAN modules; runs with the Perl and blastn above)
 cp "$BUILD_ROOT"/dist-web/typing/{mlst,perl-extra}.zip "$VENDOR/typing/"
+# AMR and virulence: abricate (Perl, its BLAST databases, Path::Tiny); AMRFinderPlus is above
+cp "$BUILD_ROOT"/dist-web/amr/{abricate,perl-extra}.zip "$VENDOR/amr/"
 
 P="$REPO/node_modules/pyodide"
 cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$VENDOR/pyodide/"

@@ -531,6 +531,19 @@ function drawContigMap(svg, contigs) {
 
 openWorkflow(WORKFLOWS[0]);
 
+// Open a workflow with files and form settings (e.g. Bakta's results -> AMR screening).
+globalThis.bioOpenWith = (id, files, settings = {}) => {
+  const wf = WORKFLOWS.find((w) => w.id === id);
+  if (!wf || running) return;
+  openWorkflow(wf);
+  for (const [k, v] of Object.entries(settings)) { const el = $("#" + k); if (el) el.value = v; }
+  const dt = new DataTransfer();
+  for (const f of files) dt.items.add(f);
+  $("#reads").files = dt.files;
+  $("#reads").dispatchEvent(new Event("change"));
+  $("#workflow").scrollIntoView({ behavior: "smooth" });
+};
+
 // Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
   // Render a results screen from sample outputs.
