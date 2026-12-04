@@ -73,18 +73,27 @@ export function aboutView(main) {
           c.licence ? (c.licenceUrl ? h("a", { href: c.licenceUrl, target: "_blank", rel: "noopener" }, c.licence) : h("span", c.licence))
             : h("span.warn", "licence to be confirmed"),
           c.modified ? h("span.tag", { title: c.changes || "" }, "patched") : null,
+          c.verify ? h("span.tag.unsure", { title: typeof c.verify === "string" ? c.verify : "" }, "to be confirmed") : null,
+          c.termsUrl ? h("a", { href: c.termsUrl, target: "_blank", rel: "noopener" }, "terms") : null,
           c.source ? h("a", { href: c.source, target: "_blank", rel: "noopener" }, "source") : null)),
       h("div.credit-body",
         h("div.role", c.role || c.use || ""),
-        isDb && c.terms ? h("div", c.terms) : null,
+        isDb && c.terms ? h("div.terms", c.terms) : null,
+        c.licenceNote ? h("div.changes", c.licenceNote) : null,
+        c.note ? h("div.changes", c.note) : null,
+        typeof c.verify === "string" ? h("div.changes.unsure", "Not yet confirmed: " + c.verify) : null,
+        c.bundled?.length ? h("div.changes", "Includes: ", c.bundled.map((b) => (typeof b === "string" ? b : `${b.name}${b.version ? " " + b.version : ""}${b.licence ? " (" + b.licence + ")" : ""}`)).join("; ")) : null,
         c.modified && c.changes ? h("div.changes", "Changes in this build: " + c.changes) : null,
-        (c.cite || []).map((r) => h("div.ref", r.text, r.doi ? " " : "", doi(r)))));
+        (c.cite || []).map((r) => h("div.ref", r.text, r.doi ? " " : "", doi(r), r.note ? h("small", " " + r.note) : null))));
     const groups = new Map();
     for (const c of CREDITS) { if (!groups.has(c.group)) groups.set(c.group, []); groups.get(c.group).push(c); }
     fill(body,
+      NOTES.length ? [h("h2", "What to know before you use or share results"), h("div.about-notes", NOTES.map((n) => (typeof n === "string" ? h("p", n)
+        : h("section", n.title ? h("h3", n.title) : null, h("p", n.text || ""),
+          typeof n.verify === "string" ? h("p.unsure", "Not yet confirmed: " + n.verify) : null,
+          n.links?.length ? h("p.note-links", n.links.map((l) => h("a", { href: l.url || l.href || l, target: "_blank", rel: "noopener" }, l.label || l.text || l.url || l))) : null))))] : null,
       [...groups].flatMap(([g, list]) => [h("h2", g), h("div.credit-list", list.map((c) => entry(c, false)))]),
-      DATABASES.length ? [h("h2", "Reference data"), h("div.credit-list", DATABASES.map((c) => entry(c, true)))] : null,
-      NOTES.length ? [h("h2", "Notes"), h("ul.about-notes", NOTES.map((n) => h("li", typeof n === "string" ? n : n.text || "")))] : null);
+      DATABASES.length ? [h("h2", "Reference data"), h("div.credit-list", DATABASES.map((c) => entry(c, true)))] : null);
     refsText = [...CREDITS, ...DATABASES].flatMap((c) => (c.cite || []).map((r) =>
       `${c.name}${c.version ? " " + c.version : ""}: ${r.text}${r.doi ? " https://doi.org/" + r.doi : ""}`)).join("\n") + "\n";
     search.oninput = () => {
