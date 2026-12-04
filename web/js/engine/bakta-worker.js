@@ -19,6 +19,7 @@
 import { INPUT_ROOT, DATA_ROOT } from "./tools.js";
 import { createPython, PageClient, ROOT } from "./pyenv.js";
 import * as datastore from "./datastore.js";
+import { addReadAhead } from "./dbmount.js";
 
 const PACKAGES = [{ url: "vendor/bakta/bakta-py.zip", extractDir: "/opt/bakta" }];
 const PYODIDE_PACKAGES = ["pyrodigal", "biopython", "matplotlib", "pandas", "numpy", "pyyaml", "requests"];
@@ -26,37 +27,6 @@ const TOOLS = ["aragorn", "pilercr", "cmscan", "diamond", "tRNAscan-SE", "blastn
 const OUT_DIR = "/work/out";
 
 let client = null;
-
-/**
- * Read-ahead for WORKERFS (files read from the browser's storage on demand).
- * WORKERFS reads each request with one synchronous Blob read; HMMER streams the
- * 1 GB Pfam database in small requests, so per-request cost dominated (minutes
- * instead of seconds). Cache one window per file: sequential reads grow it up to
- * 8 MB, random reads (SQLite pages) use 64 KB.
- */
-function addReadAhead(WORKERFS) {
-  const MIN = 64 << 10;
-  const MAX = 8 << 20;
-  const read = WORKERFS.stream_ops.read;
-  WORKERFS.stream_ops.read = function (stream, buffer, offset, length, position) {
-    const node = stream.node;
-    if (position >= node.size) return 0;
-    const c = node.readAhead;
-    if (c && position >= c.start && position + length <= c.start + c.data.length) {
-      buffer.set(c.data.subarray(position - c.start, position - c.start + length), offset);
-      return length;
-    }
-    if (length >= MAX) return read.call(this, stream, buffer, offset, length, position);
-    const sequential = c && position >= c.start && position <= c.start + c.data.length;
-    const win = Math.max(length, sequential ? Math.min(MAX, c.win * 2) : MIN);
-    const end = Math.min(node.size, position + win);
-    const data = new Uint8Array(WORKERFS.reader.readAsArrayBuffer(node.contents.slice(position, end)));
-    node.readAhead = { start: position, data, win };
-    const n = Math.min(length, data.length);
-    buffer.set(data.subarray(0, n), offset);
-    return n;
-  };
-}
 
 // Bakta's progress lines ("predict rRNAs...") become stages.
 const STAGE_RE = /^(Parse genome sequences|Start annotation|predict [^.]+|detect [^.]+|apply feature overlap filters|select features|improve annotations|Export annotation results)/;
@@ -119,6 +89,16 @@ def _hmmsearch_1cpu(*a, **k):
     k["cpus"] = 1
     return _hmmsearch(*a, **k)
 pyhmmer.hmmsearch = _hmmsearch_1cpu
+
+# C loops for the sORF stage (tools/bakta/accel), if staged; same results.
+# With helper Pythons: each hmmsearch (AntiFam, Pfam) split by HMM across them.
+try:
+    import bakta_fast
+    bakta_fast.install()
+    if python_workers > 1:
+        bakta_fast.split_hmmsearch(python_workers)
+except ImportError:
+    pass
 
 sys.argv = ["bakta"] + list(bakta_args)
 import bakta.main

@@ -245,3 +245,13 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     table.append(tbody);
   },
 };
+
+// Helper Pythons also run the split hmmsearch jobs (tools/bakta/accel/bakta_fast.py):
+// they read the HMM files, so the database is mounted at /db in each of them too.
+const HELPER_DB = { name: bakta.data.name,
+  extras: (bakta.data.extras || []).map(({ name, mount }) => ({ name, mount })) };
+bakta.python.helperSetup += `
+from pyodide.code import run_js
+_dbmount = await run_js(f'import("{_root}js/engine/dbmount.js")')
+await _dbmount.mountData(pyodide_js.FS, js.JSON.parse(${JSON.stringify(JSON.stringify(HELPER_DB))}), "/db")
+`;
