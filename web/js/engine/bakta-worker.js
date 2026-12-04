@@ -39,7 +39,7 @@ function log(text) {
   self.postMessage({ type: "log", text });
 }
 
-async function runBakta({ files, args, data, pythonWorkers }) {
+async function runBakta({ files, args, data, pythonWorkers, concurrentRna }) {
   log("Loading Python (Pyodide) and Bakta…");
   if (pythonWorkers > 1) self.postMessage({ type: "pmap-warm", workers: pythonWorkers, env: {} });
   const pyodide = await createPython(PACKAGES, log);
@@ -68,6 +68,7 @@ async function runBakta({ files, args, data, pythonWorkers }) {
   pyodide.globals.set("bakta_args", pyodide.toPy(args));
   pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
   pyodide.globals.set("python_workers", pythonWorkers || 1);
+  pyodide.globals.set("concurrent_rna", concurrentRna !== false);
   const code = await pyodide.runPythonAsync(`
 import os, sys, types
 sys.path[:0] = ["/opt", "/opt/bakta"]
@@ -102,6 +103,56 @@ except ImportError:
 
 sys.argv = ["bakta"] + list(bakta_args)
 import bakta.main
+
+# The RNA gene and CRISPR predictions (and gene prediction) only read the genome
+# and write their own files: the first one asked for starts all of them at once
+# (asyncio tasks; JSPI lets each wait for its tool run on its own stack), and each
+# returns its own result when Bakta asks for it, in Bakta's order. Same results,
+# less waiting.
+if concurrent_rna:
+    import asyncio
+    from pyodide.ffi import run_sync
+    import bakta.config as _cfg
+    import bakta.features.t_rna, bakta.features.tm_rna, bakta.features.r_rna
+    import bakta.features.nc_rna, bakta.features.nc_rna_region, bakta.features.crispr
+    _rna = [("skip_trna", bakta.features.t_rna, "predict_t_rnas"),
+            ("skip_tmrna", bakta.features.tm_rna, "predict_tm_rnas"),
+            ("skip_rrna", bakta.features.r_rna, "predict_r_rnas"),
+            ("skip_ncrna", bakta.features.nc_rna, "predict_nc_rnas"),
+            ("skip_ncrna_region", bakta.features.nc_rna_region, "predict_nc_rna_regions"),
+            ("skip_crispr", bakta.features.crispr, "predict_crispr")]
+    _rna_orig = {name: getattr(mod, name) for _, mod, name in _rna}
+    _rna_tasks = {}
+    _rna_started = []
+    def _rna_start(data, sequences_path):
+        _rna_started.append(True)
+        async def call(f):
+            return f(data, sequences_path)
+        for skip, _, name in _rna:
+            if not getattr(_cfg, skip):
+                _rna_tasks[name] = asyncio.ensure_future(call(_rna_orig[name]))
+        # gene prediction (pyrodigal, in Python) comes next in Bakta: it runs on
+        # this thread while the RNA tools run on the page
+        if not _cfg.skip_cds:
+            async def cds():
+                return _cds_orig(data)
+            _rna_tasks["cds"] = asyncio.ensure_future(cds())
+    def _rna_wrap(name):
+        def predict(data, sequences_path):
+            if not _rna_started:
+                _rna_start(data, sequences_path)
+            task = _rna_tasks.pop(name, None)
+            return run_sync(task) if task is not None else _rna_orig[name](data, sequences_path)
+        return predict
+    for _, mod, name in _rna:
+        setattr(mod, name, _rna_wrap(name))
+    import bakta.features.cds
+    _cds_orig = bakta.features.cds.predict
+    def _cds_predict(data):
+        task = _rna_tasks.pop("cds", None)
+        return run_sync(task) if task is not None else _cds_orig(data)
+    bakta.features.cds.predict = _cds_predict
+
 try:
     bakta.main.main()
     rc = 0

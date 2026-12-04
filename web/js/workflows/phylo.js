@@ -1,7 +1,7 @@
 // Core-genome SNP phylogeny: Snippy for each sample against one reference,
 // snippy-core for the core alignment, snp-dists for pairwise SNP distances and
 // FastTree for a maximum-likelihood tree. Everything runs in this browser.
-import { run as runTool } from "../engine/tools.js";
+import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
 import { tools as snippyTools } from "./snippy.js";
 import { parseNewick, midpointRoot, ladderize, drawTree } from "../lib/tree.js";
 
@@ -47,6 +47,16 @@ const tools = {
 };
 
 const decoder = new TextDecoder();
+
+/** How many samples to map at once, each with `threads` threads: as many as
+ * there are tool hosts (half the cores, at most 8). Much of a Snippy run is
+ * single-threaded, so this beat fewer at once (6 E. coli samples, 15 cores:
+ * 2 at once 53 s, 3: 40 s, 4: 39 s, 6: 32 s). */
+export function sampleParallelism(threads) {
+  const dev = Number(new URLSearchParams(globalThis.location?.search || "").get("parallel"));
+  if (dev > 0) return Math.min(dev, MAX_HOSTS); // (timing runs)
+  return threads > 0 ? MAX_HOSTS : 1;
+}
 
 export const phylo = {
   id: "phylo",
@@ -107,17 +117,41 @@ export const phylo = {
     const perSample = [["sample", "input", "variants", "snps", "other"]];
 
     say(">>> stage samples");
-    for (const [k, s] of samples.entries()) {
-      say(`$ snippy: sample ${k + 1} of ${samples.length}: ${s.name}`);
+    // Samples are independent: several run at once, each in its own tool host
+    // (opts.parallel), each with the same --cpus as when run one by one (Snippy's
+    // freebayes chunks depend on it, so outputs stay the same). Much of a Snippy
+    // run is single-threaded (shredding, bwa index, the masked alignment).
+    const width = Math.min(samples.length, sampleParallelism(values.threads));
+    const results = new Array(samples.length);
+    let next = 0;
+    let failed = false;
+    await Promise.all(Array.from({ length: width }, async () => {
+      while (next < samples.length && !failed) {
+        const k = next++;
+        const s = samples[k];
+        const lines = [];
+        const sayS = (line) => { lines.push(line); onLine(line); };
+        sayS(`$ snippy: sample ${k + 1} of ${samples.length}: ${s.name}`);
+        const dir = "/work/" + s.name;
+        // --force: the folder exists already (created for collecting its outputs)
+        const args = ["--cpus", String(values.threads), "--force", "--outdir", dir, "--prefix", "snps", "--ref", refPath];
+        if (s.ctgs) args.push("--ctgs", s.ctgs);
+        else if (s.reads.length >= 2) args.push("--R1", s.reads[0], "--R2", s.reads[1]);
+        else args.push("--se", s.reads[0]);
+        if (values.mincov) args.push("--mincov", String(values.mincov));
+        const res = await runTool("snippy", args, null, { files: [], dirs: [dir] }, files, sayS, env,
+          { cwd: "/work", liveStdout: true, parallel: true });
+        results[k] = { res, lines };
+        if (res.code !== 0) failed = true;
+      }
+    }));
+    // in sample order, as when run one by one
+    for (let k = 0; k < samples.length; k++) {
+      if (!results[k]) continue;
+      const { res, lines } = results[k];
+      log.push(...lines);
+      const s = samples[k];
       const dir = "/work/" + s.name;
-      // --force: the folder exists already (created for collecting its outputs)
-      const args = ["--cpus", String(values.threads), "--force", "--outdir", dir, "--prefix", "snps", "--ref", refPath];
-      if (s.ctgs) args.push("--ctgs", s.ctgs);
-      else if (s.reads.length >= 2) args.push("--R1", s.reads[0], "--R2", s.reads[1]);
-      else args.push("--se", s.reads[0]);
-      if (values.mincov) args.push("--mincov", String(values.mincov));
-      const res = await runTool("snippy", args, null, { files: [], dirs: [dir] }, files, say, env,
-        { cwd: "/work", liveStdout: true });
       if (res.code !== 0) {
         say(`Snippy failed for ${s.name} (exit ${res.code}).`);
         outputs["phylo.log"] = new Blob([log.join("\n") + "\n"]);

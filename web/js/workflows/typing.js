@@ -1,12 +1,19 @@
 // Typing: MLST with mlst 2.35.0 (PubMLST schemes, database of 2025-12-29). mlst is
 // Perl and runs in the WebAssembly Perl; the blastn it starts is the WebAssembly
 // BLAST+. The scheme is found automatically for each genome.
-import { run as runTool } from "../engine/tools.js";
+import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn|gbk|gb|gbff|embl)(\.gz)?$/i;
 const MLST = { url: "vendor/typing/mlst.zip", mount: "/opt/mlst" };
 const decoder = new TextDecoder();
+
+function concatBytes(parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 
 const tools = {
   perl: {
@@ -63,11 +70,32 @@ export const typing = {
     const log = [];
     const say = (line) => { log.push(line); onLine(line); };
     say(">>> stage type");
-    const args = ["--threads", String(values.threads)];
-    if (values.scheme) args.push("--scheme", values.scheme);
-    args.push(...genomes);
-    say("$ mlst " + args.join(" "));
-    const res = await runTool("mlst", args, null, { files: [], dirs: ["/work"] }, files, say, env, { cwd: "/work" });
+    // Genomes are typed independently: one mlst per genome, several at once in
+    // their own tool hosts (opts.parallel), the threads shared between them. The
+    // rows are those of one mlst run over all genomes, in the same order.
+    const width = Math.min(genomes.length, MAX_HOSTS);
+    const threads = Math.max(1, Math.ceil(values.threads / width));
+    const runs = new Array(genomes.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: width }, async () => {
+      while (next < genomes.length) {
+        const k = next++;
+        const lines = [];
+        const sayG = (line) => { lines.push(line); onLine(line); };
+        const args = ["--threads", String(threads)];
+        if (values.scheme) args.push("--scheme", values.scheme);
+        args.push(genomes[k]);
+        sayG("$ mlst " + args.join(" "));
+        const res = await runTool("mlst", args, null, { files: [], dirs: ["/work"] }, files, sayG, env,
+          { cwd: "/work", parallel: true });
+        runs[k] = { res, lines };
+      }
+    }));
+    for (const { lines } of runs) log.push(...lines);
+    const res = {
+      code: runs.find((r) => r.res.code !== 0)?.res.code || 0,
+      stdout: concatBytes(runs.map((r) => r.res.stdout)),
+    };
     say(">>> stage summary");
     const tsv = decoder.decode(res.stdout);
     // mlst warns when another scheme scores the same as the one it reports:
