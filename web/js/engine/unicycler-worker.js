@@ -22,6 +22,7 @@ export const UNICYCLER_PACKAGES = [
 ];
 const CPP_FUNCTIONS = "vendor/unicycler/cpp_functions.so";
 const OUT_DIR = "/work/out";
+const HASH_SEED = "0";
 const OUTPUT_FILES = ["assembly.fasta", "assembly.gfa", "unicycler.log", "002_depth_filter.gfa",
   "001_spades_graph_k", "miniasm_assembly/12_unitig_graph.gfa", "miniasm_assembly/13_racon_polished.gfa"];
 // Tools whose arguments are relative to the directory Unicycler changed into
@@ -44,7 +45,9 @@ function log(text) {
 async function runUnicycler({ files, args, env, pythonWorkers }) {
   log("Loading Python (Pyodide)…");
   const [pyodide, so] = await Promise.all([
-    createPython(UNICYCLER_PACKAGES, log),
+    // As natively (tools/unicycler/test-node.sh): the same string-hash seed, so set
+    // iteration orders match. Helper Pythons get it through client.env.
+    createPython(UNICYCLER_PACKAGES, log, { PYTHONHASHSEED: HASH_SEED }),
     fetch(ROOT + CPP_FUNCTIONS).then((r) => {
       if (!r.ok) throw new Error(`Not available: ${CPP_FUNCTIONS} (${r.status})`);
       return r.arrayBuffer();
@@ -53,7 +56,7 @@ async function runUnicycler({ files, args, env, pythonWorkers }) {
   const FS = pyodide.FS;
   FS.writeFile("/opt/unicycler/unicycler/cpp_functions.so", new Uint8Array(so));
   client = new PageClient(FS, log);
-  client.env = env || {};
+  client.env = { ...(env || {}), PYTHONHASHSEED: HASH_SEED };
   // SPAdes' tools find their files through config files under its output
   // directory: sync that whole directory (only changed files cross).
   client.syncRoots = [OUT_DIR + "/spades_assembly"];

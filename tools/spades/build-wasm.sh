@@ -60,7 +60,11 @@ EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 # XXH_VECTOR=1 (SSE2): xxHash would otherwise pick its NEON path via Emscripten's
 # arm_neon.h compat header, which breaks inside xxhash.h. All xxHash code paths
 # give identical hashes.
-OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -I$SHIM -DXXH_VECTOR=1 -Wno-pragma-clang-attribute"
+# BOOST_MATH_PROMOTE_DOUBLE_POLICY=false: Boost.Math computes double functions in
+# long double, which is 128-bit software floating point in wasm (on arm64 macOS it
+# is double, so native already computes in double): the coverage model fit of every
+# spades-core run took 10-20 s instead of 0.3 s. Results unchanged.
+OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -I$SHIM -DXXH_VECTOR=1 -DBOOST_MATH_PROMOTE_DOUBLE_POLICY=false -Wno-pragma-clang-attribute"
 OMP=""
 [ "$OPENMP" = 1 ] && OMP="-fopenmp"
 OPT="$OPT $OMP"

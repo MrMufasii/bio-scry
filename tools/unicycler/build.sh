@@ -81,8 +81,16 @@ else
         # Pyodide's own flags (wasm exceptions; no threads: Pyodide has none).
         # zlib: linked in statically (PIC build of Emscripten's port).
         embuilder build zlib --pic >/dev/null 2>&1 || true
-        CPP_FLAGS="$CPP_FLAGS -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1"
-        build_cpp em++ "$OUT/cpp_functions.so" -sSIDE_MODULE=1 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1
+        # Hidden visibility: a side module otherwise imports every function it
+        # defines with default visibility (all of SeqAn's templates) and calls it
+        # through a JavaScript stub, 3x slower in the alignment; only the C API
+        # that cpp_wrappers.py calls through ctypes is exported. SIMD: wasm's
+        # auto-vectorisation (integer DP, same results), ~6% more.
+        CPP_FLAGS="$CPP_FLAGS -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1 -fvisibility=hidden -msimd128"
+        CPP_API="$(grep -oE 'C_LIB\.[A-Za-z_0-9]+' "$U/unicycler/cpp_wrappers.py" | sort -u | sed 's/^C_LIB\./-Wl,--export=/')"
+        [ -n "$CPP_API" ] || die "no C functions found in cpp_wrappers.py"
+        # shellcheck disable=SC2086
+        build_cpp em++ "$OUT/cpp_functions.so" -sSIDE_MODULE=1 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1 $CPP_API
     )
     # The Python package for Pyodide (no C++ sources; the side module is added at
     # run time from its own file so the zip stays small).

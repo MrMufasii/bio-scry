@@ -18,7 +18,9 @@ let runJob = null;
 const log = (text) => self.postMessage({ type: "log", text });
 
 async function init(m) {
-  pyodide = await createPython(m.packages, log);
+  // A coordinator that fixes its hash seed (Unicycler) wants its helpers to match.
+  const seed = m.env && m.env.PYTHONHASHSEED;
+  pyodide = await createPython(m.packages, log, seed ? { PYTHONHASHSEED: seed } : undefined);
   client = new PageClient(pyodide.FS, () => {}); // helpers don't echo each tool call
   client.env = m.env || {};
   self.bioRunTool = (name, args, stdin) => client.runTool(name, args, stdin);
