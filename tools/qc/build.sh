@@ -114,10 +114,29 @@ build_readstats() {
     install_bin "$O/readstats$EXE" readstats
 }
 
+# zlib-ng 2.2.5 in zlib-compatible mode for fracgather's gzip input: about twice as
+# fast as Emscripten's zlib in WebAssembly (natively it uses NEON). Not used for
+# chopper: its Rust zlib-rs decoder was already as fast (measured, no difference).
+ZNG="$PREFIX/zng"
+build_zlibng() {
+    local dir="$ZNG" flags="$OPT"
+    fetch https://github.com/zlib-ng/zlib-ng/archive/refs/tags/2.2.5.tar.gz zlib-ng-2.2.5.tar.gz
+    unpack zlib-ng-2.2.5.tar.gz zlib-ng
+    rm -rf "$WORK/zlib-ng"; mkdir -p "$WORK/zlib-ng" "$dir/lib" "$dir/include"; cd "$WORK/zlib-ng"
+    # shellcheck disable=SC2086
+    $CMAKE "$SRC/zlib-ng" -DCMAKE_BUILD_TYPE=Release -DZLIB_COMPAT=ON -DBUILD_SHARED_LIBS=OFF \
+        -DZLIB_ENABLE_TESTS=OFF -DZLIBNG_ENABLE_TESTS=OFF -DWITH_GTEST=OFF -DCMAKE_C_FLAGS="$flags" \
+        > cmake.log 2>&1 || { tail -20 cmake.log; die "zlib-ng cmake failed"; }
+    make -j "$JOBS" zlib > build.log 2>&1 || { grep -i error build.log | head; die "zlib-ng failed"; }
+    cp libz.a "$dir/lib/"; cp zlib.h zconf.h zlib_name_mangling.h "$dir/include/"
+}
+
 build_fracgather() {
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng
     local O="$WORK/fracgather"; mkdir -p "$O"
     # shellcheck disable=SC2086
-    $CC $OPT -O2 -Wall -ffp-contract=off "$HERE/fracgather.c" -o "$O/fracgather$EXE" $LINK -lz -lm
+    $CC $OPT -O2 -Wall -ffp-contract=off -I"$ZNG/include" "$HERE/fracgather.c" -o "$O/fracgather$EXE" \
+        "$ZNG/lib/libz.a" $LINK -lm
     install_bin "$O/fracgather$EXE" fracgather
 }
 
