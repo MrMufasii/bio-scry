@@ -577,6 +577,23 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
    StxTyper and ABRicate. ✅ MOB-suite plasmid reconstruction and typing. Next: Kleborate; MLST again once
    a typing database with redistributable terms is settled (mlst was removed over PubMLST's terms). Full database later.
 7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
+   ✅ Long reads (Nanopore, PacBio): `tools/snippy/bin/snippy-long` runs minimap2 2.30,
+   samtools sort, `bcftools mpileup -X ont-sup | pacbio-ccs | ont` + `bcftools call -m
+   --ploidy 1` (1.25) in 250 kb pieces, filters (depth, allele fraction, QUAL, and for
+   Nanopore indels in homopolymers of 4 or more) and `bcftools consensus`; it writes
+   Snippy's file names and `snps.tab` columns. `tools/snippy/test-long-node.sh`: native
+   and Node WebAssembly outputs identical. E. coli K-12 nanopore reads (ERR14686362, 26x)
+   against MG1655 with 297 planted differences: 294 found (substitutions 239/239, indels
+   55/58); 31 other calls, all also called against the unmodified reference. 8.6 s
+   native, 18.1 s Node. The PacBio settings have not been checked on PacBio reads.
+   ✅ Gene effects: with a GenBank reference (or FASTA + GFF3, or Bakta's GFF3)
+   `web/js/lib/variant-effects.js` fills Snippy's FTYPE, STRAND, NT_POS, AA_POS, EFFECT
+   (snpEff's effect names, HGVS `c.`/`p.`), LOCUS_TAG, GENE and PRODUCT, names the
+   nearest genes for intergenic variants, and writes `snps.annotated.tab` and
+   `snps.annotated.vcf` (ANN field). It is this project's code, not snpEff, and has not
+   been compared with snpEff's output. Tests: `node web/js/lib/test/variant-effects.test.mjs`
+   (hand-checked cases; 4,300 MG1655 proteins equal the GenBank `/translation`; Bakta
+   `.gbff` and `.gff3` agree).
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
 8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.

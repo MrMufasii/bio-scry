@@ -211,6 +211,10 @@ async function addTrack(file, all, label) {
     if (/\.bcf(\.gz)?$/i.test(file.name)) throw new Error("BCF is not read here: convert it to VCF (bcftools view)");
     const vcf = await readVariants(file);
     view.addTrack({ type: "variants", name, records: vcf.records });
+    // show the sequence that has variants, not an empty first one
+    const first = vcf.records[0];
+    const len = first && view.contigs.find((c) => c.name === first.chr)?.length;
+    if (len && !vcf.records.some((r) => r.chr === view.chr)) view.goTo({ chr: first.chr, start: 0, end: len }, { animate: false });
     state.loaded.push({ name: file.name, kind, note: count(vcf.records.length, "variant") + elsewhere(vcf.records.map((r) => r.chr)) });
     return;
   }

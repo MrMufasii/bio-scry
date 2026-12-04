@@ -12,8 +12,8 @@ const $ = (sel, root = document) => root.querySelector(sel);
 export const caps = checkCapabilities();
 export const missing = caps.filter((c) => !c.ok);
 
-/** Set by the app: { openBrowser(files) }. */
-export const hooks = { openBrowser() {} };
+/** Set by the app: { openBrowser(files), fromSample(button, wf, addFiles) }. */
+export const hooks = { openBrowser() {}, fromSample: null };
 
 // --- events -------------------------------------------------------------------------
 const listeners = new Set();
@@ -87,9 +87,10 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /**
  * A step: one workflow instance. `fixedInputs` hides the file picker (the app
- * supplies the files, e.g. from a sample).
+ * supplies the files, e.g. from a sample); `fromSample: false` leaves out the
+ * button that offers the project's samples as input.
  */
-export function createStep(wf, { fixedInputs = false } = {}) {
+export function createStep(wf, { fixedInputs = false, fromSample = true } = {}) {
   const root = document.createElement("div");
   root.className = "step" + (fixedInputs ? " fixed-inputs" : "");
   root.append($("#" + wf.template).content.cloneNode(true));
@@ -215,6 +216,15 @@ export function createStep(wf, { fixedInputs = false } = {}) {
     step.setFiles(next);
   }
 
+  if (!fixedInputs && fromSample) {
+    // the project's samples as a source of files, next to choosing them from disk
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "link from-sample";
+    btn.textContent = "Use a sample's files";
+    btn.addEventListener("click", () => hooks.fromSample?.(btn, wf, addFiles));
+    picked.after(btn);
+  }
   $("#threads", root).value = defaultThreads();
   const dataChecked = wf.data ? setupData(wf, root, (ready) => { dataReady = ready; refresh(); emit(step); }) : Promise.resolve();
   wf.setup?.(root); // workflow-specific controls (e.g. an optional database)
@@ -385,6 +395,10 @@ function execute(step) {
     job.seconds = step.seconds;
     try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String((err && err.stack) || err)); }
     step.setState(ok ? "done" : "failed");
+    // a tool's own page keeps its form on top: bring the results into view if it is showing
+    if (ok && !root.classList.contains("fixed-inputs") && root.isConnected) {
+      $("#results", root)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
     resolve({ ok, outputs });
   }
   function failed(message, stopped = false) {

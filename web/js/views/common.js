@@ -85,6 +85,7 @@ export function sampleMenu(list) {
   return [
     one && { label: "Open", key: "enter", run: () => app.openSample(one) },
     one && { label: "View genome", disabled: !project.currentAssembly(one), run: () => viewGenome(one) },
+    one && { label: "Open in tool…", disabled: !project.toolsFor(one).length, run: () => app.openInTool(one) },
     "-",
     { label: list.length > 1 ? `Run pipeline for ${list.length} samples` : "Run pipeline", disabled: list.every((s) => s.pipeline) || missing.length > 0,
       run: () => runPipelines(list) },

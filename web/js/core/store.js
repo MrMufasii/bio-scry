@@ -64,7 +64,13 @@ const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolv
 export async function loadSamples() {
   const d = await db();
   const all = await req(d.transaction("samples").objectStore("samples").getAll());
-  return all.sort((a, b) => Number(a.id) - Number(b.id));
+  return all.filter((r) => !String(r.id).startsWith("tool:")).sort((a, b) => Number(a.id) - Number(b.id));
+}
+/** The last run of each tool on its own page (records with id "tool:<tool id>"). */
+export async function loadTools() {
+  const d = await db();
+  const all = await req(d.transaction("samples").objectStore("samples").getAll());
+  return all.filter((r) => String(r.id).startsWith("tool:"));
 }
 export const saveSample = (rec) => tx(["samples"], "readwrite", (t) => { t.objectStore("samples").put(rec); });
 export const putBlob = (key, blob) => tx(["blobs"], "readwrite", (t) => { t.objectStore("blobs").put(blob, key); });

@@ -7,6 +7,7 @@ import * as datastore from "./engine/datastore.js";
 import { caps, missing, hooks, createStep, currentStep, queued, cancelQueued, moveUp, jobs, onLog, clearHistory,
   onChange as onStepChange, showResults, defaultThreads } from "./core/runner.js";
 import * as project from "./core/project.js";
+import * as toolruns from "./core/toolruns.js";
 import { $, h, fill, icon, MARK, clock, plural, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
 import { menu, closeMenu, dialog, confirm, ask, palette } from "./ui/overlay.js";
 import { app } from "./ui/ctx.js";
@@ -145,9 +146,12 @@ function tabIcon(t) {
 
 // --- tool steps (one per tool, shared by its tab and "open with") ------------------------
 const toolSteps = {};
-const toolStep = (id) => (toolSteps[id] ||= createStep(toolById(id)));
+function toolStep(id) {
+  if (!toolSteps[id]) { toolSteps[id] = createStep(toolById(id)); toolruns.watch(id, toolSteps[id]); }
+  return toolSteps[id];
+}
 let compareStep = null;
-const getCompareStep = () => (compareStep ||= createStep(WORKFLOWS.find((w) => w.id === "phylo")));
+const getCompareStep = () => (compareStep ||= createStep(WORKFLOWS.find((w) => w.id === "phylo"), { fromSample: false }));
 
 function routeOf(step) {
   if (step.owner) return `#/s/${step.owner.sample.id}/${step.owner.key}`;
@@ -442,9 +446,17 @@ function renderChrome() {
   fill($("#project-name"), projectNow.name);
 }
 
+const VIEW_RE = /\.(bam|bai|csi|vcf|gff3?|gbk|gbff|gb|bed|wig|bedgraph|bdg)(\.gz)?$/i;
 // --- adding files -----------------------------------------------------------------------
 async function addFiles(files, into = null) {
   if (!files.length) return;
+  // alignments, variants and annotation are for the genome browser, not a sample
+  const view = files.filter((f) => VIEW_RE.test(f.name));
+  if (view.length) {
+    files = files.filter((f) => !view.includes(f));
+    hooks.openBrowser(view);
+    if (!files.length) return;
+  }
   const { added, updated, ignored } = await project.addFiles(files, into);
   const bits = [];
   if (added.length) bits.push(added.length === 1 ? `Added ${added[0].name}` : `Added ${added.length} samples`);
@@ -452,7 +464,7 @@ async function addFiles(files, into = null) {
   if (ignored.length) bits.push(`Not reads or an assembly: ${ignored.join(", ")}`);
   toast(bits.join(". ") || "Nothing to add");
   if (!into && added.length === 1 && !updated.length && project.samples.length === 1) go(`#/s/${added[0].id}`);
-  else if (!into && active?.name !== "samples") go("#/");
+  else if (!into && !view.length && active?.name !== "samples") go("#/");
 }
 function chooseFiles(into = null) {
   const input = $("#add-files");
@@ -768,6 +780,34 @@ $("#act-log-save").addEventListener("click", () => {
 Object.assign(app, { go, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
   openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
 
+// A tool's page: the samples' files as input.
+hooks.fromSample = (btn, wf, add) => {
+  const src = project.sourcesFor(wf.id);
+  if (!src.length) {
+    return menu(btn, [{ label: project.samples.length ? "No sample has files this tool takes" : "No samples in this project yet", disabled: true, run() {} }]);
+  }
+  const items = [];
+  let last = null;
+  for (const x of src) {
+    if (last && last !== x.sample) items.push("-");
+    last = x.sample;
+    items.push({ label: `${x.sample.name}: ${x.label}`, run: () => add(x.files) });
+  }
+  const all = src.filter((x) => x.kind === "assembly");
+  if (all.length > 1 && (wf.id === "amr" || wf.id === "phylo")) {
+    items.unshift({ label: `Every sample's assembly (${all.length})`, run: () => add(all.flatMap((x) => x.files)) }, "-");
+  }
+  menu(btn, items);
+};
+// A sample's files in a tool on its own page.
+let lastPoint = { x: 200, y: 200 };
+addEventListener("pointerdown", (e) => { lastPoint = { x: e.clientX, y: e.clientY }; }, true);
+app.openInTool = (s) => {
+  menu(lastPoint, project.toolsFor(s).map(({ id, files }) => ({
+    label: toolById(id).name, title: files.map((f) => f.name).join(", "), run: () => globalThis.bioOpenWith(id, files),
+  })));
+};
+
 hooks.openBrowser = (files) => {
   genomeBrowser.mount(browserHost);
   go("#/browser");
@@ -806,6 +846,7 @@ project.restore().then(() => {
   if (target !== location.hash) location.hash = target;
   shownHash = null;
   show(true);
+  toolruns.restore((id) => (toolById(id) ? toolStep(id) : null)).then(() => { renderTabs(); });
 });
 
 // Local development only.

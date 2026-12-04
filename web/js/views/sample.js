@@ -61,7 +61,7 @@ export function sampleView(main, r) {
       const qcDone = project.statusOf(s, qcKey) === "done";
       cards.push(card(qcKey, "Species", f.species ? h("i", f.species.name) : qcDone && h("span.unknown", "Not checked"),
         f.species ? (f.species.mixed ? "Possible contamination: " + f.species.flags.join(", ") : `${f.species.share.toFixed(0)}% of identified k-mers`)
-          : qcDone ? "Install the species database to identify the sample." : ""));
+          : qcDone ? h("button.link", { type: "button", onclick: (e) => { e.preventDefault(); app.go("#/data"); } }, "Install the species database to identify it") : ""));
     }
     cards.push(card(defs().some((d) => d.key === "assemble") ? "assemble" : null, "Assembly",
       f.assembly && bp(f.assembly.total),

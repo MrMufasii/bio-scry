@@ -891,3 +891,8 @@ table.variants td.effect[data-impact="high"] { color: var(--bad); }
 table.variants td.effect[data-impact="moderate"] { color: var(--warn); }
 table.variants td.effect[data-impact="low"] { color: var(--ink-2); }
 table.variants td.change { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+
+/* filter rows above result tables: the controls side by side, not full width */
+.var-filters select, .amr-filters select { width: auto; flex: 0 1 240px; }
+.amr-filters input[type="search"] { flex: 1 1 220px; max-width: 360px; }
+.from-sample { margin-top: 2px; }

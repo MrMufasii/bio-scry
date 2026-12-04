@@ -579,7 +579,55 @@ export async function restore() {
       for (const def of stepDefs(s)) await revive(def.key);
     } catch (err) { console.warn("sample not restored:", rec.name, err); }
   }
+  // (a sample stored before its assembly was summarised)
+  for (const s of samples) if (!s.facts.assembly && currentAssembly(s)) updateAssemblyFacts(s).catch(() => {});
   changed();
+}
+
+// --- a sample's files for a tool on its own page ------------------------------------------
+/** What each tool takes from a sample: kinds in the order they are handed over. */
+const TAKES = {
+  qc: ["short", "long"], flye: ["long"], raven: ["long"], "short-asm": ["short"], hybrid: ["short", "long"],
+  "ref-asm": ["short", "long", "assembly", "genbank"], polish: ["assembly", "short"], quality: ["assembly"],
+  annotate: ["assembly"], amr: ["assembly"], plasmids: ["assembly"],
+  variants: ["short", "long", "assembly", "genbank"], phylo: ["short", "assembly"],
+};
+const KIND_LABEL = { short: "short reads", long: "long reads", assembly: "assembly", genbank: "annotated genome (GenBank)" };
+/** A sample's files of one kind ([] if it has none). */
+export function filesOfKind(s, kind) {
+  if (kind === "short" || kind === "long") return s[kind].slice();
+  if (kind === "assembly") { const a = currentAssembly(s); return a ? [a] : []; }
+  if (kind === "genbank") {
+    const ann = peekStep(s, "annotate");
+    const name = doneOk(ann) && Object.keys(ann.outputs).find((k) => k.endsWith(".gbff"));
+    return name ? [cachedFile(s, "genbank", ann.outputs[name], s.name + ".gbff")] : [];
+  }
+  return [];
+}
+/** What the samples can give a tool: [{ sample, kind, label, files }]. */
+export function sourcesFor(wfId) {
+  const out = [];
+  for (const s of samples) {
+    for (const kind of TAKES[wfId] || []) {
+      const files = filesOfKind(s, kind);
+      if (files.length) out.push({ sample: s, kind, label: KIND_LABEL[kind], files });
+    }
+  }
+  return out;
+}
+/** The tools a sample can be opened in, with the files each would get. */
+export function toolsFor(s) {
+  const has = (k) => filesOfKind(s, k);
+  const reads = has("short").length ? has("short") : has("long");
+  const asm = has("assembly");
+  const out = [];
+  const add = (id, files) => { if (files.length) out.push({ id, files }); };
+  add("variants", reads);
+  add("ref-asm", reads);
+  add("qc", reads);
+  if (asm.length && has("short").length) add("polish", [...asm, ...has("short")]);
+  for (const id of ["quality", "annotate", "amr", "plasmids"]) add(id, asm);
+  return out;
 }
 
 /** The samples table as TSV. */
