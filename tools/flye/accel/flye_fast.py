@@ -118,18 +118,21 @@ def install():
             profile = profile.as_list()
         return py_get_partition(profile, err_mode)
 
-    def _get_bubble_seqs(alignment, profile, partition, contig_id):
+    def bubble_parts(alignment, profile, partition, contig_id):
+        """_get_bubble_seqs: ("raw", ext_partition, branches) from C, or ("list", bubbles)."""
         if not isinstance(profile, FastProfile):
-            return py_get_bubble_seqs(alignment, profile, partition, contig_id)
+            return "list", py_get_bubble_seqs(alignment, profile, partition, contig_id)
         if not partition or not alignment:
-            return []
+            return "list", []
         ctg_len = alignment[0].trg_len
         ext_partition = [0] + partition + [ctg_len]
         branches = C.bubble_branches([(a.trg_start, a.trg_end, a.trg_seq, a.qry_seq) for a in alignment],
                                      ext_partition, fp.to_acgt)
         if branches is None:
-            return py_get_bubble_seqs(alignment, profile.as_list(), partition, contig_id)
-        ref = profile.ref
+            return "list", py_get_bubble_seqs(alignment, profile.as_list(), partition, contig_id)
+        return "raw", ext_partition, branches
+
+    def raw_bubbles(ext_partition, branches, ref, contig_id):
         out = []
         for i, (p_left, p_right) in enumerate(zip(ext_partition[:-1], ext_partition[1:])):
             b = bubbles.Bubble(contig_id, p_left)
@@ -137,6 +140,84 @@ def install():
             b.branches = branches[i]
             out.append(b)
         return out
+
+    def _get_bubble_seqs(alignment, profile, partition, contig_id):
+        r = bubble_parts(alignment, profile, partition, contig_id)
+        return r[1] if r[0] == "list" else raw_bubbles(r[1], r[2], profile.ref, contig_id)
+
+    # --- bubbles._thread_worker: Flye 2.9.6's, with _postprocess_bubbles,
+    # _split_long_bubbles, the position shift and _output_bubbles done by
+    # C.bubble_finish in one pass when the bubbles come from C ------------------------
+    def _thread_worker(aln_reader, chunk_feeder, contigs_info, err_mode,
+                       results_queue, error_queue, bubbles_file,
+                       bubbles_file_lock):
+        try:
+            while True:
+                ctg_region = chunk_feeder.get_chunk()
+                if ctg_region is None:
+                    break
+                ctg_aln = aln_reader.get_alignments(ctg_region.ctg_id, ctg_region.start,
+                                                    ctg_region.end)
+                ctg_id = ctg_region.ctg_id
+                if len(ctg_aln) == 0:
+                    continue
+                ref_seq = aln_reader.get_region_sequence(ctg_region.ctg_id, ctg_region.start,
+                                                         ctg_region.end)
+                ctg_aln = aln_reader.trim_and_transpose(ctg_aln, ctg_region.start, ctg_region.end)
+                ctg_aln, mean_cov = bubbles.get_uniform_alignments(ctg_aln)
+
+                profile, aln_errors = bubbles._compute_profile(ctg_aln, ref_seq)
+                partition, num_long_bubbles = bubbles._get_partition(profile, err_mode)
+                parts = bubble_parts(ctg_aln, profile, partition, ctg_id)
+
+                coverage_cap = 0.9 * cfg.vals["max_read_coverage"]
+                if mean_cov > coverage_cap:
+                    mean_cov = aln_reader.get_median_depth(ctg_region.ctg_id, ctg_region.start,
+                                                           ctg_region.end)
+
+                finished = None
+                max_bubble, max_branches = cfg.vals["max_bubble_length"], cfg.vals["max_bubble_branches"]
+                if parts[0] == "raw" and type(max_bubble) is int and type(max_branches) is int \
+                        and type(ctg_region.start) is int:
+                    finished = C.bubble_finish(ctg_id, parts[1], profile.ref, parts[2],
+                                               max_bubble, max_branches, ctg_region.start)
+                if finished is not None:
+                    text, num_bubbles, num_empty, num_long_branch = finished
+                else:
+                    ctg_bubbles = parts[1] if parts[0] == "list" else \
+                        raw_bubbles(parts[1], parts[2], profile.ref, ctg_id)
+                    ctg_bubbles, num_empty = bubbles._postprocess_bubbles(ctg_bubbles)
+                    ctg_bubbles, num_long_branch = bubbles._split_long_bubbles(ctg_bubbles)
+                    for b in ctg_bubbles:
+                        b.position += ctg_region.start
+                    num_bubbles = len(ctg_bubbles)
+
+                if bubbles_file_lock:
+                    bubbles_file_lock.acquire()
+                with open(bubbles_file, "a") as fout:
+                    if finished is not None:
+                        fout.write(text)
+                        fout.flush()
+                    else:
+                        bubbles._output_bubbles(ctg_bubbles, fout)
+                results_queue.put((ctg_id, num_bubbles, num_long_bubbles,
+                                   num_empty, num_long_branch, aln_errors,
+                                   mean_cov))
+                if bubbles_file_lock:
+                    bubbles_file_lock.release()
+
+                del profile
+                parts = finished = None
+
+        except Exception as e:
+            bubbles.logger.error("Thread exception")
+            bubbles.logger.error(bubbles.traceback.format_exc())
+            error_queue.put(e)
+
+    # biobridge's parallel stages and helpers find it by module and name
+    _thread_worker.__module__ = bubbles.__name__
+    _thread_worker.__qualname__ = _thread_worker.__name__ = "_thread_worker"
+    bubbles._thread_worker = _thread_worker
 
     bubbles._compute_profile = _compute_profile
     bubbles._get_partition = _get_partition

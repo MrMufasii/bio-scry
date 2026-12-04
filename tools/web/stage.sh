@@ -109,10 +109,16 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
         info.external_attr = 0o100755 << 16
         z.writestr(info, b"")
 EOF
-python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" <<'EOF'
+# At the zip root, if built (tools/bakta/build-accel.sh): bakta_accel (C loops for
+# the sORF stage) and bakta_fast.py, which swaps them in.
+python3 - "$BAKTA_SRC" "$REPO/tools/bakta/stubs" "$VENDOR/bakta/bakta-py.zip" "$BUILD_ROOT/dist-web/bakta-accel" <<'EOF'
 import os, sys, zipfile
-src, stubs, dst = sys.argv[1:4]
+src, stubs, dst, accel = sys.argv[1:5]
 with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+    if os.path.isdir(accel):
+        for f in sorted(os.listdir(accel)):
+            if f.endswith(".so") or f == "bakta_fast.py":
+                z.write(os.path.join(accel, f), f)
     for root, dirs, files in os.walk(os.path.join(src, "bakta")):
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         for f in files:

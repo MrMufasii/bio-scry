@@ -700,8 +700,174 @@ nomem:
 }
 
 /* ---------------------------------------------------------------------------- */
+/* bubble_finish: bubbles._postprocess_bubbles, _split_long_bubbles, the        */
+/* position shift in _thread_worker and _output_bubbles, on the bubbles that    */
+/* _get_bubble_seqs makes from (ext_partition, ref, branches).                  */
+/*                                                                              */
+/* bubble_finish(contig_id, ext_partition, ref, branches, max_bubble,           */
+/*               max_branches, offset) -> (text, n_bubbles, n_empty, n_long)    */
+/* or None (non-ASCII strings, unexpected types).                               */
+
+typedef struct { const char *s; Py_ssize_t n; } piece;
+typedef struct { Py_ssize_t len, idx; } len_idx;
+
+static int cmp_len_idx(const void *a, const void *b) {
+    const len_idx *x = a, *y = b;
+    if (x->len != y->len) return x->len < y->len ? -1 : 1;
+    return x->idx < y->idx ? -1 : (x->idx > y->idx);
+}
+
+/* sorted(items, key=len) (stable) as an index order into `order` */
+static void stable_len_order(const piece *items, Py_ssize_t n, len_idx *tmp, Py_ssize_t *order) {
+    for (Py_ssize_t i = 0; i < n; i++) { tmp[i].len = items[i].n; tmp[i].idx = i; }
+    qsort(tmp, (size_t)n, sizeof *tmp, cmp_len_idx);
+    for (Py_ssize_t i = 0; i < n; i++) order[i] = tmp[i].idx;
+}
+
+typedef struct { char *buf; size_t len, cap; } sbuf;
+
+static int sb_put(sbuf *b, const char *s, size_t n) {
+    if (b->len + n > b->cap) {
+        size_t cap = b->cap ? b->cap : 1 << 20;
+        while (cap < b->len + n) cap *= 2;
+        char *nb = realloc(b->buf, cap);
+        if (!nb) return -1;
+        b->buf = nb; b->cap = cap;
+    }
+    memcpy(b->buf + b->len, s, n);
+    b->len += n;
+    return 0;
+}
+
+static int sb_header(sbuf *b, const char *ctg, Py_ssize_t nctg, long long pos, Py_ssize_t nbr, long long sub) {
+    char num[96];
+    if (sb_put(b, ">", 1) || sb_put(b, ctg, (size_t)nctg)) return -1;
+    int k = snprintf(num, sizeof num, " %lld %zd %lld\n", pos, nbr, sub);
+    return sb_put(b, num, (size_t)k);
+}
+
+static int sb_bubble(sbuf *b, const char *ctg, Py_ssize_t nctg, long long pos, long long sub,
+                     piece cons, const piece *br, Py_ssize_t nbr) {
+    char num[32];
+    if (sb_header(b, ctg, nctg, pos, nbr, sub)) return -1;
+    if (sb_put(b, cons.s, (size_t)cons.n) || sb_put(b, "\n", 1)) return -1;
+    for (Py_ssize_t i = 0; i < nbr; i++) {
+        int k = snprintf(num, sizeof num, ">%zd\n", i);
+        if (sb_put(b, num, (size_t)k) || sb_put(b, br[i].s, (size_t)br[i].n) || sb_put(b, "\n", 1)) return -1;
+    }
+    return 0;
+}
+
+static PyObject *py_bubble_finish(PyObject *self, PyObject *args) {
+    PyObject *ctg_o, *ext_o, *ref_o, *branches_o;
+    long long max_bubble, max_branches, offset;
+    if (!PyArg_ParseTuple(args, "OOOOLLL", &ctg_o, &ext_o, &ref_o, &branches_o,
+                          &max_bubble, &max_branches, &offset)) return NULL;
+    Py_ssize_t nctg, nref;
+    const char *ctg = ascii_data(ctg_o, &nctg), *ref = ascii_data(ref_o, &nref);
+    if (!ctg || !ref || !PyList_CheckExact(ext_o) || !PyList_CheckExact(branches_o)
+        || max_bubble <= 0 || max_branches <= 0) Py_RETURN_NONE;
+    Py_ssize_t nb = PyList_GET_SIZE(branches_o);
+    if (PyList_GET_SIZE(ext_o) != nb + 1) Py_RETURN_NONE;
+
+    sbuf out = {0};
+    long long n_bubbles = 0, n_empty = 0, n_long = 0;
+    Py_ssize_t cap = 0;
+    piece *br = NULL, *kept = NULL, *tmpb = NULL, *chunk = NULL;
+    len_idx *tmp = NULL;
+    Py_ssize_t *order = NULL;
+    int fail = 0; /* 1: give up (None), -1: memory */
+
+    for (Py_ssize_t i = 0; i < nb && !fail; i++) {
+        PyObject *lo = PyList_GET_ITEM(ext_o, i), *hi = PyList_GET_ITEM(ext_o, i + 1);
+        PyObject *bl = PyList_GET_ITEM(branches_o, i);
+        if (!PyLong_CheckExact(lo) || !PyLong_CheckExact(hi) || !PyList_CheckExact(bl)) { fail = 1; break; }
+        long long p_left = PyLong_AsLongLong(lo), p_right = PyLong_AsLongLong(hi);
+        if (PyErr_Occurred()) { PyErr_Clear(); fail = 1; break; }
+        /* consensus = ref[p_left:p_right] (Python slice semantics, both >= 0 here) */
+        if (p_left < 0 || p_right < 0) { fail = 1; break; }
+        Py_ssize_t a = (Py_ssize_t)(p_left < nref ? p_left : nref), z = (Py_ssize_t)(p_right < nref ? p_right : nref);
+        piece cons = {ref + a, z > a ? z - a : 0};
+        Py_ssize_t n = PyList_GET_SIZE(bl);
+        if (n > cap) {
+            cap = n * 2;
+            free(br); free(kept); free(tmpb); free(chunk); free(tmp); free(order);
+            br = malloc(sizeof *br * cap); kept = malloc(sizeof *kept * cap);
+            tmpb = malloc(sizeof *tmpb * cap); chunk = malloc(sizeof *chunk * cap);
+            tmp = malloc(sizeof *tmp * cap); order = malloc(sizeof *order * cap);
+            if (!br || !kept || !tmpb || !chunk || !tmp || !order) { fail = -1; break; }
+        }
+        for (Py_ssize_t k = 0; k < n; k++) {
+            br[k].s = ascii_data(PyList_GET_ITEM(bl, k), &br[k].n);
+            if (!br[k].s) { fail = 1; break; }
+        }
+        if (fail) break;
+
+        /* _postprocess_bubbles */
+        if (n == 0) { n_empty++; continue; }
+        stable_len_order(br, n, tmp, order);
+        piece median = br[order[n / 2]];
+        if (median.n == 0) { n_empty++; continue; }
+        Py_ssize_t nk = 0;
+        for (Py_ssize_t k = 0; k < n; k++) {
+            Py_ssize_t d = br[k].n - median.n;
+            if (d < 0) d = -d;
+            double incons = (double)d / (double)median.n;
+            if (incons < 0.5 && br[k].n > 0) kept[nk++] = br[k];
+        }
+        if (nk == 0) { n_empty++; continue; }
+        {
+            Py_ssize_t d = median.n - cons.n;
+            if (d < 0) d = -d;
+            if (d > median.n / 2) cons = median;  /* lengths >= 0: // is / */
+        }
+        if (nk > max_branches) {
+            Py_ssize_t left = nk / 2 - (Py_ssize_t)(max_branches / 2), right = left + (Py_ssize_t)max_branches;
+            stable_len_order(kept, nk, tmp, order);
+            for (Py_ssize_t k = left; k < right; k++) tmpb[k - left] = kept[order[k]];
+            nk = right - left;
+            memcpy(kept, tmpb, sizeof *kept * nk);
+        }
+
+        /* _split_long_bubbles */
+        stable_len_order(kept, nk, tmp, order);
+        piece median2 = kept[order[nk / 2]];
+        Py_ssize_t num_chunks = median2.n / (Py_ssize_t)max_bubble;
+        long long pos = p_left + offset;  /* b.position += ctg_region.start */
+        if (num_chunks > 1) {
+            n_long++;
+            for (Py_ssize_t part = 0; part < num_chunks; part++) {
+                for (Py_ssize_t k = 0; k < nk; k++) {
+                    Py_ssize_t cl = kept[k].n / num_chunks, s = part * cl;
+                    Py_ssize_t e = part != num_chunks - 1 ? (part + 1) * cl : kept[k].n;
+                    chunk[k].s = kept[k].s + s;
+                    chunk[k].n = e > s ? e - s : 0;
+                }
+                if (sb_bubble(&out, ctg, nctg, pos, part, chunk[0], chunk, nk)) { fail = -1; break; }
+                n_bubbles++;
+            }
+        } else {
+            if (sb_bubble(&out, ctg, nctg, pos, 0, cons, kept, nk)) fail = -1;
+            n_bubbles++;
+        }
+    }
+    free(br); free(kept); free(tmpb); free(chunk); free(tmp); free(order);
+    if (fail) {
+        free(out.buf);
+        if (fail < 0) return PyErr_NoMemory();
+        Py_RETURN_NONE;
+    }
+    PyObject *text = PyUnicode_DecodeASCII(out.buf ? out.buf : "", (Py_ssize_t)out.len, NULL);
+    free(out.buf);
+    if (!text) return NULL;
+    return Py_BuildValue("(NLLL)", text, n_bubbles, n_empty, n_long);
+}
+
+/* ---------------------------------------------------------------------------- */
 
 static PyMethodDef methods[] = {
+    {"bubble_finish", py_bubble_finish, METH_VARARGS,
+     "bubbles: postprocess, split, shift and output of the _get_bubble_seqs bubbles, or None"},
     {"shift_gaps", py_shift_gaps, METH_VARARGS, "alignment.shift_gaps, or None"},
     {"parse_cigar", py_parse_cigar, METH_VARARGS, "SynchronizedSamReader._parse_cigar, or None"},
     {"bubble_profile", py_bubble_profile, METH_VARARGS, "bubbles._compute_profile counts, or None"},
