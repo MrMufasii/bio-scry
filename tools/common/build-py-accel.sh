@@ -4,7 +4,7 @@
 # Python loops) for both sides from the same source:
 #   Pyodide: pyodide-build (the Emscripten and CPython headers Pyodide was built with)
 #            -> $BUILD_ROOT/dist-web/<name>/<module>.cpython-314-wasm32-emscripten.so
-#   native:  cc -O3 with the headers of the given Python (the tool's reference venv)
+#   native:  cc -O3 -ffp-contract=off (no FMA: wasm has none, so floats match) with the headers of the given Python (the tool's reference venv)
 #            -> $BUILD_ROOT/native/<name>/<module>.cpython-3xx-darwin.so
 # The .py files of the source dir (except setup.py) are copied next to each .so.
 # See tools/common/PY-ACCEL.md.
@@ -30,7 +30,7 @@ if [ "$(uname)" = Darwin ]; then SHARED=(-shared -undefined dynamic_lookup); els
 for c in "$SRC"/*.c; do
     mod="$(basename "$c" .c)"
     say "native: $mod$SUF ($("$NATIVE_PY" -V))"
-    cc -O3 -Wall "${SHARED[@]}" -I"$INC" "$c" -o "$NOUT/$mod$SUF"
+    cc -O3 -ffp-contract=off -Wall "${SHARED[@]}" -I"$INC" "$c" -o "$NOUT/$mod$SUF"
 done
 cp "$SRC"/*.py "$NOUT/"; rm -f "$NOUT/setup.py"
 

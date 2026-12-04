@@ -54,6 +54,17 @@ Pythons the app already has. Done so far: Flye (`tools/flye/accel`), Bakta
   None) and random/odd inputs (N, IUPAC, lower case, start > stop). Run it natively
   *and* inside Pyodide (`pyodide-node.mjs ... -- check_equiv.py`).
 - Then a full run in Pyodide with and without the accel; compare every output file.
+- Native vs Pyodide: compiled float code in the *native* wheels may differ in the last
+  bit, because clang contracts `a*b+c` to fused multiply-add on arm64 by default
+  (`-ffp-contract=on`) and wasm has no FMA. PyPI's pyhmmer arm64 wheel gave Pfam
+  scores 1 float32 ulp off the browser's; rebuilt from the same sdist with
+  `CFLAGS=-ffp-contract=off` it matches bit for bit (`tools/bakta/build-native-pyhmmer.sh`).
+  Build native C accel modules with `-ffp-contract=off` too when they do float maths.
+  What flags cannot fix: libm. Apple's libm and musl (Pyodide) disagree by an ulp on
+  `sin`/`cos`/`exp`/`log`/`atan2` for a few % of inputs (numpy and `math` alike), so
+  anything drawn from trig (Bakta's circular plot) differs in the 7th digit. Compare
+  data outputs exactly (`tools/bakta/compare-outputs.py`, JSON value by value) and
+  treat plots separately.
 
 ## 4. Parallel work in helper Pythons
 
@@ -76,3 +87,4 @@ job needs files of the database, the helpers mount it themselves
 | Bakta Pfam on hypotheticals (8 helpers) | 9.6 s | 6.8 s |
 | Bakta AntiFam on CDSs / sORFs (8 helpers) | 3.3 s | 0.8 / 0.4 s |
 | Flye bubbles, slowest region (after c9b18c0 -> + bubble_finish) | 7.9 s | 2.6 s (native 1.6 s) |
+| pyhmmer built -O3 instead of -Oz (Pfam, one Python) | 9.35 s | 8.28 s |
