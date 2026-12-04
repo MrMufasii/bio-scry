@@ -579,13 +579,32 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 7. Variants: ✅ Snippy (bwa, samtools/bcftools, freebayes; identical to native).
    ✅ Long reads (Nanopore, PacBio): `tools/snippy/bin/snippy-long` runs minimap2 2.30,
    samtools sort, `bcftools mpileup -X ont-sup | pacbio-ccs | ont` + `bcftools call -m
-   --ploidy 1` (1.25) in 250 kb pieces, filters (depth, allele fraction, QUAL, and for
-   Nanopore indels in homopolymers of 4 or more) and `bcftools consensus`; it writes
-   Snippy's file names and `snps.tab` columns. `tools/snippy/test-long-node.sh`: native
-   and Node WebAssembly outputs identical. E. coli K-12 nanopore reads (ERR14686362, 26x)
-   against MG1655 with 297 planted differences: 294 found (substitutions 239/239, indels
-   55/58); 31 other calls, all also called against the unmodified reference. 8.6 s
-   native, 18.1 s Node. The PacBio settings have not been checked on PacBio reads.
+   --ploidy 1` (1.25) in 250 kb pieces, filters (depth, allele fraction, QUAL) and
+   `bcftools consensus`; it writes Snippy's file names and `snps.tab` columns.
+   Nanopore reads often show a run of one base shorter than it is, so in runs of 4 or
+   more identical bases insertions are kept and a deletion only when QUAL is 60 or more,
+   90 % of the counted reads and 75 % of all reads at the site show it; what is left out
+   is written to `snps.homopolymer.vcf` and counted in the log, the summary and on the
+   page (options: leave all out, keep all).
+   `tools/snippy/test-long-node.sh` (read sets: `tools/snippy/long/fetch-data.sh`): native
+   and Node WebAssembly outputs identical, except minimap2's `ms` tag in 1 of 49,456
+   alignments of the CLR reads. Reads of E. coli K-12 against MG1655 with 297 planted
+   differences (239 substitutions, 58 insertions and deletions), and against MG1655 with
+   167 planted homopolymer length changes (runs of 4 to 10); other calls are those not
+   planted, nearly all of them also called against the unmodified reference:
+
+   | Reads | Planted differences found | Other calls | Homopolymer changes found |
+   |---|---|---|---|
+   | Nanopore, MinION, older basecalling (ERR14686362, 26x) | 294/297 (substitutions 239/239, indels 55/58) | 34 | 47/167 |
+   | Nanopore R10.4.1, dorado sup v5 (SRR30993108, 30x) | 293/297 (236/239, 57/58; the 4 missed lie where this strain has no reads) | 22 | 157/167 |
+   | PacBio HiFi (SRR10971019, 50x) | 297/297 | 8 | 166/167 |
+   | PacBio CLR, RS II P5-C3 (SRR1284073, 26x aligned) | substitutions 218/239; insertions and deletions are not called | 1 | not called |
+
+   With the older nanopore reads the homopolymer rule lets 3 false deletions by on the
+   unmodified reference (5 on a 74x run of the same kind, ERR14686261), and only 89 of
+   the 167 planted homopolymer changes are among the calls before the filters (at 38
+   more sites a change of another length is called). Leaving all homopolymer indels
+   out, as before, found 0 of 167 with either nanopore set. 8.8 s native, 18.9 s Node (26x nanopore).
    ✅ Gene effects: with a GenBank reference (or FASTA + GFF3, or Bakta's GFF3)
    `web/js/lib/variant-effects.js` fills Snippy's FTYPE, STRAND, NT_POS, AA_POS, EFFECT
    (snpEff's effect names, HGVS `c.`/`p.`), LOCUS_TAG, GENE and PRODUCT, names the

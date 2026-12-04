@@ -365,7 +365,13 @@
         <label class="label" for="minqual">Minimum quality</label>
         <input id="minqual" type="number" min="1" max="10000" value="100">
         <div data-long-only hidden>
-          <label class="label" for="homopolymer">Leave out insertions and deletions in runs of one base this long or longer <small>(0 = keep them all)</small></label>
+          <label class="label" for="hpindels">Insertions and deletions in runs of one base <small>(where nanopore reads are often wrong)</small></label>
+          <select id="hpindels">
+            <option value="strong">Keep insertions, and deletions that nearly all reads show</option>
+            <option value="drop">Leave them all out</option>
+            <option value="keep">Keep them all</option>
+          </select>
+          <label class="label" for="homopolymer">A run is this many identical bases or more <small>(0 = no rule for runs: keep them all)</small></label>
           <input id="homopolymer" type="number" min="0" max="50" value="0">
         </div>
       </details>
