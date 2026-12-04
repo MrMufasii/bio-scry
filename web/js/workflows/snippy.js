@@ -1,20 +1,60 @@
-// Variant calling against a reference with Snippy 4.6.0.
+// Variant calling against a reference.
 //
-// Snippy (Perl) runs on the page in the WebAssembly Perl; the programs it starts
-// (bwa, samtools, freebayes, bcftools, vt, ... and its Perl helpers) run through
-// the page's shell (engine/shell.js) as further WebAssembly instances.
+//   Illumina reads   Snippy 4.6.0 (bwa mem + freebayes). Snippy (Perl) runs on the page
+//                    in the WebAssembly Perl; the programs it starts (bwa, samtools,
+//                    freebayes, bcftools, vt, ... and its Perl helpers) run through the
+//                    page's shell (engine/shell.js) as further WebAssembly instances.
+//   long reads       tools/snippy/bin/snippy-long (ours, Perl, run the same way):
+//                    minimap2, samtools sort, bcftools mpileup + call (haploid),
+//                    filters, bcftools consensus. It writes Snippy's file names and
+//                    Snippy's snps.tab columns, so everything after the run is shared.
+//
+// The reference is a FASTA file, a FASTA file with a GFF3 file of its genes, a GFF3
+// file that carries the sequence (Bakta's), or a GenBank file. Snippy itself takes
+// GenBank only together with snpEff (Java), which does not run here: a GenBank
+// reference is converted to FASTA on the page (same sequence names), the run is the
+// plain FASTA run, and the effect of each variant on the genes is worked out
+// afterwards in JavaScript (lib/variant-effects.js). Snippy's own files are left as
+// they are; the annotated ones are written next to them:
+//   snps.annotated.tab   snps.tab with FTYPE ... PRODUCT filled, and a column NEARBY
+//   snps.annotated.vcf   snps.vcf with snpEff's ANN field in INFO
+//   reference.fa, reference.gff3   the reference as used (from a GenBank file)
 import { run as runTool } from "../engine/tools.js";
+import { pairReads } from "./spades.js";
+import { guessPlatform } from "./refasm.js";
+import { isGzip, gunzip } from "../browser/formats.js";
+import { formatFasta } from "../browser/seqtools.js";
+import { annotationFromGenbank, annotationFromGff, annotateTab, annotateVcf, effectCounts, EFFECT_ORDER } from "../lib/variant-effects.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn)(\.gz)?$/i;
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
+const GENBANK_RE = /\.(gbk|gbff|gb|genbank)(\.gz)?$/i;
+const GFF_RE = /\.gff3?(\.gz)?$/i;
 const PERL_LIB = { url: "vendor/perl/perl-lib.zip", mount: "/opt/perl/lib/5.40.2" };
+const OUT = "/work/out";
 
-/** Reference (one FASTA) and reads (FASTQ; R1/R2 by name) from the dropped files. */
+/**
+ * Read types: the caller and its default filters. Long-read values are the ones
+ * tools/snippy/test-long-node.sh was run with (snippy-long's own defaults).
+ */
+export const READ_TYPES = {
+  illumina: { label: "Illumina", long: false, mincov: 10, minfrac: 0, minqual: 100, homopolymer: 0 },
+  ont: { label: "Nanopore", long: true, mincov: 5, minfrac: 0.6, minqual: 30, homopolymer: 4 },
+  hifi: { label: "PacBio HiFi", long: true, mincov: 5, minfrac: 0.8, minqual: 30, homopolymer: 0 },
+  clr: { label: "PacBio CLR", long: true, mincov: 5, minfrac: 0.6, minqual: 30, homopolymer: 0 },
+};
+const FILTER_FIELDS = ["mincov", "minfrac", "minqual", "homopolymer"];
+
+/** Reference (FASTA, GenBank, GFF3) and reads (FASTQ) among the given paths or names. */
 export function classifyInputs(paths) {
   const refs = paths.filter((p) => FASTA_RE.test(p));
   const reads = paths.filter((p) => FASTQ_RE.test(p)).sort();
-  return { ref: refs[0] || null, extraRefs: refs.slice(1), reads };
+  return {
+    ref: refs[0] || null, extraRefs: refs.slice(1), reads,
+    genbank: paths.find((p) => GENBANK_RE.test(p)) || null,
+    gff: paths.find((p) => GFF_RE.test(p)) || null,
+  };
 }
 
 const SCRIPTS = {
@@ -29,8 +69,10 @@ const SCRIPTS = {
   vcfuniq: "/opt/snippy/helpers/vcfuniq",
   vcffirstheader: "/opt/snippy/helpers/vcffirstheader",
   "fasta_generate_regions.py": "/opt/snippy/helpers/fasta_generate_regions.py",
-  // Snippy checks these exist; snpEff (Java) is needed only for GenBank
-  // references with genes, which the browser version does not take yet.
+  // long reads: our driver (tools/snippy/bin/snippy-long), packed with the helpers
+  "snippy-long": "/opt/snippy/helpers/snippy-long",
+  // Snippy checks these exist; snpEff (Java) is not run: gene effects are worked
+  // out on the page instead (lib/variant-effects.js).
   snpEff: "/opt/snippy/helpers/unavailable",
   java: "/opt/snippy/helpers/unavailable",
   parallel: "/opt/snippy/helpers/unavailable",
@@ -42,13 +84,15 @@ export const tools = {
     preload: [PERL_LIB, { url: "vendor/snippy/snippy.zip", mount: "/opt/snippy" },
       { url: "vendor/snippy/bioperl.zip", mount: "/opt/bioperl" }],
   },
+  minimap2: "vendor/refasm/minimap2",
 };
 for (const t of ["samtools", "bcftools", "bwa", "seqtk", "freebayes", "vt", "bgzip", "tabix"]) {
   tools[t] = "vendor/snippy/" + t;
 }
 for (const [name, path] of Object.entries(SCRIPTS)) tools[name] = { runner: "perl", path };
 
-// Snippy's log lines ("Running: bwa mem ...") to progress lanes.
+// Log lines to progress lanes: Snippy's ("Running: bwa mem ..."), snippy-long's
+// ("=== step: map") and this file's ("[effects] ...").
 const STAGES = [
   [/Running: (samtools faidx|bwa index|mkdir -p reference)/, "prepare"],
   [/Running: bwa mem/, "map"],
@@ -58,12 +102,198 @@ const STAGES = [
   [/Running: (snippy-vcf_to_tab|snippy-vcf_extract_subs)/, "annotate"],
   [/Running: bcftools (convert|consensus)/, "consensus"],
   [/^\[\S+\] Done\./, "consensus"],
+  [/=== step: reference/, "prepare"],
+  [/=== step: map/, "map"],
+  [/=== step: call/, "call"],
+  [/=== step: filter/, "filter"],
+  [/=== step: consensus/, "consensus"],
+  [/^\[effects\]/, "effects"],
 ];
+
+// --- the form ---------------------------------------------------------------------------
+/** The filters of the chosen read type, in the fields the user has not changed. */
+function applyReadType(root) {
+  const type = READ_TYPES[$("#readtype", root).value] || READ_TYPES.illumina;
+  for (const id of FILTER_FIELDS) {
+    const el = $("#" + id, root);
+    if (el && !el.dataset.user) el.value = type[id];
+  }
+  for (const el of root.querySelectorAll("[data-long-only]")) el.hidden = !type.long;
+  const note = $("#readtype-note", root);
+  if (note) {
+    note.textContent = type.long
+      ? "Long reads: minimap2, then bcftools (haploid calls). " + ({
+        ont: "Insertions and deletions inside runs of one base are left out by default: they are the usual error of nanopore reads.",
+        hifi: "",
+        clr: "Substitutions only: insertions and deletions are not called from CLR reads.",
+      })[$("#readtype", root).value]
+      : "Short reads: Snippy (bwa mem, freebayes).";
+  }
+}
+
+function describeReference(root, names) {
+  const note = $("#ref-note", root);
+  if (!note) return;
+  const { ref, genbank, gff } = classifyInputs(names);
+  if (genbank) note.textContent = `Reference: ${genbank} (GenBank). The effect of each variant on its genes will be reported.`;
+  else if (ref && gff) note.textContent = `Reference: ${ref} with the genes of ${gff}. The effect of each variant on its genes will be reported.`;
+  else if (gff) note.textContent = `Reference: ${gff}, if it carries the sequence (##FASTA, as Bakta's does); otherwise add the FASTA file too.`;
+  else if (ref) note.textContent = `Reference: ${ref}. Add its GFF3 file, or use a GenBank file instead, to see which genes the variants change.`;
+  else note.textContent = names.length ? "Add the reference genome: GenBank (.gbk, .gbff), or FASTA with or without a GFF3 file." : "";
+}
+
+// --- the reference ----------------------------------------------------------------------
+const stemOf = (name) => name.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9._-]+/g, "_") || "reference";
+async function textOf(file) {
+  return (await isGzip(file) ? await gunzip(file) : file).text();
+}
+
+/**
+ * The reference to run with, from the files given.
+ * @returns {{ refFile: File, given: boolean, annotation: object|null, gffText: string|null, warning: string }}
+ *   refFile: the FASTA to map to (the user's own file when given is true); annotation:
+ *   the genes (lib/variant-effects.js) or null; gffText: the genes as GFF3 when they
+ *   came from a GenBank file
+ */
+export async function prepareReference(files) {
+  const byName = (n) => files.find((f) => f.name === n);
+  const { ref, genbank, gff } = classifyInputs(files.map((f) => f.name));
+  if (genbank) {
+    const annotation = annotationFromGenbank(await textOf(byName(genbank)));
+    const empty = [...annotation.sequences.values()].every((s) => !s.length);
+    if (!annotation.sequences.size || empty) {
+      throw new Error(`${genbank} has no sequence in it. Download the GenBank file with its sequence ("GenBank (full)" at NCBI), or use FASTA.`);
+    }
+    return { refFile: new File([annotation.fasta], stemOf(genbank) + ".ref.fa"), given: false, annotation, gffText: annotation.gff, warning: "" };
+  }
+  if (gff) {
+    const fastaText = ref ? await textOf(byName(ref)) : "";
+    const annotation = annotationFromGff(await textOf(byName(gff)), fastaText);
+    if (!annotation.sequences.size) {
+      throw new Error(`${gff} has no sequence in it (no ##FASTA part): add the reference genome as a FASTA file as well.`);
+    }
+    const known = annotation.features.filter((f) => annotation.sequences.has(f.chr)).length;
+    const warning = !annotation.features.length ? `${gff} has no genes that could be read.`
+      : !known ? `The sequence names in ${gff} do not match those of ${ref}: gene effects are not reported.` : "";
+    if (ref) return { refFile: byName(ref), given: true, annotation: known ? annotation : null, gffText: null, warning };
+    const fasta = [...annotation.sequences].map(([name, seq]) => formatFasta(name, seq, 80)).join("");
+    return { refFile: new File([fasta], stemOf(gff) + ".ref.fa"), given: false, annotation: known ? annotation : null, gffText: null, warning };
+  }
+  if (!ref) throw new Error("Add the reference genome: a GenBank file (.gbk, .gbff), or FASTA (.fasta, .fna, .fa) with or without a GFF3 file.");
+  return { refFile: byName(ref), given: true, annotation: null, gffText: null, warning: "" };
+}
+
+// --- results ----------------------------------------------------------------------------
+const pretty = (term) => term.replace(/_variant$/, "").replace(/_region$/, "").replace(/_/g, " ");
+const SHOWN = 1000;
+
+/** Rows of snps.annotated.tab (or snps.tab): one object per row. */
+function parseTab(text) {
+  const lines = text.split("\n").filter(Boolean);
+  const head = (lines.shift() || "").split("\t");
+  const col = (n) => head.indexOf(n);
+  const get = (c, n) => (col(n) >= 0 ? c[col(n)] || "" : "");
+  const ids = new Map();
+  return lines.map((line, order) => {
+    const c = line.split("\t");
+    const key = [get(c, "CHROM"), get(c, "POS"), get(c, "REF"), get(c, "ALT")].join("\t");
+    if (!ids.has(key)) ids.set(key, ids.size);
+    const [terms = "", ...change] = get(c, "EFFECT").split(" ");
+    return {
+      order, variant: ids.get(key), chrom: get(c, "CHROM"), pos: Number(get(c, "POS")), type: get(c, "TYPE"),
+      ref: get(c, "REF"), alt: get(c, "ALT"), evidence: get(c, "EVIDENCE"), ftype: get(c, "FTYPE"), strand: get(c, "STRAND"),
+      ntPos: get(c, "NT_POS"), aaPos: get(c, "AA_POS"), effects: terms ? terms.split("&") : [],
+      hgvsP: change.find((x) => x.startsWith("p.")) || "", hgvsC: change.find((x) => /^[cn]\./.test(x)) || "",
+      locusTag: get(c, "LOCUS_TAG"), gene: get(c, "GENE"), product: get(c, "PRODUCT"), nearby: get(c, "NEARBY"),
+    };
+  });
+}
+
+const COLUMNS = [
+  { id: "chrom", label: "Sequence", value: (r) => r.chrom },
+  { id: "pos", label: "Position", num: true, value: (r) => r.pos, text: (r) => r.pos.toLocaleString() },
+  { id: "type", label: "Type", value: (r) => r.type },
+  { id: "ref", label: "Ref", cls: "seq", value: (r) => r.ref, text: (r) => (r.ref.length > 30 ? r.ref.length + " bp" : r.ref), title: (r) => (r.ref.length > 30 ? r.ref : "") },
+  { id: "alt", label: "Alt", cls: "seq", value: (r) => r.alt, text: (r) => (r.alt.length > 30 ? r.alt.length + " bp" : r.alt), title: (r) => (r.alt.length > 30 ? r.alt : "") },
+  { id: "evidence", label: "Evidence", value: (r) => r.evidence, title: () => "Reads with the variant and with the reference" },
+  { id: "gene", label: "Gene", cls: "gene", annotated: true, value: (r) => r.gene || r.locusTag, title: (r) => r.locusTag },
+  { id: "effect", label: "Effect", annotated: true, cls: "effect",
+    value: (r) => (r.effects.length ? Math.min(...r.effects.map((e) => (EFFECT_ORDER.indexOf(e) + 1 || 99))) : 99),
+    text: (r) => r.effects.map(pretty).join(", "), title: (r) => r.effects.join("&") },
+  { id: "change", label: "Change", annotated: true, cls: "change", value: (r) => r.hgvsP || r.hgvsC,
+    title: (r) => [r.hgvsC, r.hgvsP, r.ntPos && `base ${r.ntPos}`, r.aaPos && `amino acid ${r.aaPos}`].filter(Boolean).join("  ") },
+  { id: "product", label: "Product", annotated: true, cls: "product", value: (r) => r.product || r.nearby,
+    title: (r) => (r.ftype && r.ftype !== "intergenic" ? `${r.ftype}, ${r.strand === "-" ? "minus" : "plus"} strand` : "") },
+];
+
+function drawTable(root) {
+  const st = root.varState;
+  const table = $("#variant-table", root);
+  const cols = COLUMNS.filter((c) => !c.annotated || st.annotated);
+  const q = st.query.toLowerCase();
+  let rows = st.rows.filter((r) => (!st.effect || r.effects.includes(st.effect)) &&
+    (!q || [r.chrom, r.gene, r.locusTag, r.product, r.nearby, r.effects.join(" "), r.hgvsP, r.hgvsC, r.type].some((x) => x.toLowerCase().includes(q))));
+  if (st.sort.by) {
+    const c = COLUMNS.find((x) => x.id === st.sort.by);
+    rows = [...rows].sort((a, b) => {
+      const x = c.value(a), y = c.value(b);
+      const d = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+      return (d || a.order - b.order) * st.sort.dir;
+    });
+  }
+  table.replaceChildren();
+  const hr = table.createTHead().insertRow();
+  for (const c of cols) {
+    const th = document.createElement("th");
+    th.textContent = c.label;
+    if (c.num) th.className = "num";
+    th.tabIndex = 0;
+    th.title = "Sort by " + c.label.toLowerCase();
+    if (st.sort.by === c.id) th.setAttribute("aria-sort", st.sort.dir > 0 ? "ascending" : "descending");
+    const sort = () => {
+      st.sort = st.sort.by !== c.id ? { by: c.id, dir: 1 } : st.sort.dir > 0 ? { by: c.id, dir: -1 } : { by: null, dir: 1 };
+      drawTable(root);
+    };
+    th.addEventListener("click", sort);
+    th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
+    hr.append(th);
+  }
+  const tb = table.createTBody();
+  for (const r of rows.slice(0, SHOWN)) {
+    const tr = tb.insertRow();
+    for (const c of cols) {
+      const td = tr.insertCell();
+      td.textContent = c.text ? c.text(r) : String(c.value(r) ?? "");
+      td.className = [c.num ? "num" : "", c.cls || ""].filter(Boolean).join(" ");
+      const title = c.title?.(r);
+      if (title) td.title = title;
+      if (c.id === "product" && !r.product && r.nearby) td.classList.add("hypo");
+      if (c.id === "effect" && r.effects.length) td.dataset.impact = st.impact(r);
+    }
+  }
+  if (!rows.length) {
+    const td = tb.insertRow().insertCell();
+    td.colSpan = cols.length;
+    td.className = "more";
+    td.textContent = st.rows.length ? "No variant matches the filter." : "No variants.";
+  } else if (rows.length > SHOWN) {
+    const td = tb.insertRow().insertCell();
+    td.colSpan = cols.length;
+    td.className = "more";
+    td.textContent = `…and ${(rows.length - SHOWN).toLocaleString()} more (all are in the downloads)`;
+  }
+  const count = $("#var-count", root);
+  if (count) count.textContent = rows.length === st.rows.length ? "" : `${rows.length.toLocaleString()} of ${st.rows.length.toLocaleString()} rows`;
+}
+
+const HIGH = new Set(["transcript_ablation", "frameshift_variant", "stop_gained", "stop_lost", "start_lost"]);
+const MODERATE = new Set(["missense_variant", "conservative_inframe_insertion", "conservative_inframe_deletion",
+  "disruptive_inframe_insertion", "disruptive_inframe_deletion"]);
 
 export const snippy = {
   id: "variants",
   name: "Variants vs reference",
-  sub: "Snippy",
+  sub: "Snippy · minimap2 + bcftools",
   template: "tpl-snippy",
   busyLabel: "Calling variants…",
   againLabel: "Call variants again",
@@ -72,11 +302,12 @@ export const snippy = {
   example: null,
   stages: [
     { id: "prepare", label: "index reference" },
-    { id: "map", label: "map reads (bwa)" },
-    { id: "call", label: "call variants (freebayes)" },
+    { id: "map", label: "map reads" },
+    { id: "call", label: "call variants" },
     { id: "filter", label: "filter + normalise" },
     { id: "annotate", label: "variant table" },
     { id: "consensus", label: "consensus" },
+    { id: "effects", label: "gene effects" },
   ],
   stageFromLine(line) {
     for (const [re, id] of STAGES) if (re.test(line)) return id;
@@ -84,99 +315,189 @@ export const snippy = {
   },
   outputs: [
     { name: "snps.tab", label: "Variant table (TSV)", primary: true },
+    { name: "snps.annotated.tab", label: "Variant table with gene effects (TSV)" },
     { name: "snps.vcf", label: "Variants (VCF)" },
+    { name: "snps.annotated.vcf", label: "Variants with gene effects (VCF, ANN field)" },
     { name: "snps.consensus.fa", label: "Consensus genome (FASTA)" },
     { name: "snps.bam", label: "Alignments (BAM)" },
     { name: "snps.bam.bai", label: "BAM index" },
     { name: "snps.html", label: "Report (HTML)" },
     { name: "snps.aligned.fa", label: "Core alignment input (FASTA)" },
+    { name: "snps.raw.vcf", label: "Calls before the filters (VCF)" },
+    { name: "snps.txt", label: "Summary" },
+    { name: "reference.fa", label: "Reference as used (FASTA)" },
+    { name: "reference.gff3", label: "Genes of the reference (GFF3)" },
     { name: "snps.log", label: "Full log" },
   ],
-  // the reference the user gave, then the reads against it and the calls
-  browse: [{ input: FASTA_RE }, { name: "snps.bam" }, { name: "snps.bam.bai" }, { name: "snps.vcf" }],
+  // the reference (the user's FASTA, or the one made from GenBank), its genes, then
+  // the reads against it and the calls
+  browse: [{ name: "reference.fa" }, { input: FASTA_RE }, { name: "reference.gff3" }, { input: GFF_RE },
+    { name: "snps.bam" }, { name: "snps.bam.bai" }, { name: "snps.vcf" }],
+
+  setup(root) {
+    const type = $("#readtype", root);
+    type.addEventListener("change", () => { type.dataset.user = "1"; applyReadType(root); });
+    for (const id of FILTER_FIELDS) $("#" + id, root)?.addEventListener("input", (e) => { e.currentTarget.dataset.user = "1"; });
+    applyReadType(root);
+  },
+
+  /** The read type from the reads (what the user chose stays), and what the reference is. */
+  async onFiles(files, root) {
+    root.varFiles = files;
+    const names = files.map((f) => f.name);
+    describeReference(root, names);
+    const { reads } = classifyInputs(names);
+    const type = $("#readtype", root);
+    if (reads.length && !type.dataset.user) {
+      let guess = "illumina";
+      if (!pairReads(reads).pairs.length) {
+        const g = await guessPlatform(files.find((f) => f.name === reads[0]));
+        if (root.varFiles !== files) return; // the files changed meanwhile
+        guess = g === "ont-r10" ? "ont" : g;
+      }
+      type.value = READ_TYPES[guess] ? guess : "illumina";
+    }
+    applyReadType(root);
+  },
 
   buildEnv() {
     return { PERL5LIB: "/opt/bioperl/lib", TMPDIR: "/tmp", HOME: "/work" };
   },
 
-  /** Snippy's arguments: one reference FASTA, one or two FASTQ files. */
-  buildArgs(values, inputPaths) {
-    const { ref, reads } = classifyInputs(inputPaths);
-    if (!ref) throw new Error("Add the reference genome as a FASTA file (.fasta, .fna, .fa).");
+  /**
+   * The program and its arguments: Snippy for Illumina reads, snippy-long otherwise.
+   * @param {object} values  the form: threads, readtype, mincov, minfrac, minqual, homopolymer
+   * @param {string} ref     path of the reference FASTA
+   * @param {string[]} reads paths of the read files
+   */
+  plan(values, ref, reads) {
     if (!reads.length) throw new Error("Add the reads as FASTQ files (.fastq or .fq, gzipped or not).");
-    const args = ["--cpus", String(values.threads), "--outdir", "/work/out", "--prefix", "snps", "--ref", ref];
+    const type = READ_TYPES[values.readtype] ? values.readtype : "illumina";
+    const num = (v) => (v === "" || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+    const threads = String(Math.max(1, Number(values.threads) || 1));
+    if (READ_TYPES[type].long) {
+      const args = ["--ref", ref, "--outdir", OUT, "--prefix", "snps", "--platform", type, "--cpus", threads];
+      for (const r of reads) args.push("--reads", r);
+      if (num(values.mincov) != null) args.push("--mincov", String(Math.round(num(values.mincov))));
+      if (num(values.minfrac) > 0) args.push("--minfrac", String(num(values.minfrac)));
+      if (num(values.minqual) != null) args.push("--minqual", String(num(values.minqual)));
+      if (num(values.homopolymer) != null) args.push("--homopolymer", String(Math.round(num(values.homopolymer))));
+      return { tool: "snippy-long", args, type };
+    }
+    const args = ["--cpus", threads, "--outdir", OUT, "--prefix", "snps", "--ref", ref];
     if (reads.length >= 2) args.push("--R1", reads[0], "--R2", reads[1]);
     else args.push("--se", reads[0]);
     if (values.mincov) args.push("--mincov", String(values.mincov));
-    if (values.minfrac) args.push("--minfrac", String(values.minfrac));
+    if (Number(values.minfrac)) args.push("--minfrac", String(values.minfrac));
     if (values.minqual) args.push("--minqual", String(values.minqual));
-    return args;
+    return { tool: "snippy", args, type };
   },
 
-  /** Runs Snippy on the page; returns its output files. */
-  async runOnPage({ files, inputPaths, values, onLine, env }) {
-    const args = this.buildArgs(values, inputPaths);
-    const res = await runTool("snippy", args, null, { files: [], dirs: ["/work"] }, files, onLine, env,
+  /** Runs the caller on the page, then adds the gene effects; returns the output files. */
+  async runOnPage({ files, values, onLine, env }) {
+    const names = files.map((f) => f.name);
+    const { reads } = classifyInputs(names);
+    const reference = await prepareReference(files);
+    if (reference.warning) onLine("[effects] " + reference.warning);
+    const input = (n) => "/input/" + n;
+    const plan = this.plan(values, input(reference.refFile.name), reads.map(input));
+    const inputs = [...files.filter((f) => reads.includes(f.name)), reference.refFile];
+    const res = await runTool(plan.tool, plan.args, null, { files: [], dirs: ["/work"] }, inputs, onLine, env,
       { cwd: "/work", liveStdout: true });
     const outputs = {};
     for (const [path, data] of res.changed) {
-      if (path.startsWith("/work/out/") && !path.slice(10).includes("/")) {
-        outputs[path.slice(10)] = new Blob([data]);
+      if (!path.startsWith(OUT + "/") || !data) continue;
+      const name = path.slice(OUT.length + 1);
+      if (name.includes("/") || name === "ref.fa" || name === "ref.fa.fai") continue;
+      outputs[name] = new Blob([data]);
+    }
+    if (!reference.given) outputs["reference.fa"] = reference.refFile;
+    if (reference.gffText) outputs["reference.gff3"] = new Blob([reference.gffText]);
+    if (res.code === 0 && reference.annotation && outputs["snps.tab"]) {
+      try {
+        onLine(`[effects] Working out what the variants do to the ${reference.annotation.features.length.toLocaleString()} genes of the reference`);
+        const { text, rows } = annotateTab(await outputs["snps.tab"].text(), reference.annotation);
+        outputs["snps.annotated.tab"] = new Blob([text]);
+        if (outputs["snps.vcf"]) outputs["snps.annotated.vcf"] = new Blob([annotateVcf(await outputs["snps.vcf"].text(), reference.annotation)]);
+        onLine("[effects] " + (effectCounts(rows).map(([e, n]) => `${n} ${pretty(e)}`).join(", ") || "no variants"));
+      } catch (err) {
+        onLine("[effects] Gene effects could not be worked out: " + String((err && err.message) || err));
       }
     }
     return { code: res.code, outputs };
   },
 
-  /** Variant counts and table. */
+  /** Variant counts, counts by effect, and the table (sortable, filterable). */
   async renderResults(root, outputs, ok) {
     const verdict = $("#verdict", root);
+    const filters = $("#var-filters", root);
+    const effectStats = $("#effect-stats", root);
+    effectStats.replaceChildren();
+    $("#effect-head", root).hidden = true;
     if (!ok || !outputs["snps.tab"]) {
       verdict.textContent = "No variants were produced. Check the log for details.";
       verdict.className = "verdict partial";
       $("#stats", root).replaceChildren();
       $("#variant-table", root).replaceChildren();
+      filters.hidden = true;
       return;
     }
-    const rows = (await outputs["snps.tab"].text()).split("\n").filter(Boolean).map((l) => l.split("\t"));
-    const head = rows.shift();
-    const col = (n) => head.indexOf(n);
+    const annotated = !!outputs["snps.annotated.tab"];
+    const rows = parseTab(await (outputs["snps.annotated.tab"] || outputs["snps.tab"]).text());
+    const variants = new Map(); // one entry per variant (a variant in two genes has two rows)
+    for (const r of rows) if (!variants.has(r.variant)) variants.set(r.variant, r);
+    const n = variants.size;
     const counts = {};
-    for (const r of rows) counts[r[col("TYPE")]] = (counts[r[col("TYPE")]] || 0) + 1;
+    for (const r of variants.values()) counts[r.type] = (counts[r.type] || 0) + 1;
+    const byEffect = annotated ? effectCounts(rows) : [];
+    const worst = new Map(); // variant -> rank of its most severe effect
+    for (const r of rows) {
+      const rank = r.effects.some((e) => HIGH.has(e)) ? 0 : r.effects.some((e) => MODERATE.has(e)) ? 1 : 2;
+      worst.set(r.variant, Math.min(worst.get(r.variant) ?? 2, rank));
+    }
+    const changing = [...worst.values()].filter((x) => x < 2).length;
     verdict.className = "verdict";
-    verdict.textContent = rows.length
-      ? `${rows.length.toLocaleString()} variant${rows.length === 1 ? "" : "s"} against the reference.`
-      : "No variants: the reads match the reference.";
-    const stat = (label, v) => `<div><dt>${label}</dt><dd>${v}</dd></div>`;
+    verdict.textContent = !n ? "No variants: the reads match the reference."
+      : `${n.toLocaleString()} variant${n === 1 ? "" : "s"} against the reference` +
+        (annotated ? `; ${changing.toLocaleString()} change${changing === 1 ? "s" : ""} a protein.` : ".");
+    const stat = (label, v) => `<div><dt>${label}</dt><dd>${Number(v).toLocaleString()}</dd></div>`;
     $("#stats", root).innerHTML = [
-      stat("Variants", rows.length.toLocaleString()),
+      stat("Variants", n),
       stat("SNPs", counts.snp || 0),
       stat("MNPs", counts.mnp || 0),
       stat("Insertions", counts.ins || 0),
       stat("Deletions", counts.del || 0),
       stat("Complex", counts.complex || 0),
     ].join("");
-    const table = $("#variant-table", root);
-    const show = ["CHROM", "POS", "TYPE", "REF", "ALT", "EVIDENCE", "GENE", "PRODUCT"].filter((n) => col(n) >= 0);
-    table.innerHTML = `<thead><tr>${show.map((n) => `<th${n === "POS" ? ' class="num"' : ""}>${n[0] + n.slice(1).toLowerCase()}</th>`).join("")}</tr></thead>`;
-    const tbody = document.createElement("tbody");
-    const SHOWN = 1000;
-    for (const r of rows.slice(0, SHOWN)) {
-      const tr = document.createElement("tr");
-      for (const n of show) {
-        const td = document.createElement("td");
-        td.textContent = n === "POS" ? Number(r[col(n)]).toLocaleString() : r[col(n)] || "";
-        if (n === "POS") td.className = "num";
-        if (n === "REF" || n === "ALT") td.className = "seq";
-        tr.append(td);
+    if (byEffect.length) {
+      $("#effect-head", root).hidden = false;
+      for (const [e, c] of byEffect) {
+        const div = document.createElement("div");
+        const dt = document.createElement("dt");
+        const dd = document.createElement("dd");
+        dt.textContent = pretty(e)[0].toUpperCase() + pretty(e).slice(1);
+        dt.title = e;
+        dd.textContent = c.toLocaleString();
+        div.append(dt, dd);
+        effectStats.append(div);
       }
-      tbody.append(tr);
     }
-    if (rows.length > SHOWN) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td colspan="${show.length}" class="more"></td>`;
-      tr.firstChild.textContent = `…and ${(rows.length - SHOWN).toLocaleString()} more (all are in the downloads)`;
-      tbody.append(tr);
-    }
-    table.append(tbody);
+
+    const impact = (r) => (r.effects.some((e) => HIGH.has(e)) ? "high" : r.effects.some((e) => MODERATE.has(e)) ? "moderate" : "low");
+    root.varState = { rows, annotated, sort: { by: null, dir: 1 }, effect: "", query: "", impact };
+    const sel = $("#var-effect", root);
+    const search = $("#var-search", root);
+    filters.hidden = !n;
+    sel.hidden = !annotated;
+    const present = new Map();
+    for (const r of rows) for (const e of r.effects) present.set(e, (present.get(e) || 0) + 1);
+    sel.replaceChildren(new Option("All effects", ""), ...[...present.keys()]
+      .sort((a, b) => (EFFECT_ORDER.indexOf(a) + 1 || 99) - (EFFECT_ORDER.indexOf(b) + 1 || 99))
+      .map((e) => new Option(`${pretty(e)[0].toUpperCase()}${pretty(e).slice(1)} (${present.get(e).toLocaleString()})`, e)));
+    search.value = "";
+    search.placeholder = annotated ? "Filter by gene, product, change…" : "Filter by sequence or type…";
+    sel.onchange = () => { root.varState.effect = sel.value; drawTable(root); };
+    search.oninput = () => { root.varState.query = search.value.trim(); drawTable(root); };
+    drawTable(root);
   },
 };

@@ -125,21 +125,73 @@ function concat(parts) {
 const gffEscape = (s) => String(s).replace(/[%;=&,\t\n\r]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
 
 /**
- * A (multi-record) GenBank file as FASTA text and GFF3 text. igv.js reads
- * GenBank only as a single-sequence genome; Bakta's .gbff has one record per
- * contig, so it is converted here instead.
+ * A GenBank location as its parts in the order they are transcribed:
+ * "complement(join(10..20,30..40))" -> 30..40 then 10..20, both on the minus strand.
+ * Positions are 1-based and inclusive, as written. Parts on another record
+ * ("J00194.1:100..202") are left out.
+ * @returns {{ parts: { start: number, end: number, strand: "+" | "-" }[], partial5: boolean, partial3: boolean }}
  */
-export function genbankToFastaGff(text) {
-  const fasta = [];
-  const gff = ["##gff-version 3"];
+export function parseLocation(loc) {
+  const text = loc.replace(/\s+/g, "");
+  let i = 0;
+  let item = null;
+  const list = () => {
+    const out = [];
+    for (;;) {
+      out.push(...item());
+      if (text[i] === ",") { i++; continue; }
+      return out;
+    }
+  };
+  item = () => {
+    const op = /^(complement|join|order)\(/.exec(text.slice(i, i + 12));
+    if (op) {
+      i += op[0].length;
+      const inner = list();
+      if (text[i] === ")") i++;
+      if (op[1] !== "complement") return inner;
+      // first/last swap: what was open at the low end is now open at the end transcribed last
+      return inner.reverse().map((p) => ({ ...p, strand: p.strand === "+" ? "-" : "+", open5: p.open3, open3: p.open5 }));
+    }
+    const m = /^(?:([A-Za-z0-9_.]+):)?(<?)(\d+)(?:(?:\.\.|\^)(>?)(\d+))?/.exec(text.slice(i));
+    if (!m) { // something not understood: skip to the next separator
+      const from = i;
+      while (i < text.length && text[i] !== "," && text[i] !== ")") i++;
+      if (i === from) i++;
+      return [];
+    }
+    i += m[0].length;
+    if (m[1]) return [];
+    const a = Number(m[3]);
+    const b = Number(m[5] || m[3]);
+    return [{ start: Math.min(a, b), end: Math.max(a, b), strand: "+", open5: m[2] === "<", open3: m[4] === ">" }];
+  };
+  const parts = [];
+  while (i < text.length) {
+    parts.push(...list());
+    if (text[i] === ")" || text[i] === ",") i++;
+  }
+  return {
+    parts: parts.map(({ start, end, strand }) => ({ start, end, strand })),
+    partial5: parts.length > 0 && parts[0].open5,
+    partial3: parts.length > 0 && parts[parts.length - 1].open3,
+  };
+}
+
+/**
+ * The records of a (multi-record) GenBank flat file: name (from LOCUS), sequence,
+ * whether LOCUS says circular, and the features as written
+ * ({ type, loc, q: { qualifier: value } }; a qualifier without a value is "").
+ */
+export function parseGenbank(text) {
+  const records = [];
   const lines = text.split(/\r?\n/);
   let i = 0;
-  let auto = 0;
-  const used = new Set();
   while (i < lines.length) {
     const locus = /^LOCUS\s+(\S+)/.exec(lines[i]);
     if (!locus) { i++; continue; }
     let name = locus[1];
+    const circular = /\scircular\s/i.test(lines[i]);
     const feats = [];
     let section = null;
     const seq = [];
@@ -167,7 +219,9 @@ export function genbankToFastaGff(text) {
       if (body.startsWith("/") && !open) {
         const m = /^\/([^=]+)(?:=(.*))?$/.exec(body);
         qual = m[1];
-        feat.q[qual] = (m[2] ?? "").replace(/^"/, "");
+        // (a repeated qualifier: the last one stays, except /transl_except, kept together)
+        const before = qual === "transl_except" && feat.q[qual] ? feat.q[qual].replace(/"$/, "") + " " : "";
+        feat.q[qual] = before + (m[2] ?? "").replace(/^"/, "");
         open = (m[2] ?? "").startsWith('"') && ((m[2].match(/"/g) || []).length & 1) === 1;
       } else if (qual) {
         // Continuation of a qualifier. Translations join without spaces. So does a
@@ -182,14 +236,29 @@ export function genbankToFastaGff(text) {
       } else if (feat) feat.loc += body; // continuation of a location
     }
     i++;
-    const sequence = seq.join("");
+    for (const f of feats) for (const k of Object.keys(f.q)) f.q[k] = f.q[k].replace(/"$/, "");
+    records.push({ name, circular, sequence: seq.join(""), features: feats });
+  }
+  return records;
+}
+
+/**
+ * A (multi-record) GenBank file as FASTA text and GFF3 text. igv.js reads
+ * GenBank only as a single-sequence genome; Bakta's .gbff has one record per
+ * contig, so it is converted here instead.
+ */
+export function genbankToFastaGff(text) {
+  const fasta = [];
+  const gff = ["##gff-version 3"];
+  let auto = 0;
+  const used = new Set();
+  for (const { name, sequence, features: feats } of parseGenbank(text)) {
     fasta.push(">" + name + "\n");
     for (let p = 0; p < sequence.length; p += 80) fasta.push(sequence.slice(p, p + 80) + "\n");
     // A gene with the same locus tag as a CDS/RNA feature would draw twice.
-    const tagged = new Set(feats.filter((f) => f.type !== "gene" && f.q.locus_tag).map((f) => f.q.locus_tag.replace(/"$/, "")));
+    const tagged = new Set(feats.filter((f) => f.type !== "gene" && f.q.locus_tag).map((f) => f.q.locus_tag));
     for (const f of feats) {
       if (f.type === "source") continue;
-      for (const k of Object.keys(f.q)) f.q[k] = f.q[k].replace(/"$/, "");
       if (f.type === "gene" && tagged.has(f.q.locus_tag)) continue;
       const strand = f.loc.includes("complement(") ? "-" : "+";
       const ranges = [...f.loc.matchAll(/<?(\d+)(?:\.\.>?(\d+))?/g)].map((m) => [Number(m[1]), Number(m[2] || m[1])]);
