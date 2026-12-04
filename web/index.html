@@ -783,7 +783,7 @@
     <section class="wf-head">
       <p class="eyebrow">Genome browser</p>
       <h2>Look at reads, variants and genes</h2>
-      <p class="lede">Open a reference with its alignments, variants and annotations, or an assembly graph. Files are read where they are, nothing is copied or uploaded; a missing FASTA or BAM index is made here. With a reference open, the tools above the browser work on the region it shows, a region you type or a gene you click: sequence and translation, primers, searches, ORFs, restriction sites, GC tracks and BLAST.</p>
+      <p class="lede">Open a reference with its alignments, variants and annotations, or an assembly graph. Files are read where they are, nothing is copied or uploaded; a BAM without an index gets one here. Drag to move, pinch or Ctrl + wheel to zoom, drag on the ruler to select a range, click a gene or a variant for its details. The tools work on the region in view, a range you select or a gene you click: sequence and translation, primers, searches, ORFs, restriction sites, GC tracks, BLAST and bookmarks.</p>
     </section>
 
     <div class="panel inputs gb-inputs">
@@ -792,7 +792,7 @@
         <label class="drop" id="gb-drop">
           <input type="file" id="gb-files" multiple>
           <span class="drop-icon" aria-hidden="true">⇣</span>
-          <span class="drop-text"><strong>Drop a reference and its tracks</strong> or click to choose<br><small>FASTA · GenBank (.gbff) · GFF3 · BAM/CRAM (+ index) · VCF · BED · GFA assembly graph</small></span>
+          <span class="drop-text"><strong>Drop a reference and its tracks</strong> or click to choose<br><small>FASTA · GenBank (.gbff) · GFF3 · BAM · VCF · BED · wig / bedGraph · GFA assembly graph</small></span>
         </label>
         <div class="picked" id="gb-loaded" hidden></div>
       </div>
@@ -811,6 +811,9 @@
         </div>
         <canvas class="gb-graph" id="gb-graph" aria-label="Assembly graph"></canvas>
         <p class="gb-graph-info" id="gb-graph-info"></p>
+      </section>
+      <section class="panel gb-view-panel">
+        <div id="gb-view"></div>
       </section>
       <section class="panel gb-tools" id="gb-tools" hidden>
         <div class="gbt-bar">
@@ -1017,9 +1020,6 @@
         </div>
 
         <p class="gbt-status hint" id="gbt-status" role="status" aria-live="polite"></p>
-      </section>
-      <section class="panel gb-igv-panel">
-        <div id="gb-igv" class="gb-igv"></div>
       </section>
     </div>
   </template>

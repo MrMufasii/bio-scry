@@ -34,7 +34,7 @@ over directly to WebAssembly.
 | **Assembly quality**: CheckM 1.2.10 (Prodigal 2.6.3, HMMER, pplacer), QUAST's metrics ported to JavaScript | ✅ runs in the web app | compared with native by `tools/checkm/test-node.sh` | planned |
 | **AMR and virulence**: AMRFinderPlus 4.2.7 with StxTyper, ABRicate 1.4.0 (CARD, ResFinder, PlasmidFinder, VFDB, ecoli_vf) | ✅ runs in the web app | compared with native by `tools/amr/test-node.sh` | planned |
 | **Plasmids**: MOB-suite 3.1.9 (mob_recon, mob_typer), Mash 2.3 | ✅ runs in the web app | compared with native by `tools/mobsuite/test-node.sh` | planned |
-| **Genome browser**: igv.js 3.8.10 with Primer3 2.6.1, in-silico PCR, motif and feature search, ORFs, restriction sites (REBASE), GC tracks, BLAST | ✅ in the web app | ✅ Primer3: 71 cases identical to native (`tools/primer3/test-node.sh`) | n/a |
+| **Genome browser**: the app's own canvas browser (BAM, VCF, GFF3/GenBank, BED, wig read in JavaScript) with Primer3 2.6.1, in-silico PCR, motif and feature search, ORFs, restriction sites (REBASE), GC tracks, BLAST | ✅ in the web app | ✅ Primer3: 71 cases identical to native (`tools/primer3/test-node.sh`) | n/a |
 | Kleborate, dnaapler, IQ-TREE, Gubbins, Panaroo | planned | | |
 
 **Speed** (E. coli K-12, 8 threads, M-series Mac; browser = a normal Chrome tab, after the
@@ -438,7 +438,16 @@ not kept. A running step has a Stop button; stopping it also stops its pipeline.
 
 ### Genome browser tools
 
-A toolbar over the igv.js view works on the region shown, a typed region or a clicked
+The browser is written for this app (`web/js/browser/view`, drawing on canvas; file
+readers in `web/js/browser/data`): drag to pan, pinch or Ctrl + wheel to zoom at the
+pointer, drag on the ruler to select a range, click a gene, variant or read for its
+details, type a position or a gene name to go there. It shows the sequence and its
+six-frame translation, features packed by strand, coverage with per-base allele counts,
+reads with their mismatches and indels, variants and signal tracks, in the light and
+dark themes, and saves the view as SVG or PNG. A BAM is read by byte range through its
+index (built here in one pass when missing), so its size does not matter.
+
+A toolbar works on the region shown, a selected range or a clicked
 gene: sequence and translation (table 11), primer design and in-silico PCR, feature / DNA
 / protein motif search, ORFs, restriction maps and digests, GC content and skew tracks,
 BLAST against the reference, bookmarks, SVG/PNG export. Results are tables that navigate,
@@ -571,8 +580,8 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
 8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.
-9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). ✅ igv.js genome
-   browser with its tool panel (primer design, in-silico PCR, search, ORFs, restriction
+9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). ✅ genome
+   browser (own canvas renderer and file readers) with its tool panel (primer design, in-silico PCR, search, ORFs, restriction
    sites, GC tracks, BLAST) and an assembly-graph view. Next: Open Vector Editor,
    combined report.
 10. Universal native builds (Cosmopolitan) and website hand-off to them.
@@ -596,7 +605,7 @@ In short:
   Porechop_ABI, Pyrodigal, tRNAscan-SE, ARAGORN, DIAMOND, CheckM, pplacer, Prodigal, BWA,
   samclip, any2fasta, SNP-sites, snp-dists, GSL, ETE 3.
 - **MIT**: minimap2, SAMtools, BCFtools (MIT or GPL), Raven, Racon, spoa, RagTag, pypolca,
-  fastp, chopper, PyHMMER, freebayes, vcflib, vt, seqtk, igv.js, mimalloc, libdeflate,
+  fastp, chopper, PyHMMER, freebayes, vcflib, vt, seqtk, mimalloc, libdeflate,
   SIMDe, Cap'n Proto. HTSlib is MIT and BSD-3-Clause.
 - **BSD-3-Clause**: Flye, HMMER, Infernal and Easel, Mash, ISA-L, NumPy, pandas, DendroPy.
   **Apache-2.0**: MOB-suite, Highway (or BSD-3). **Zlib**: zlib, zlib-ng. Zstandard is

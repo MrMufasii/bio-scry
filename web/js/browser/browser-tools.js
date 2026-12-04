@@ -5,7 +5,7 @@
 // The sequence work is in plain modules (seqtools.js, enzymes.js, primers.js);
 // scans of a whole genome run in a worker (seq-worker.js); Primer3 and BLAST+ are
 // the WebAssembly builds, run through engine/tools.js. This file is the DOM side:
-// it reads the forms of tpl-browser, shows tables, and adds tracks to igv.js.
+// it reads the forms of tpl-browser, shows tables, and adds tracks to the genome view.
 import {
   parseFasta, formatFasta, formatRegion, parseRegion, revcomp, translate, sixFrames, proteinMass, composition,
   checkDnaPattern, proteinPatternToRegExp, parseGff3, searchFeatures, featureLabel, cleanSequence, looksLikeProtein,
@@ -238,15 +238,10 @@ async function scan(op, args) {
 
 // --- the region the tools work on ----------------------------------------------------------
 
-/** What igv.js shows: { chr, start, end } (0-based), or null in the whole-genome view. */
+/** What the browser shows: { chr, start, end } (0-based), or null before a reference is drawn. */
 function currentView() {
-  const b = T.getBrowser();
-  const rf = b?.referenceFrameList?.[0];
-  if (!rf || !rf.chr || rf.chr === "all") return null;
-  const start = Math.max(0, Math.floor(rf.start));
-  const end = Math.ceil(rf.end ?? (rf.start + (rf.bpPerPixel || 1) * (b.calculateViewportWidth?.(1) || 800)));
-  if (!(end > start)) return null;
-  return { chr: rf.chr, start, end };
+  const loc = T.getBrowser()?.locus?.();
+  return loc && loc.end > loc.start ? loc : null;
 }
 
 /**
@@ -322,7 +317,8 @@ async function goTo(r, select = true) {
     $("#gbt-region").value = formatRegion(r) + (r.strand === "+" || r.strand === "-" ? ` (${r.strand})` : "");
   }
   try {
-    await b.search(`${r.chr}:${Math.max(1, r.start + 1 - pad)}-${end}`);
+    b.goTo({ chr: r.chr, start: Math.max(0, r.start - pad), end });
+    if (select) b.select({ chr: r.chr, start: r.start, end: r.end });
   } catch (e) {
     console.warn(e);
   }
@@ -342,7 +338,7 @@ async function setTrack(name, config) {
   try { b.removeTrackByName?.(name); } catch (e) { console.warn(e); }
   if (config) {
     try {
-      await b.loadTrack({ name, ...config });
+      b.addTrack({ name, ...config });
     } catch (e) {
       console.warn(e);
       T.trackError = `The results are listed, but the track could not be drawn (${e.message || e}).`;
@@ -351,14 +347,13 @@ async function setTrack(name, config) {
   if (T.tab === "tracks") renderTracks();
 }
 
-/** Features { chr, start, end, name, strand, blocks? } as an igv.js annotation track. */
+/** Features { chr, start, end, name, strand, blocks? } as a feature track of the genome view. */
 function featureTrack(name, features, color) {
   const list = features.slice(0, TRACK_LIMIT).map((f) => {
     const o = { chr: f.chr, start: f.start, end: f.end, name: f.name || "", strand: f.strand === "-" ? "-" : f.strand === "+" ? "+" : "." };
     if (f.blocks) o.exons = [...f.blocks].sort((x, y) => x.start - y.start).map((x) => ({ start: x.start, end: x.end }));
     return o;
   }).sort((a, b) => (a.chr < b.chr ? -1 : a.chr > b.chr ? 1 : a.start - b.start));
-  // (igv.js indexes feature names for its search box: not worth it for thousands of motif hits)
   return setTrack(name, { type: "annotation", features: list, displayMode: "EXPANDED", color, visibilityWindow: -1, searchable: list.length <= 2000 });
 }
 
@@ -805,9 +800,8 @@ async function gcTracks() {
   const names = { gc: `GC content % (${label})`, skew: `GC skew (${label})`, cum: `Cumulative GC skew (${label})` };
   // one of each kind at a time: drop tracks made with other window sizes
   const b = T.getBrowser();
-  for (const tv of [...(b?.trackViews || [])]) {
-    const n = tv.track?.name || "";
-    if (/^(GC content %|GC skew|Cumulative GC skew) \(/.test(n)) { try { b.removeTrack(tv.track); } catch (e) { console.warn(e); } }
+  for (const t of [...(b?.tracks || [])]) {
+    if (/^(GC content %|GC skew|Cumulative GC skew) \(/.test(t.name || "")) { try { b.removeTrack(t); } catch (e) { console.warn(e); } }
   }
   if (want.gc) await setTrack(names.gc, { type: "wig", features: feats.gc, color: COLORS.gc, height: 60, autoscale: true });
   if (want.skew) await setTrack(names.skew, { type: "wig", features: feats.skew, color: COLORS.skew, altColor: COLORS.enzymes, height: 60, autoscale: true });
@@ -947,19 +941,18 @@ function renderMarks() {
     downloads([{ name: "bookmarks.bed", label: "Bookmarks", make: () => toBed(T.marks, "bookmarks") }]));
 }
 
-const FIXED_TRACKS = new Set(["ideogram", "ruler", "sequence"]);
 function renderTracks() {
   const b = T.getBrowser();
-  const views = (b?.trackViews || []).filter((tv) => tv.track && !FIXED_TRACKS.has(tv.track.type) && tv.track.id !== "ruler" && tv.track.id !== "sequence");
-  if (!views.length) { out("#gbt-tracks-out", h("p.hint", { text: "No tracks yet. Drop BAM, VCF, GFF3 or BED files above, or use a tool: its results are added as a track." })); return; }
+  const tracks = b?.tracks || [];
+  if (!tracks.length) { out("#gbt-tracks-out", h("p.hint", { text: "No tracks yet. Drop BAM, VCF, GFF3 or BED files above, or use a tool: its results are added as a track." })); return; }
   const kind = { annotation: "features", wig: "signal", alignment: "alignments", variant: "variants" };
-  out("#gbt-tracks-out", table([{ label: "Track name" }, { label: "Kind" }, { label: "" }], views.map((tv) => {
+  out("#gbt-tracks-out", table([{ label: "Track name" }, { label: "Kind" }, { label: "" }], tracks.map((t) => {
     const input = h("input.gbt-track-name", { type: "text", "aria-label": "Track name" });
-    input.value = tv.track.name || "";
-    input.addEventListener("change", () => { try { tv.track.name = input.value.trim() || tv.track.name; } catch (e) { console.warn(e); } });
-    return [input, kind[tv.track.type] || tv.track.type || "",
-      h("button.link", { type: "button", onclick: () => { try { b.removeTrack(tv.track); } catch (e) { console.warn(e); } renderTracks(); } }, "Remove")];
-  }), "Drag a track's name in the browser to reorder it; its gear menu has colours, height and display options."));
+    input.value = t.name || "";
+    input.addEventListener("change", () => { try { t.name = input.value.trim() || t.name; } catch (e) { console.warn(e); } });
+    return [input, kind[t.type] || t.type || "",
+      h("button.link", { type: "button", onclick: () => { try { b.removeTrack(t); } catch (e) { console.warn(e); } renderTracks(); } }, "Remove")];
+  }), "Drag a track's name in the browser to reorder it; the ⋯ beside the name has its options."));
   // the name cell holds an input, not text
   for (const td of T.root.querySelectorAll("#gbt-tracks-out td:first-child")) td.classList.add("gbt-name-cell");
 }
@@ -981,7 +974,7 @@ const onClick = (id, label, fn) => $(id).addEventListener("click", () => act(lab
 export const browserTools = {
   /**
    * Wire the tool panel of a freshly built browser view.
-   * getBrowser: () => the igv.js browser or null; engine: { register, run } of engine/tools.js.
+   * getBrowser: () => the genome view (view/genome-view.js) or null; engine: { register, run } of engine/tools.js.
    */
   setup(root, getBrowser, engine) {
     T.root = root;
@@ -998,8 +991,8 @@ export const browserTools = {
     onClick("#gbt-go", "Going", async () => { const t = await getTarget(); if ($("#gbt-region").value.trim()) await goTo(t, false); });
     $("#gbt-use-view").addEventListener("click", () => { region.value = ""; T.selectedName = ""; updateResolved(); status(""); });
     onClick("#gbt-bookmark", "Adding a bookmark", () => addBookmark(""));
-    onClick("#gbt-svg", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.saveSVGtoFile) throw new Error("Nothing to save yet."); b.saveSVGtoFile("genome-browser.svg"); });
-    onClick("#gbt-png", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.savePNGtoFile) throw new Error("Nothing to save yet."); b.savePNGtoFile("genome-browser.png"); });
+    onClick("#gbt-svg", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.saveSvg) throw new Error("Nothing to save yet."); b.saveSvg("genome-browser.svg"); });
+    onClick("#gbt-png", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.savePng) throw new Error("Nothing to save yet."); await b.savePng("genome-browser.png"); });
 
     onClick("#gbt-seq-show", "Reading the sequence", showSequence);
     onClick("#gbt-seq-copy", "Copying", async () => { const s = await currentSequence(); await copyText(s.dna); return `Copied ${nf(s.dna.length)} bases (${s.title}).`; });
@@ -1051,18 +1044,14 @@ export const browserTools = {
     if (b && !T.hooked.has(b)) {
       T.hooked.add(b);
       try {
-        b.on("locuschange", () => updateResolved());
-        // a click on a feature makes it the region the tools work on (igv.js still shows its pop-up)
-        b.on("trackclick", (track, popup, location, clicked) => {
-          try {
-            const f = Array.isArray(clicked) ? clicked[0] : null;
-            if (f && typeof f.chr === "string" && Number.isFinite(f.start) && Number.isFinite(f.end) && f.end > f.start) {
-              T.selectedName = String(f.name || (typeof f.getAttributeValue === "function" && (f.getAttributeValue("gene") || f.getAttributeValue("locus_tag"))) || "");
-              $("#gbt-region").value = formatRegion({ chr: f.chr, start: f.start, end: f.end }) + (f.strand === "+" || f.strand === "-" ? ` (${f.strand})` : "");
-              updateResolved();
-            }
-          } catch (e) { console.warn(e); }
-          return undefined;
+        b.on("locus", () => updateResolved());
+        b.on("tracks", () => { if (T.tab === "tracks") renderTracks(); });
+        // a click on a feature, or a range dragged on the ruler, becomes the region the tools work on
+        b.on("select", (r) => {
+          if (!r) return;
+          T.selectedName = String(r.name || "");
+          $("#gbt-region").value = formatRegion({ chr: r.chr, start: r.start, end: r.end }) + (r.strand === "+" || r.strand === "-" ? ` (${r.strand})` : "");
+          updateResolved();
         });
       } catch (e) { console.warn(e); }
     }

@@ -1,19 +1,20 @@
-// Genome browser view: igv.js (vendored, web/vendor/igv) over local files.
+// Genome browser view: the app's own canvas browser (view/genome-view.js) over local files.
 //
-// Files stay where they are: igv.js reads File/Blob objects by byte range
-// (File.slice), so a BAM of a few hundred MB is never copied. What the page adds:
-// a FASTA index built in one streaming pass (formats.js faidx), a BAM/CRAM index
-// made with the WebAssembly samtools when one is missing, and multi-record
-// GenBank (Bakta's .gbff) turned into FASTA + GFF3. A GFA opens in the assembly
-// graph panel (gfa-graph.js). The tools for the region in view (sequence, primers,
+// Files stay where they are: a BAM is read by byte range through its index
+// (data/bam.js; a missing index is built here in one pass), so a file of a few
+// hundred MB is never copied. The reference, annotations and variants of a
+// bacterial genome are small and are read whole. Multi-record GenBank (Bakta's
+// .gbff) gives the sequence and its features. A GFA opens in the assembly graph
+// panel (gfa-graph.js). The tools for the region in view (sequence, primers,
 // search, ORFs, restriction sites, GC tracks, BLAST, bookmarks) are browser-tools.js.
-import { kindOf, findIndex, isGzip, gunzip, faidx, genbankToFastaGff } from "./formats.js";
+import { kindOf, findIndex, isGzip, gunzip, genbankToFastaGff } from "./formats.js";
 import { drawGraph } from "./gfa-graph.js";
 import { register as registerTool, run as runTool } from "../engine/tools.js";
 import { browserTools } from "./browser-tools.js";
+import { GenomeView } from "./view/genome-view.js";
+import { readReference, readFeatures, readVariants, readSignal, openAlignments } from "./view/sources.js";
 
 const $ = (sel, root) => root.querySelector(sel);
-const IGV_URL = new URL("../../vendor/igv/igv.esm.min.js", import.meta.url).href;
 
 const state = {
   el: null, // the view's DOM, kept while other workflows are shown
@@ -23,13 +24,10 @@ const state = {
   busy: Promise.resolve(),
 };
 
-let igvModule = null;
-const igv = () => (igvModule ||= import(IGV_URL).then((m) => m.default || m));
-
 export const genomeBrowser = {
   id: "browser",
   name: "Genome browser",
-  sub: "igv.js · assembly graph",
+  sub: "reads · variants · genes · assembly graph",
   template: "tpl-browser",
 
   /** Show the view in `main` (built once, then re-attached as it was). */
@@ -44,8 +42,8 @@ export const genomeBrowser = {
     main.replaceChildren(state.el);
   },
 
-  /** The igv.js browser, once a reference is loaded (for scripting: .search("dnaK")). */
-  get igv() { return state.browser; },
+  /** The genome view, once a reference is loaded (for scripting: .search("dnaK"), .goTo(region)). */
+  get view() { return state.browser; },
 
   /** The tool panel (browser-tools.js): .target(), .scan(op, args), .goTo(region), .bookmarks. */
   tools: browserTools,
@@ -71,12 +69,12 @@ function setup(root) {
 }
 
 async function reset() {
-  if (state.browser) (await igv()).removeBrowser(state.browser);
+  state.browser?.destroy();
   state.browser = null;
   state.genome = null;
   state.loaded = [];
   browserTools.reset();
-  $("#gb-igv", state.el).replaceChildren();
+  $("#gb-view", state.el).replaceChildren();
   $("#gb-graph-panel", state.el).hidden = true;
   $("#gb-stage", state.el).hidden = true;
   $("#gb-empty", state.el).hidden = false;
@@ -143,7 +141,7 @@ async function load(files) {
   }
   const refFile = sorted.fasta[0] || (!state.genome || sorted.genbank.length ? genbanks[0]?.fasta : null);
   if (refFile) {
-    await loadReference(refFile, sorted.fasta[0] ? null : genbanks[0].name, files);
+    await loadReference(refFile, sorted.fasta[0] ? null : genbanks[0].name);
     for (const extra of sorted.fasta.slice(1)) {
       state.loaded.push({ name: extra.name, kind: "fasta", note: "not loaded: one reference at a time", error: true });
     }
@@ -165,120 +163,77 @@ async function load(files) {
   }
   showLoaded();
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
-  status(state.genome ? `Loaded in ${secs} s. In the browser's search box, type a contig, a position (contig_1:1000-2000) or a gene name.` : "");
+  status(state.genome ? `Loaded in ${secs} s.` : "");
 }
 
 const maybeGunzip = async (f) => (await isGzip(f) ? gunzip(f) : f);
 
-async function loadReference(file, fromGenbank, all) {
-  status(`Indexing ${file.name}…`);
+async function loadReference(file, fromGenbank) {
+  status(`Reading ${file.name}…`);
   let fasta = await maybeGunzip(file);
   if (fasta !== file) fasta = fileOf(fasta, file.name.replace(/\.gz$/i, ""));
-  const given = findIndex(file, all, ["fai"]);
-  let index = given;
-  let idx = null;
-  if (!index) {
-    idx = await faidx(fasta);
-    if (idx.fai) index = new File([idx.fai], fasta.name + ".fai");
-  }
+  const ref = await readReference(fasta);
+  if (!ref.contigs.length) throw new Error(`${file.name} has no sequences in it.`);
   const name = fromGenbank || file.name;
-  const reference = { id: name, name, fastaURL: fasta };
-  if (index) reference.indexURL = index;
-  else reference.indexed = false; // uneven line lengths: igv.js reads the whole file (fine for bacteria)
-
-  const lib = await igv();
+  ref.name = name;
   $("#gb-stage", state.el).hidden = false;
   $("#gb-empty", state.el).hidden = true;
-  if (!state.browser) {
-    state.browser = await lib.createBrowser($("#gb-igv", state.el), {
-      reference,
-      loadDefaultGenomes: false,
-      showCircularViewButton: false,
-      showSVGButton: true,
-      tracks: [],
-    });
-  } else {
-    await state.browser.loadGenome(reference);
-  }
-  state.genome = { name, names: idx?.names || [] };
+  if (!state.browser) state.browser = new GenomeView($("#gb-view", state.el));
+  state.browser.setReference(ref);
+  state.genome = { name, names: ref.contigs.map((c) => c.name) };
   browserTools.setReference(fasta, name);
   state.loaded = state.loaded.filter((f) => f.kind === "gfa");
-  const n = idx?.names?.length;
+  const n = ref.contigs.length;
   state.loaded.push({ name, kind: "reference",
-    note: `reference${n ? `: ${n} sequence${n === 1 ? "" : "s"}, ${(idx.lengths.reduce((a, b) => a + b, 0) / 1e6).toFixed(2)} Mb` : ""}` +
-      (index ? "" : " (not indexable; read whole)") });
+    note: `reference: ${n} sequence${n === 1 ? "" : "s"}, ${(ref.contigs.reduce((a, c) => a + c.length, 0) / 1e6).toFixed(2)} Mb` });
 }
 
 async function addTrack(file, all, label) {
   const kind = kindOf(file.name);
   const name = label ? `${label} (features)` : file.name;
+  const view = state.browser;
+  const known = new Set(state.genome.names);
+  const count = (n, word) => `${n.toLocaleString("en-GB")} ${word}${n === 1 ? "" : "s"}`;
+  const elsewhere = (chrs) => {
+    const off = [...new Set(chrs)].filter((c) => !known.has(c));
+    return off.length ? `; ${off.length === 1 ? `"${off[0]}" is` : `${off.length} sequence names are`} not in the reference` : "";
+  };
   status(`Loading ${name}…`);
-  let config;
-  if (kind === "bam" || kind === "cram") {
-    let index = findIndex(file, all, [kind === "bam" ? "bai" : "crai", "tabix"]);
-    let note = "";
-    if (!index) {
-      status(`Indexing ${file.name} (samtools index)…`);
-      try {
-        index = await samtoolsIndex(file, kind);
-        note = ", index made here";
-      } catch (e) {
-        // A small BAM can still be shown by reading it whole (igv.js keeps every read in memory).
-        if (kind !== "bam" || file.size > SMALL_BAM) throw e;
-        console.warn(e);
-        note = ", read whole (no index)";
-      }
-    }
-    config = { type: "alignment", format: kind, name, url: file,
-      // keep memory and drawing in check on deep bacterial coverage
-      visibilityWindow: 30000, samplingDepth: 100 };
-    if (index) config.indexURL = index;
-    else config.indexed = false;
-    await state.browser.loadTrack(config);
-    state.loaded.push({ name: file.name, kind, note: `alignments${note}` });
+  if (kind === "cram") throw new Error("CRAM is not read here: convert it to BAM (samtools view -b)");
+  if (kind === "bam") {
+    const index = findIndex(file, all, ["bai"]);
+    const source = await openAlignments(file, index, (frac) => status(`Indexing ${file.name}… ${Math.round(frac * 100)} %`));
+    view.addTrack({ type: "alignments", name, source });
+    state.loaded.push({ name: file.name, kind, note: `alignments${index ? "" : ", index made here"}${elsewhere(source.refs.map((r) => r.name))}` });
     return;
   }
   if (kind === "vcf") {
-    const index = findIndex(file, all, ["tabix"]);
-    let url = file;
-    if (!index && /\.(gz|bgz)$/i.test(file.name)) url = await gunzip(file);
-    config = { type: "variant", format: "vcf", name, url, displayMode: "EXPANDED" };
-    if (index) config.indexURL = index;
-    else config.indexed = false;
-  } else if (kind === "gff" || kind === "bed") {
-    let url = file;
-    if (/\.gz$/i.test(file.name)) url = await gunzip(file);
-    const format = kind === "bed" ? "bed" : (/\.gtf/i.test(file.name) ? "gtf" : "gff3");
-    config = { type: "annotation", format, name, url, indexed: false, displayMode: "EXPANDED",
-      // find genes by name or locus tag from the search box
-      searchableFields: ["name", "gene", "locus_tag", "ID", "id", "Name"],
-      // Bakta's GFF3 carries the genome after ##FASTA: igv.js stops reading there
-      visibilityWindow: -1 };
-  } else if (kind === "wig") {
-    config = { type: "wig", name, url: file, format: /\.(bw|bigwig)$/i.test(file.name) ? "bigwig" : "wig" };
-  } else {
-    throw new Error("not a track format");
+    if (/\.bcf(\.gz)?$/i.test(file.name)) throw new Error("BCF is not read here: convert it to VCF (bcftools view)");
+    const vcf = await readVariants(file);
+    view.addTrack({ type: "variants", name, records: vcf.records });
+    state.loaded.push({ name: file.name, kind, note: count(vcf.records.length, "variant") + elsewhere(vcf.records.map((r) => r.chr)) });
+    return;
   }
-  await state.browser.loadTrack(config);
-  if (kind === "gff" && config.format === "gff3") browserTools.addAnnotation(config.url);
-  state.loaded.push({ name: label || file.name, kind, note: { vcf: "variants", gff: "features", bed: "intervals", wig: "signal" }[kind] });
-}
-
-const SMALL_BAM = 64 << 20;
-let samtoolsReady = false;
-/** A .bai/.crai for an alignment file, made with the WebAssembly samtools (tools/snippy). */
-async function samtoolsIndex(file, kind) {
-  if (!samtoolsReady) { registerTool("samtools", "vendor/snippy/samtools"); samtoolsReady = true; }
-  const ext = kind === "bam" ? ".bai" : ".crai";
-  const out = "/work/" + file.name + ext;
-  const lines = [];
-  const res = await runTool("samtools", ["index", "/input/" + file.name, out], null,
-    { files: [], dirs: ["/work"] }, [file], (l) => lines.push(l), {}, { cwd: "/work" })
-    .catch((e) => { throw new Error(`no index, and samtools index could not run (${e.message}); add the ${ext} file`); });
-  const made = res.changed.find(([p]) => p === out);
-  if (res.code !== 0 || !made) {
-    throw new Error(`samtools index failed${lines.length ? ": " + lines.slice(-2).join(" ") : ""}` +
-      (kind === "bam" ? " (is the BAM sorted by position?)" : ""));
+  if (kind === "gff" || kind === "bed") {
+    if (kind === "bed" && /\.(bedgraph|bdg)(\.gz)?$/i.test(file.name)) {
+      const points = await readSignal(file);
+      view.addTrack({ type: "signal", name, features: points });
+      state.loaded.push({ name: file.name, kind, note: "signal" + elsewhere(points.map((p) => p.chr)) });
+      return;
+    }
+    const plain = /\.gz$/i.test(file.name) ? await gunzip(file) : file;
+    const features = await readFeatures(plain, kind);
+    view.addTrack({ type: "features", name, features });
+    if (kind === "gff") browserTools.addAnnotation(plain);
+    state.loaded.push({ name: label || file.name, kind, note: count(features.length, kind === "bed" ? "interval" : "feature") + elsewhere(features.map((f) => f.chr)) });
+    return;
   }
-  return new File([made[1]], file.name + ext);
+  if (kind === "wig") {
+    if (/\.(bw|bigwig)$/i.test(file.name)) throw new Error("bigWig is not read here: use a .wig or .bedgraph file");
+    const points = await readSignal(file);
+    view.addTrack({ type: "signal", name, features: points });
+    state.loaded.push({ name: file.name, kind, note: "signal" + elsewhere(points.map((p) => p.chr)) });
+    return;
+  }
+  throw new Error("not a track format");
 }

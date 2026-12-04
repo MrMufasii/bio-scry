@@ -285,9 +285,6 @@ cp "$DIST/flye/tests/data/ecoli_500kb_reads.fastq.gz" "$VENDOR/examples/"
 
 du -sh "$VENDOR"/*
 
-# igv.js for the genome browser view (web/vendor/igv)
-"$REPO/tools/igv/fetch.sh"
-
 # Genome browser tools: Primer3 (primer3_core 2.6.1) for primer design (web/vendor/primer3)
 if [ -f "$BUILD_ROOT/dist-web/primer3/primer3_core.wasm" ]; then
     mkdir -p "$VENDOR/primer3"

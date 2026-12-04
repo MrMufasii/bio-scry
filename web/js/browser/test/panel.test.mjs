@@ -1,6 +1,6 @@
 // A run through the genome browser's tool panel (browser-tools.js) without a
 // browser: the forms of tpl-browser are read from web/index.html into a small
-// stand-in DOM, igv.js is a stub that records the tracks it is given, and the
+// stand-in DOM, view.js is a stub that records the tracks it is given, and the
 // tool runner starts the Node WebAssembly builds of Primer3 and BLAST+ from the
 // build cache (the same programs the page runs). Every tool is used once on
 // phage lambda with a two-gene annotation, as a user would: fill the form,
@@ -194,26 +194,29 @@ const engine = {
   },
 };
 
-// --- igv.js stand-in ----------------------------------------------------------------------------
-const igv = {
-  referenceFrameList: [{ chr: "NC_001416.1", start: 37000.4, end: 39000.2 }],
-  trackViews: [],
+// --- genome view stand-in -----------------------------------------------------------------------
+const view = {
+  at: { chr: "NC_001416.1", start: 37000.4, end: 39000.2 },
+  tracks: [],
   handlers: {},
   searches: [],
   saved: [],
   on(ev, fn) { this.handlers[ev] = fn; },
-  async search(l) { this.searches.push(l); const m = /^(.+):(\d+)-(\d+)$/.exec(l); this.referenceFrameList = [{ chr: m[1], start: Number(m[2]) - 1, end: Number(m[3]) }]; this.handlers.locuschange?.(); },
-  async loadTrack(c) {
+  locus() { return { chr: this.at.chr, start: Math.max(0, Math.floor(this.at.start)), end: Math.ceil(this.at.end) }; },
+  goTo(r) { this.searches.push(`${r.chr}:${r.start + 1}-${r.end}`); this.at = { chr: r.chr, start: r.start, end: r.end }; this.handlers.locus?.(); },
+  select() {},
+  addTrack(c) {
     assert.ok(c.name && c.type, "a track has a name and a type");
     for (const f of c.features || []) assert.ok(typeof f.chr === "string" && Number.isFinite(f.start) && f.end > f.start, "track features have chr, start < end");
     const track = { name: c.name, type: c.type, config: c };
-    this.trackViews.push({ track });
+    this.tracks.push(track);
+    return track;
   },
-  removeTrackByName(n) { this.trackViews = this.trackViews.filter((tv) => tv.track.name !== n); },
-  removeTrack(t) { this.trackViews = this.trackViews.filter((tv) => tv.track !== t); },
-  saveSVGtoFile(n) { this.saved.push(n); },
-  savePNGtoFile(n) { this.saved.push(n); },
-  track(n) { return this.trackViews.find((tv) => tv.track.name === n)?.track; },
+  removeTrackByName(n) { this.tracks = this.tracks.filter((t) => t.name !== n); },
+  removeTrack(t) { this.tracks = this.tracks.filter((x) => x !== t); },
+  saveSvg(n) { this.saved.push(n); },
+  async savePng(n) { this.saved.push(n); },
+  track(n) { return this.tracks.find((t) => t.name === n); },
 };
 
 // --- the panel ----------------------------------------------------------------------------------
@@ -231,7 +234,7 @@ const gff = ["##gff-version 3",
   "NC_001416.1\tt\tCDS\t38041\t38241\t.\t+\t0\tID=cds1;gene=cro;locus_tag=lambdap57;product=Cro repressor",
   "NC_001416.1\tt\tCDS\t37227\t37940\t.\t-\t0\tID=cds2;gene=cI;locus_tag=lambdap88;product=repressor protein CI", ""].join("\n");
 
-browserTools.setup(root, () => igv, engine);
+browserTools.setup(root, () => view, engine);
 browserTools.setReference(new File([lambdaText], "lambda.fasta"), "lambda.fasta");
 await browserTools.addAnnotation(new File([gff], "lambda.gff3"));
 assert.equal($("#gb-tools").hidden, false);
@@ -288,8 +291,8 @@ await step("region box: view, typed region, gene name, errors", async () => {
   const t = await browserTools.target();
   assert.deepEqual([t.start, t.end, t.strand, t.label], [37226, 37940, "-", "cI"]);
   await click("#gbt-go");
-  assert.match(igv.searches.at(-1), /^NC_001416\.1:\d+-\d+$/);
-  const [, a, b] = /:(\d+)-(\d+)$/.exec(igv.searches.at(-1)).map(Number);
+  assert.match(view.searches.at(-1), /^NC_001416\.1:\d+-\d+$/);
+  const [, a, b] = /:(\d+)-(\d+)$/.exec(view.searches.at(-1)).map(Number);
   assert.ok(a < 37227 && b > 37940, "the view contains the gene with a margin");
   await new Promise((r) => setTimeout(r, 200));
   assert.match($("#gbt-resolved").textContent, /37,227-37,940 · 714 bp · reverse strand · cI · repressor protein CI/);
@@ -300,8 +303,7 @@ await step("region box: view, typed region, gene name, errors", async () => {
 });
 
 await step("clicking a feature in the browser selects it", async () => {
-  const r = igv.handlers.trackclick({ name: "x" }, [], 38100, [{ chr: "NC_001416.1", start: 38040, end: 38241, strand: "+", name: "cro" }]);
-  assert.equal(r, undefined, "igv.js still shows its pop-up");
+  view.handlers.select({ chr: "NC_001416.1", start: 38040, end: 38241, strand: "+", name: "cro" });
   assert.equal($("#gbt-region").value, "NC_001416.1:38,041-38,241 (+)");
   const t = await browserTools.target();
   assert.deepEqual([t.start, t.end, t.strand, t.label], [38040, 38241, "+", "cro"]);
@@ -344,7 +346,7 @@ await step("find: features, DNA motif, protein motif", async () => {
   $("#gbt-f-query").value = "repressor";
   await submit("#gbt-find");
   assert.deepEqual(rowsOf("#gbt-find-out").map((r) => r[0]), ["cI", "cro"]);
-  assert.equal(igv.track("Found features").config.features.length, 2);
+  assert.equal(view.track("Found features").config.features.length, 2);
   assert.match(await download("#gbt-find-out", "BED"), /NC_001416\.1\t37226\t37940\tcI\t0\t-/);
   // a single match is shown at once
   $("#gbt-f-query").value = "lambdap57";
@@ -358,7 +360,7 @@ await step("find: features, DNA motif, protein motif", async () => {
   await submit("#gbt-find");
   assert.equal(rowsOf("#gbt-find-out").length, 5);
   assert.match(verdictOf("#gbt-find-out"), /^5 matches of GAATTC in the whole reference/);
-  assert.deepEqual(igv.track("Motif").config.features.map((f) => f.start), [21225, 26103, 31746, 39167, 44971]);
+  assert.deepEqual(view.track("Motif").config.features.map((f) => f.start), [21225, 26103, 31746, 39167, 44971]);
   assert.equal((await download("#gbt-find-out", "Table")).split("\n")[1], "NC_001416.1\t21226\t21231\t+\t0\tGAATTC");
   $("#gbt-f-query").value = "GAATTC";
   $("#gbt-f-mm").value = "1";
@@ -374,7 +376,7 @@ await step("find: features, DNA motif, protein motif", async () => {
   $("#gbt-f-query").value = "Q-R-I-x-L-K-D-Y";
   await submit("#gbt-find");
   assert.deepEqual(rowsOf("#gbt-find-out").map((r) => [r[1], r[3]]), [["+", "QRITLKDY"]]);
-  assert.equal(igv.track("Protein motif").config.features[0].start, 38046);
+  assert.equal(view.track("Protein motif").config.features[0].start, 38046);
 });
 
 await step("ORFs", async () => {
@@ -385,7 +387,7 @@ await step("ORFs", async () => {
   const rows = rowsOf("#gbt-orfs-out");
   assert.ok(rows.some((r) => r[0] === "NC_001416.1:38,041-38,241" && r[1] === "+" && r[4] === "66" && r[5] === "ATG"), "cro is an ORF");
   assert.ok(rows.some((r) => r[0] === "NC_001416.1:37,227-37,940" && r[1] === "-" && r[4] === "237"), "cI is an ORF");
-  assert.equal(igv.track("ORFs").config.features.length, rows.length);
+  assert.equal(view.track("ORFs").config.features.length, rows.length);
   assert.match(await download("#gbt-orfs-out", "Proteins"), />NC_001416\.1_38041_38241_fwd 66 aa\nMEQRITLKDYAMRFGQTKTAKDLGVYQSAINKAIHAGRKIFLTINADGSVYAEEVKPFPS\nNKKTTA\n/);
   // clicking a row's position selects that ORF for the other tools
   const link = root.querySelectorAll("#gbt-orfs-out tbody .gbt-loc").find((b) => b.textContent === "NC_001416.1:38,041-38,241");
@@ -415,7 +417,7 @@ await step("restriction sites", async () => {
   assert.equal(rows.EcoRI[5], "21,226, 7,421, 5,804, 5,643, 4,878, 3,530");
   assert.match(rows.EcoRI[4], /^21,226 26,104 31,747 39,168 44,972/);
   assert.equal(rows.HindIII[5], "23,130, 9,416, 6,682, 4,361, 2,322, 2,027, 564");
-  assert.equal(igv.track("Restriction sites").config.features.length, 5 + 6 + 5);
+  assert.equal(view.track("Restriction sites").config.features.length, 5 + 6 + 5);
   assert.match(await download("#gbt-enz-out", "Sites as BED"), /NC_001416\.1\t21225\t21231\tEcoRI\t0\t\+/);
   $("#gbt-e-show").value = "0";
   await submit("#gbt-enz");
@@ -439,9 +441,9 @@ await step("GC tracks", async () => {
   $("#gbt-g-window").value = "1000";
   $("#gbt-g-step").value = "500";
   await submit("#gbt-gc");
-  const names = igv.trackViews.map((tv) => tv.track.name).filter((n) => /GC/.test(n));
+  const names = view.tracks.map((t) => t.name).filter((n) => /GC/.test(n));
   assert.deepEqual(names, ["GC content % (1,000 bp windows)", "GC skew (1,000 bp windows)", "Cumulative GC skew (1,000 bp windows)"]);
-  const gc = igv.track(names[0]).config;
+  const gc = view.track(names[0]).config;
   assert.equal(gc.type, "wig");
   assert.equal(gc.features.length, 98);
   assert.ok(gc.features.every((f) => f.value >= 20 && f.value <= 80));
@@ -451,7 +453,7 @@ await step("GC tracks", async () => {
   $("#gbt-g-window").value = "2000";
   $("#gbt-g-cum").checked = false;
   await submit("#gbt-gc");
-  assert.deepEqual(igv.trackViews.map((tv) => tv.track.name).filter((n) => /GC/.test(n)), ["GC content % (2,000 bp windows)", "GC skew (2,000 bp windows)"]);
+  assert.deepEqual(view.tracks.map((t) => t.name).filter((n) => /GC/.test(n)), ["GC content % (2,000 bp windows)", "GC skew (2,000 bp windows)"]);
 });
 
 await step("bookmarks, tracks, pictures", async () => {
@@ -462,22 +464,22 @@ await step("bookmarks, tracks, pictures", async () => {
   $("#gbt-m-name").value = "left end";
   await submit("#gbt-marks");
   assert.deepEqual(rowsOf("#gbt-marks-out").map((r) => [r[0], r[1]]), [["cro", "NC_001416.1:38,041-38,241"], ["left end", "NC_001416.1:100-200"]]);
-  assert.equal(igv.track("Bookmarks").config.features.length, 2);
+  assert.equal(view.track("Bookmarks").config.features.length, 2);
   assert.equal(await download("#gbt-marks-out", "Bookmarks"), 'track name="bookmarks"\nNC_001416.1\t38040\t38241\tcro\t0\t+\nNC_001416.1\t99\t200\tleft_end\t0\t.\n');
   root.querySelectorAll("#gbt-marks-out tbody button").find((b) => b.textContent === "Remove").click();
   assert.equal(rowsOf("#gbt-marks-out").length, 1);
   tab("tracks");
   const before = rowsOf("#gbt-tracks-out").length;
-  assert.equal(before, igv.trackViews.length);
+  assert.equal(before, view.tracks.length);
   const name = root.querySelector("#gbt-tracks-out input");
   name.value = "My track";
   name.dispatch("change");
-  assert.equal(igv.trackViews[0].track.name, "My track");
+  assert.equal(view.tracks[0].name, "My track");
   root.querySelector("#gbt-tracks-out tbody button").click();
   assert.equal(rowsOf("#gbt-tracks-out").length, before - 1);
   await click("#gbt-svg");
   await click("#gbt-png");
-  assert.deepEqual(igv.saved, ["genome-browser.svg", "genome-browser.png"]);
+  assert.deepEqual(view.saved, ["genome-browser.svg", "genome-browser.png"]);
 });
 
 if (haveP3) {
@@ -500,7 +502,7 @@ if (haveP3) {
     assert.equal(rows[1][2], pairs[0].right.seq);
     assert.equal(rows[0][11], `${pairs[0].productSize} bp`);
     assert.ok(Number(rows[0][5]) >= 57 && Number(rows[0][5]) <= 63, "Tm shown");
-    const track = igv.track("Primers").config;
+    const track = view.track("Primers").config;
     assert.equal(track.features.length, 5);
     assert.deepEqual(track.features[0].exons.map((e) => e.end - e.start).length, 2);
     const bed = (await download("#gbt-primers-out", "Primers as BED")).split("\n");
@@ -509,7 +511,7 @@ if (haveP3) {
     assert.match(await download("#gbt-primers-out", "Primer sequences"), /^>pair1_F\n[ACGT]+\n>pair1_R\n/);
     // automatic placement: inside the view when nothing is typed
     $("#gbt-use-view").click();
-    igv.referenceFrameList = [{ chr: "NC_001416.1", start: 30000, end: 33000 }];
+    view.at = { chr: "NC_001416.1", start: 30000, end: 33000 };
     $("#gbt-p-prod-min").value = "100";
     await submit("#gbt-design");
     assert.match(verdictOf("#gbt-primers-out"), /^5 primer pairs inside NC_001416\.1:30,001-33,000/);
@@ -535,7 +537,7 @@ if (haveP3) {
     setRegion("cro");
     await submit("#gbt-design");
     assert.match(verdictOf("#gbt-primers-out"), /found no primer pair/);
-    assert.equal(igv.track("Primers"), undefined);
+    assert.equal(view.track("Primers"), undefined);
     $("#gbt-p-tm-min").value = "57"; $("#gbt-p-tm-opt").value = "60"; $("#gbt-p-gc-min").value = "30";
   });
 
@@ -552,8 +554,8 @@ if (haveP3) {
     const primers = tables[0].querySelectorAll("tbody tr").map((tr) => tr.children.map((td) => td.textContent));
     assert.deepEqual(primers.map((r) => [r[0], r[2], r[8]]), [["forward", "20", "1"], ["reverse", "20", "1"]]);
     assert.ok(primers.every((r) => Number(r[4]) > 45 && Number(r[4]) < 75), "Primer3 gave melting temperatures: " + primers.map((r) => r[4]));
-    assert.equal(igv.track("PCR products").config.features[0].start, 7130);
-    assert.equal(igv.track("Primer binding sites").config.features.length, 2);
+    assert.equal(view.track("PCR products").config.features[0].start, 7130);
+    assert.equal(view.track("Primer binding sites").config.features.length, 2);
     assert.match(await download("#gbt-primers-out", "Product sequences"), /^>product1 NC_001416\.1:7131-7630 500bp\n/);
     $("#gbt-c-fwd").value = "ACGT";
     assert.match(await submit("#gbt-check", true), /at least 10/);
@@ -572,7 +574,7 @@ if (haveBlast) {
     assert.deepEqual([cro[1], cro[2], cro[3], cro[4]], ["NC_001416.1:38,041-38,241", "+", "100.0", "100"]);
     const mut = rows.find((r) => r[0] === "mutated");
     assert.ok(mut[1].startsWith("NC_001416.1:10,001-10,300") && Number(mut[3]) < 100 && Number(mut[3]) > 90, String(mut));
-    assert.ok(igv.track("BLAST hits").config.features.some((f) => f.start === 38040 && f.end === 38241));
+    assert.ok(view.track("BLAST hits").config.features.some((f) => f.start === 38040 && f.end === 38241));
     assert.deepEqual(runs.filter((r) => /blast/.test(r.name)).map((r) => r.name), ["gb-makeblastdb", "gb-blastn"]);
     // a reverse-strand hit, and the database is not built twice
     $("#gbt-b-query").value = revcomp(lambda.seq.slice(20000, 20400));
@@ -606,7 +608,7 @@ await step("a new reference clears the last one's results", async () => {
   browserTools.setReference(new File([">a\nACGTACGTAC\n"], "a.fa"), "a.fa");
   assert.equal(root.querySelectorAll(".gbt-out").every((o) => o.textContent === ""), true);
   assert.equal(browserTools.bookmarks.length, 0);
-  igv.referenceFrameList = [{ chr: "a", start: 0, end: 10 }];
+  view.at = { chr: "a", start: 0, end: 10 };
   assert.deepEqual(await browserTools.target(), { chr: "a", start: 0, end: 10, label: "" });
   browserTools.reset();
   assert.equal($("#gb-tools").hidden, true);

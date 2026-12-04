@@ -45,8 +45,19 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme
 
 // --- tabs and routes ------------------------------------------------------------------
 // One tab per open thing. A tab keeps its view alive while another is in front.
-const tabs = []; // { id, name, route, hash, el, view }
+// A tab opened by browsing the navigator is provisional (its title is in italics):
+// the next thing opened takes its place, so looking around does not pile tabs up.
+// It stays once it is used: something typed, chosen or dropped in it, a double-click
+// on the tab, a drag, or "Keep open".
+const tabs = []; // { id, name, route, hash, el, view, preview, seen }
 let active = null;
+let seenTick = 0;
+function keepTab(tab) {
+  if (!tab?.preview) return;
+  tab.preview = false;
+  saveTabs();
+  renderTabs();
+}
 let shownHash = null;
 
 function parseRoute(hash = location.hash) {
@@ -70,10 +81,21 @@ function show(force = false) {
   const route = parseRoute();
   const id = tabIdOf(route);
   let tab = tabs.find((t) => t.id === id);
-  if (!tab) { tab = { id, name: route.name, route, hash: location.hash || "#/", el: null, view: null }; tabs.push(tab); }
+  if (!tab) {
+    tab = { id, name: route.name, route, hash: location.hash || "#/", el: null, view: null, preview: true, seen: 0 };
+    const old = tabs.findIndex((t) => t.preview && !tabBusy(t));
+    if (old >= 0) {
+      const [gone] = tabs.splice(old, 1, tab);
+      gone.view?.closed?.();
+      gone.el?.remove();
+    } else tabs.push(tab);
+  }
   tab.hash = location.hash || "#/";
+  tab.seen = ++seenTick;
   if (!tab.el) {
+    const mine = tab;
     tab.el = h("div.view.view-" + route.name, { role: "tabpanel" });
+    for (const ev of ["input", "change", "drop"]) tab.el.addEventListener(ev, () => keepTab(mine), true);
     $("#panes").append(tab.el);
     tab.route = route;
     tab.view = VIEWS[route.name](tab.el, route) || {};
@@ -97,11 +119,17 @@ function closeTab(tab) {
   tabs.splice(i, 1);
   tab.view?.closed?.();
   tab.el?.remove();
-  if (tab === active) go((tabs[i] || tabs[i - 1] || tabs[0]).hash);
+  // back to the tab that was in front before this one
+  if (tab === active) go(tabs.reduce((a, b) => ((b.seen || 0) > (a.seen || 0) ? b : a)).hash);
   else { saveTabs(); renderChrome(); }
 }
+/** A tab whose tool is running is not replaced by the next thing opened. */
+function tabBusy(t) {
+  const st = t.name === "tool" ? toolSteps[t.route.id]?.state : t.name === "compare" ? compareStep?.state : null;
+  return st === "running" || st === "queued";
+}
 function saveTabs() {
-  pref.set("tabs." + projectNow.id, { open: tabs.map((t) => t.hash), active: active?.hash });
+  pref.set("tabs." + projectNow.id, { open: tabs.filter((t) => !t.preview || t === active).map((t) => t.hash), active: active?.hash });
 }
 function tabTitle(t) {
   if (t.name === "samples") return "Samples";
@@ -209,12 +237,17 @@ function renderNav() {
 
 // --- tab strip ---------------------------------------------------------------------------
 function renderTabs() {
-  fill($("#tabs"), tabs.map((t) => h("div.tab", { role: "tab", "aria-selected": String(t === active), title: tabTitle(t),
-    onclick: () => go(t.hash),
+  const strip = $("#tabs");
+  fill(strip, tabs.map((t) => h("div.tab" + (t.preview ? ".preview" : ""), { role: "tab", "aria-selected": String(t === active), "data-tab": t.id,
+    title: tabTitle(t) + (t.preview ? " (double-click to keep it open)" : ""),
+    onclick: () => { if (!tabDragged) go(t.hash); },
+    ondblclick: () => keepTab(t),
+    onpointerdown: (e) => dragTab(e, t),
     onauxclick: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } },
     oncontextmenu: (e) => {
       e.preventDefault();
       menu({ x: e.clientX, y: e.clientY }, [
+        { label: "Keep open", disabled: !t.preview, run: () => keepTab(t) },
         { label: "Close", key: "alt+W", disabled: t.id === "samples", run: () => closeTab(t) },
         { label: "Close the others", disabled: tabs.length < 3 && (tabs.length < 2 || t.id !== "samples"),
           run: () => { for (const x of tabs.filter((y) => y !== t)) closeTab(x); go(t.hash); } },
@@ -222,7 +255,51 @@ function renderTabs() {
     } },
   h("span.tab-icon", tabIcon(t)), h("span.tab-label", tabTitle(t)),
   t.id === "samples" ? null : h("button.tab-x", { type: "button", "aria-label": `Close ${tabTitle(t)}`, title: `Close (${keyLabel("alt+W")})`,
+    onpointerdown: (e) => e.stopPropagation(),
     onclick: (e) => { e.stopPropagation(); closeTab(t); } }, icon("x")))));
+  // the tab in front is always in sight, however many are open
+  const on = strip.querySelector('.tab[aria-selected="true"]');
+  if (on && (on.offsetLeft < strip.scrollLeft || on.offsetLeft + on.offsetWidth > strip.scrollLeft + strip.clientWidth)) {
+    strip.scrollLeft = Math.max(0, on.offsetLeft - 24);
+  }
+}
+
+// Drag a tab along the strip to move it (Samples stays first).
+let tabDragged = false;
+function dragTab(e, t) {
+  if (e.button !== 0 || t.id === "samples") return;
+  const strip = $("#tabs");
+  const x0 = e.clientX;
+  let target = null;
+  const mark = () => { for (const n of strip.querySelectorAll(".drop-before, .drop-after")) n.classList.remove("drop-before", "drop-after"); };
+  const move = (ev) => {
+    if (!tabDragged && Math.abs(ev.clientX - x0) < 6) return;
+    tabDragged = true;
+    mark();
+    target = null;
+    for (const n of strip.querySelectorAll(".tab")) {
+      const b = n.getBoundingClientRect();
+      if (ev.clientX < b.left || ev.clientX > b.right) continue;
+      const other = tabs.find((x) => x.id === n.dataset.tab);
+      if (!other || other === t) break;
+      const after = other.id === "samples" || ev.clientX > b.left + b.width / 2;
+      n.classList.add(after ? "drop-after" : "drop-before");
+      target = { other, after };
+    }
+  };
+  const up = () => {
+    removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+    mark();
+    if (tabDragged && target) {
+      tabs.splice(tabs.indexOf(t), 1);
+      tabs.splice(tabs.indexOf(target.other) + (target.after ? 1 : 0), 0, t);
+      t.preview = false;
+      saveTabs();
+      renderTabs();
+    }
+    setTimeout(() => { tabDragged = false; }, 0);
+  };
+  addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
 }
 
 // --- activity (jobs and their logs) --------------------------------------------------------
@@ -346,6 +423,8 @@ onStepChange((step) => {
   const j = step?.job;
   if (!j) return;
   if (j.state === "running" && !actTouched && !actOpen) setActivity(true, false);
+  // a tab something was run in stays open
+  if (j.state === "running" || j.state === "queued") { const hash = routeOf(step); keepTab(tabs.find((t) => t.hash === hash || t.id === tabIdOf(parseRoute(hash)))); }
   if (!["done", "failed"].includes(j.state) || seenDone.has(j)) return;
   seenDone.add(j);
   refreshStorage();
@@ -692,6 +771,7 @@ Object.assign(app, { go, chooseFiles, addFiles, loadExample, toolStep, getCompar
 hooks.openBrowser = (files) => {
   genomeBrowser.mount(browserHost);
   go("#/browser");
+  keepTab(active);
   genomeBrowser.open(files);
 };
 // Open a tool with files and settings (Bakta's results -> AMR screening).
@@ -700,6 +780,7 @@ globalThis.bioOpenWith = (id, files, settings = {}) => {
   const step = toolStep(id);
   if (step.state === "running" || step.state === "queued") return toast(`${step.wf.name} is running. Wait for it to finish.`);
   go(`#/tool/${id}`);
+  keepTab(active);
   step.setFiles(files).then(() => {
     for (const [k, v] of Object.entries(settings)) { const el = $("#" + k, step.root); if (el) el.value = v; }
   });
@@ -709,7 +790,7 @@ addEventListener("beforeunload", (e) => {
 });
 
 // --- start ---------------------------------------------------------------------------------------
-tabs.push({ id: "samples", name: "samples", route: { name: "samples" }, hash: "#/", el: null, view: null });
+tabs.push({ id: "samples", name: "samples", route: { name: "samples" }, hash: "#/", el: null, view: null, preview: false, seen: 0 });
 const wanted = location.hash;
 show(true);
 refreshStorage();
@@ -719,7 +800,7 @@ project.restore().then(() => {
   for (const hash of saved?.open || []) {
     const r = parseRoute(hash);
     const id = tabIdOf(r);
-    if (r.name !== "samples" && !tabs.some((t) => t.id === id)) tabs.push({ id, name: r.name, route: r, hash, el: null, view: null });
+    if (r.name !== "samples" && !tabs.some((t) => t.id === id)) tabs.push({ id, name: r.name, route: r, hash, el: null, view: null, preview: false, seen: 0 });
   }
   const target = wanted && wanted !== "#/" ? wanted : saved?.active || "#/";
   if (target !== location.hash) location.hash = target;
