@@ -1,0 +1,433 @@
+// The workspace: samples (isolates), the files that belong to each, and the steps
+// that turn reads into an assembly and an assembly into results. Each step takes
+// its input from the sample or from the step before it, so nothing is added twice.
+import { WORKFLOWS } from "../workflows/index.js";
+import { createStep, onChange as onStepChange } from "./runner.js";
+import { guessReadType } from "../lib/reads.js";
+import { nx } from "../lib/assembly.js";
+import { summarizeSpecies, parseCsv } from "../workflows/qc.js";
+import { parseBaktaSummary } from "../workflows/bakta.js";
+
+const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
+const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
+const wfById = (id) => WORKFLOWS.find((w) => w.id === id);
+
+export const samples = [];
+let nextId = 1;
+
+// --- events -------------------------------------------------------------------------
+const listeners = new Set();
+/** Called (no arguments) whenever samples, steps or summaries change. */
+export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+function changed() { for (const fn of listeners) fn(); }
+
+// --- adding files -------------------------------------------------------------------
+/** A sample name from a file name: no extension, mate number or read-kind suffix. */
+export function stemOf(name) {
+  const fastq = FASTQ_RE.test(name);
+  let s = name.replace(/\.(fastq|fq|fasta|fna|fa|fas|fsa)(\.gz)?$/i, "").replace(/\.qc$/i, "");
+  if (fastq) s = s.replace(/[._](R?[12])(_\d+)?$/i, "");
+  s = s.replace(/[._-](long|ont|nanopore|pacbio|hifi|short|illumina|reads|assembly|contigs)$/i, "");
+  return s || name;
+}
+
+async function gunzip(file) {
+  const blob = await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+  return new File([blob], file.name.replace(/\.gz$/i, ""));
+}
+
+function newSample(name) {
+  const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
+    facts: {}, skipped: {}, pipeline: false };
+  samples.push(s);
+  return s;
+}
+
+/**
+ * Sort files into samples by name. Reads and assemblies with the same stem go to
+ * one sample; a stem that matches an existing sample adds to it. With `into`, all
+ * go to that sample.
+ * Returns { added: [sample], updated: [sample], ignored: [name] }.
+ */
+export async function addFiles(fileList, into = null) {
+  const added = new Set(), updated = new Set(), ignored = [];
+  for (const file of Array.from(fileList)) {
+    const isReads = FASTQ_RE.test(file.name);
+    if (!isReads && !FASTA_RE.test(file.name)) { ignored.push(file.name); continue; }
+    const stem = stemOf(file.name);
+    let s = into || samples.find((x) => x.name === stem);
+    if (s) { if (!added.has(s)) updated.add(s); } else { s = newSample(stem); added.add(s); }
+    if (isReads) {
+      let kind = "short";
+      try { kind = await guessReadType(file); } catch { /* unreadable: leave as short */ }
+      const list = kind === "long" ? s.long : s.short;
+      const i = list.findIndex((f) => f.name === file.name);
+      if (i >= 0) list[i] = file; else list.push(file);
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else {
+      s.assembly = /\.gz$/i.test(file.name) ? await gunzip(file) : file;
+      updateAssemblyFacts(s);
+    }
+  }
+  changed();
+  return { added: [...added], updated: [...updated], ignored };
+}
+
+export function removeSample(s) {
+  const i = samples.indexOf(s);
+  if (i >= 0) samples.splice(i, 1);
+  changed();
+}
+
+export function renameSample(s, name) {
+  name = name.trim().replace(/[\s/\\]+/g, "_");
+  if (!name || name === s.name) return;
+  s.name = name;
+  fileCache.delete(s);
+  changed();
+}
+
+/** Put the files of `others` into `into` (reads of one isolate added under two names). */
+export function mergeSamples(into, others) {
+  for (const o of others) {
+    if (o === into) continue;
+    into.short.push(...o.short);
+    into.long.push(...o.long);
+    into.assembly ||= o.assembly;
+    samples.splice(samples.indexOf(o), 1);
+  }
+  updateAssemblyFacts(into);
+  changed();
+}
+
+export const isBusy = (s) => s.pipeline || Object.values(s.steps).some((st) => st.state === "queued" || st.state === "running");
+
+// --- steps --------------------------------------------------------------------------
+const METHODS = {
+  flye: { label: "Flye", note: "long reads, most accurate" },
+  raven: { label: "Raven", note: "long reads, fastest" },
+  "short-asm": { label: "SPAdes", note: "short reads" },
+  hybrid: { label: "Unicycler", note: "short and long reads together" },
+};
+
+/** Assembly methods that fit the sample's reads, best first. */
+export function methodsFor(s) {
+  const ids = s.short.length && s.long.length ? ["hybrid", "flye", "raven", "short-asm"]
+    : s.long.length ? ["flye", "raven"] : s.short.length ? ["short-asm"] : [];
+  return ids.map((id) => ({ id, ...METHODS[id] }));
+}
+export const methodOf = (s) => (methodsFor(s).some((m) => m.id === s.method) ? s.method : methodsFor(s)[0]?.id) || null;
+export function setMethod(s, id) { s.method = id; updateAssemblyFacts(s); changed(); }
+
+/** The sample's steps, in order: { key, label, wf, needs } (needs: "reads" | "assembly"). */
+export function stepDefs(s) {
+  const defs = [];
+  const both = s.short.length && s.long.length;
+  if (s.short.length) defs.push({ key: "qc-short", label: both ? "Read QC · short" : "Read QC", wf: wfById("qc"), needs: "reads" });
+  if (s.long.length) defs.push({ key: "qc-long", label: both ? "Read QC · long" : "Read QC", wf: wfById("qc"), needs: "reads" });
+  const method = methodOf(s);
+  if (method) defs.push({ key: "assemble", label: "Assembly", wf: wfById(method), needs: "reads" });
+  if (both && (method === "flye" || method === "raven")) {
+    defs.push({ key: "polish", label: "Polish", wf: wfById("polish"), needs: "assembly" });
+  }
+  defs.push(
+    { key: "quality", label: "Quality", wf: wfById("quality"), needs: "assembly" },
+    { key: "annotate", label: "Annotation", wf: wfById("annotate"), needs: "assembly" },
+    { key: "typing", label: "Typing", wf: wfById("typing"), needs: "assembly" },
+    { key: "amr", label: "Resistance & virulence", wf: wfById("amr"), needs: "assembly" },
+    { key: "plasmids", label: "Plasmids", wf: wfById("plasmids"), needs: "assembly" },
+  );
+  return defs;
+}
+
+const slot = (s, key) => (key === "assemble" ? "assemble:" + methodOf(s) : key);
+
+/** The step object for a sample's step (made on first use). */
+export function getStep(s, key) {
+  const def = stepDefs(s).find((d) => d.key === key);
+  if (!def) return null;
+  const k = slot(s, key);
+  if (!s.steps[k]) {
+    const step = createStep(def.wf, { fixedInputs: true });
+    step.owner = { sample: s, key };
+    s.steps[k] = step;
+  }
+  return s.steps[k];
+}
+/** The step object if it exists already (no side effects). */
+export const peekStep = (s, key) => s.steps[slot(s, key)] || null;
+
+// Files handed from one step to the next keep their identity while their source
+// does, so a step can tell whether its input has changed.
+const fileCache = new WeakMap(); // sample -> Map(key -> { blob, file })
+function cachedFile(s, key, blob, name) {
+  let m = fileCache.get(s);
+  if (!m) fileCache.set(s, (m = new Map()));
+  const c = m.get(key);
+  if (c && c.blob === blob && c.file.name === name) return c.file;
+  const file = new File([blob], name);
+  m.set(key, { blob, file });
+  return file;
+}
+
+const doneOk = (step) => step && step.state === "done" && step.ok;
+
+/** The sample's reads of one kind: the cleaned reads if QC has run, else as added. */
+function reads(s, kind) {
+  const raw = s[kind];
+  const qc = peekStep(s, "qc-" + kind);
+  if (!doneOk(qc)) return raw;
+  const cleaned = Object.keys(qc.outputs).filter((k) => k.endsWith(".qc.fastq.gz")).sort();
+  if (cleaned.length !== raw.length) return raw;
+  // under the original names (mate numbers at the end, as the assemblers expect)
+  return cleaned.map((k) => cachedFile(s, "qc:" + k, qc.outputs[k], k.replace(/\.qc\.fastq\.gz$/, ".fastq.gz")));
+}
+export const usesCleanedReads = (s, kind) => reads(s, kind) !== s[kind];
+
+/** The assembly produced by the Assembly step, if any. */
+function assembled(s) {
+  const st = peekStep(s, "assemble");
+  if (!doneOk(st)) return null;
+  const primary = st.wf.outputs.find((o) => o.primary);
+  return st.outputs[primary.name] || null;
+}
+
+/** The sample's best assembly: polished, else assembled, else the one that was added. */
+export function currentAssembly(s) {
+  const pol = stepDefs(s).some((d) => d.key === "polish") ? peekStep(s, "polish") : null;
+  const blob = (doneOk(pol) && pol.outputs["polished.fasta"]) || assembled(s) || s.assembly;
+  if (!blob) return null;
+  return cachedFile(s, "assembly", blob, s.name + ".fasta");
+}
+export function assemblySource(s) {
+  const pol = stepDefs(s).some((d) => d.key === "polish") ? peekStep(s, "polish") : null;
+  if (doneOk(pol) && pol.outputs["polished.fasta"]) return "polished";
+  if (assembled(s)) return METHODS[methodOf(s)].label;
+  return s.assembly ? "added" : "";
+}
+
+/** The files a step takes, or null if what it needs does not exist yet. */
+export function inputsFor(s, key) {
+  if (key === "qc-short") return s.short;
+  if (key === "qc-long") return s.long;
+  if (key === "assemble") {
+    const m = methodOf(s);
+    if (m === "hybrid") return [...reads(s, "short"), ...reads(s, "long")];
+    return reads(s, m === "short-asm" ? "short" : "long");
+  }
+  if (key === "polish") {
+    const a = assembled(s);
+    return a ? [cachedFile(s, "raw-assembly", a, s.name + ".fasta"), ...reads(s, "short")] : null;
+  }
+  const a = currentAssembly(s);
+  return a ? [a] : null;
+}
+
+const sig = (files) => files.map((f) => `${f.name}:${f.size}:${f.lastModified}`).join("|");
+
+/** What a step is waiting for ("" if its input exists). */
+export function waitingOn(s, key) {
+  if (inputsFor(s, key)) return "";
+  return key === "polish" || s.short.length || s.long.length ? "Needs the assembly" : "Needs an assembly";
+}
+
+/** Give a step its current input (unless it is running). Resolves when the form is ready. */
+export async function prepare(s, key) {
+  const step = getStep(s, key);
+  if (!step || step.state === "queued" || step.state === "running") return step;
+  const files = inputsFor(s, key) || [];
+  if (sig(files) !== sig(step.files)) await step.setFiles(files);
+  else await step.settled;
+  prefill(s, key, step);
+  if (s.skipped[key] && !waitingOn(s, key) && !step.blocker()) delete s.skipped[key];
+  return step;
+}
+
+/** Carry what earlier steps found into a step's settings (only into empty fields). */
+function prefill(s, key, step) {
+  // settings that came with the sample (the example data's read type)
+  const preset = s.presets?.[step.wf.id];
+  if (preset && !step.presetDone) {
+    for (const [id, v] of Object.entries(preset)) { const el = step.root.querySelector("#" + id); if (el) el.value = v; }
+    step.presetDone = true;
+  }
+  const sp = s.facts.species;
+  if (key === "annotate" && sp && sp.name) {
+    const [genus, ...rest] = sp.name.split(" ");
+    const g = step.root.querySelector("#genus"), e = step.root.querySelector("#species");
+    if (g && e && !g.value && !e.value) { g.value = genus; e.value = rest.join(" "); }
+  }
+  if (key === "qc-short" || key === "qc-long") {
+    const t = step.root.querySelector("#qc-type");
+    if (t && step.state === "idle") t.value = key === "qc-short" ? "short" : "long";
+  }
+}
+
+/** A finished step whose input has since changed (an earlier step was run again). */
+export function isStale(s, key) {
+  const step = peekStep(s, key);
+  if (!step || step.state !== "done" || step.ranSig == null) return false;
+  return sig(inputsFor(s, key) || []) !== step.ranSig;
+}
+
+/** Status of a step for display. */
+export function statusOf(s, key) {
+  const step = peekStep(s, key);
+  if (step && (step.state === "running" || step.state === "queued" || step.state === "failed")) return step.state;
+  if (step && step.state === "done") return isStale(s, key) ? "stale" : "done";
+  if (s.skipped[key]) return "skipped";
+  return waitingOn(s, key) ? "waiting" : "ready";
+}
+
+// --- running ------------------------------------------------------------------------
+/** Run one step now (queued behind whatever is running). */
+export async function runStep(s, key) {
+  const step = await prepare(s, key);
+  const why = waitingOn(s, key) || step.blocker();
+  if (why) { s.skipped[key] = why; changed(); return { ok: false, blocked: why }; }
+  delete s.skipped[key];
+  const r = await step.submit();
+  if (r.blocked) { s.skipped[key] = r.blocked; changed(); }
+  return r;
+}
+
+/** Run every step of a sample that has not run (or is out of date), in order. */
+export async function runPipeline(s) {
+  if (s.pipeline) return;
+  s.pipeline = true;
+  s.skipped = {};
+  changed();
+  try {
+    // the list can change as steps finish (polish appears with the method), so re-read it
+    const seen = new Set();
+    for (;;) {
+      const def = stepDefs(s).find((d) => !seen.has(d.key));
+      if (!def || !samples.includes(s)) break;
+      seen.add(def.key);
+      const st = statusOf(s, def.key);
+      if (st === "done" || st === "queued" || st === "running") {
+        if (st !== "done") await idle(peekStep(s, def.key));
+        continue;
+      }
+      await runStep(s, def.key);
+    }
+  } finally {
+    s.pipeline = false;
+    changed();
+  }
+}
+function idle(step) {
+  return new Promise((resolve) => {
+    const off = onStepChange((x) => {
+      if (x === step && step.state !== "queued" && step.state !== "running") { off(); resolve(); }
+    });
+  });
+}
+
+/** Steps a pipeline run would skip now, with the reason (e.g. a database to install). */
+export async function pipelinePreview(s) {
+  const out = [];
+  for (const def of stepDefs(s)) {
+    const st = statusOf(s, def.key);
+    if (st === "done" || st === "running" || st === "queued") continue;
+    const step = getStep(s, def.key);
+    await step.settled;
+    out.push({ ...def, blocked: !step.dataReady ? "needs its database" : "" });
+  }
+  return out;
+}
+
+// --- summaries ----------------------------------------------------------------------
+const text = (blob) => (blob ? blob.text() : Promise.resolve(""));
+const tsv = (t) => {
+  const rows = t.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t"));
+  const head = rows.shift() || [];
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])));
+};
+
+async function updateAssemblyFacts(s) {
+  const a = currentAssembly(s);
+  if (!a) { delete s.facts.assembly; changed(); return; }
+  const lengths = [];
+  let n = -1;
+  for (const line of (await a.text()).split("\n")) {
+    if (line.startsWith(">")) lengths[++n] = 0;
+    else if (n >= 0) lengths[n] += line.trim().length;
+  }
+  s.facts.assembly = {
+    contigs: lengths.length, total: lengths.reduce((x, y) => x + y, 0), n50: nx(lengths, 0.5),
+    largest: Math.max(0, ...lengths), source: assemblySource(s),
+  };
+  changed();
+}
+
+async function updateFacts(s, key, step) {
+  const out = step.outputs || {};
+  const f = s.facts;
+  f.notes ||= {};
+  const v = step.root.querySelector("#verdict");
+  f.notes[key] = step.ok ? (v?.textContent || "").trim() : "";
+  if (!step.ok) return changed();
+  try {
+    if (key === "qc-short" || key === "qc-long") {
+      if (out["species.csv"]) {
+        const sum = summarizeSpecies(parseCsv(await text(out["species.csv"])));
+        if (sum.top) {
+          f.species = { name: sum.top.species, share: sum.share(sum.top.f), mixed: sum.flags.length > 0,
+            flags: sum.flags.map((x) => `${x.what} ${x.pct.toFixed(0)}%`) };
+        }
+      }
+    } else if (key === "assemble" || key === "polish") {
+      await updateAssemblyFacts(s);
+    } else if (key === "typing") {
+      const row = (await text(out["mlst.tsv"])).split("\n")[0]?.split("\t");
+      if (row && row.length > 2) f.mlst = { scheme: row[1], st: row[2] };
+    } else if (key === "amr") {
+      const rows = tsv(await text(out["amr-combined.tsv"]));
+      const amr = rows.filter((r) => /AMR/i.test(r.Type || ""));
+      const classes = [...new Set(amr.flatMap((r) => (r.Class || "").split("/")).filter(Boolean)
+        .map((c) => c.toLowerCase()))].sort();
+      f.amr = { genes: amr.length, classes, virulence: rows.filter((r) => /VIRULENCE/i.test(r.Type || "")).length };
+    } else if (key === "quality") {
+      const row = tsv(await text(out["quality.tsv"]))[0];
+      if (row) {
+        const num = (re) => { const k = Object.keys(row).find((h) => re.test(h)); return k ? Number(row[k]) : NaN; };
+        f.quality = { completeness: num(/^completeness/i), contamination: num(/^contamination/i) };
+      }
+    } else if (key === "annotate") {
+      const name = Object.keys(out).find((k) => k.endsWith(".txt"));
+      if (name) {
+        const a = parseBaktaSummary(await text(out[name])).annotation;
+        f.annotation = { cds: Number(a.CDSs) || 0, rrna: Number(a.rRNAs) || 0, trna: Number(a.tRNAs) || 0 };
+      }
+    } else if (key === "plasmids") {
+      const m = /(\d+|no|one|two|three)\s+plasmid/i.exec(f.notes[key]);
+      if (m) f.plasmids = { text: m[0] };
+    }
+  } catch (err) { console.warn("summary of", key, err); }
+  changed();
+}
+
+onStepChange((step) => {
+  const o = step.owner;
+  if (o) {
+    if (step.state === "running" && !step.sigTaken) { step.ranSig = sig(step.files); step.sigTaken = true; }
+    if (step.state === "done" || step.state === "failed") {
+      if (step.sigTaken) { step.sigTaken = false; updateFacts(o.sample, o.key, step); }
+    }
+  }
+  changed();
+});
+
+/** The samples table as TSV. */
+export function summaryTsv() {
+  const head = ["Sample", "Species", "Assembly length", "Contigs", "N50", "Completeness", "Contamination",
+    "Scheme", "ST", "AMR genes", "AMR classes", "CDS"];
+  const rows = samples.map((s) => {
+    const f = s.facts;
+    return [s.name, f.species?.name, f.assembly?.total, f.assembly?.contigs, f.assembly?.n50,
+      f.quality?.completeness, f.quality?.contamination, f.mlst?.scheme, f.mlst?.st,
+      f.amr?.genes, f.amr?.classes.join(", "), f.annotation?.cds].map((x) => (x == null || Number.isNaN(x) ? "" : x));
+  });
+  return [head, ...rows].map((r) => r.join("\t")).join("\n") + "\n";
+}

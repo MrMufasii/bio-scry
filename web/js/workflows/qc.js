@@ -360,7 +360,7 @@ async function speciesCheck({ paths, abund, values, say, outputs, files }) {
 }
 
 /** RFC 4180 CSV (quoted fields, doubled quotes) to objects keyed by the header. */
-function parseCsv(text) {
+export function parseCsv(text) {
   const rows = [];
   let row = [], field = "", q = false;
   for (let i = 0; i < text.length; i++) {

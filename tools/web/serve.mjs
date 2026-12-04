@@ -20,6 +20,7 @@ const TYPES = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json",
   ".wasm": "application/wasm",
+  ".woff2": "font/woff2",
   ".py": "text/plain; charset=utf-8",
   ".zip": "application/zip",
   ".gz": "application/octet-stream", // never Content-Encoding: the app wants the gzip bytes

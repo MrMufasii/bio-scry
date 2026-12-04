@@ -1,645 +1,661 @@
-import { checkCapabilities } from "./lib/compat.js";
-import { summarize, formatBp } from "./lib/assembly.js";
+// The app shell: sidebar, routes and views. Samples and their steps live in
+// core/project.js; running a step in core/runner.js.
 import { WORKFLOWS } from "./workflows/index.js";
-import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles } from "./engine/tools.js";
-import * as datastore from "./engine/datastore.js";
-import { servePython } from "./engine/pool.js";
 import { genomeBrowser } from "./browser/genome-browser.js";
+import { formatBp } from "./lib/assembly.js";
+import * as datastore from "./engine/datastore.js";
+import { qc } from "./workflows/qc.js";
+import { caps, missing, hooks, createStep, currentStep, queued, cancelQueued, onChange as onStepChange,
+  setupData, showResults, fileSize } from "./core/runner.js";
+import * as project from "./core/project.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
+const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 
-// --- compatibility ---------------------------------------------------------------
-const caps = checkCapabilities();
-const compatEl = $("#compat");
-for (const c of caps) {
-  const chip = document.createElement("span");
-  chip.className = "chip " + (c.ok ? "ok" : "bad");
-  chip.textContent = c.label;
-  chip.title = c.ok ? "Supported" : c.help;
-  compatEl.append(chip);
-}
-const missing = caps.filter((c) => !c.ok);
-
-// --- workflow list -----------------------------------------------------------------
-const list = $("#workflow-list");
-for (const wf of WORKFLOWS) {
-  const li = document.createElement("li");
-  const b = document.createElement("button");
-  b.type = "button";
-  b.disabled = !!wf.planned;
-  b.innerHTML = `<span class="wf-name"></span><span class="wf-sub"></span>`;
-  b.querySelector(".wf-name").textContent = wf.name;
-  b.querySelector(".wf-sub").textContent = wf.sub;
-  if (wf.planned) b.querySelector(".wf-name").insertAdjacentHTML("beforeend", '<span class="soon">soon</span>');
-  b.addEventListener("click", () => openWorkflow(wf));
-  li.append(b);
-  list.append(li);
-  wf.button = b;
+/** Element builder: h("button.primary", { onclick }, "Run"). */
+function h(spec, attrs, ...kids) {
+  const [tag, ...cls] = spec.split(".");
+  const el = document.createElement(tag || "div");
+  if (cls.length) el.className = cls.join(" ");
+  if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) { kids.unshift(attrs); attrs = null; }
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") el.innerHTML = v;
+    else if (k in el && k !== "list") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...kids.flat().filter((x) => x != null && x !== false));
+  return el;
 }
 
-let running = null; // { worker, timer }
-let shown = null; // the workflow on screen
+/** Replace an element's children (nulls and nested lists allowed). */
+function fill(el, ...kids) { el.replaceChildren(...kids.flat().filter((x) => x != null && x !== false)); }
 
-function openWorkflow(wf) {
-  if (running) return;
-  for (const w of WORKFLOWS) w.button.setAttribute("aria-current", String(w === wf));
-  const main = $("#workflow");
-  // A workflow with results keeps its page while another view is open (genome browser).
-  if (shown && !shown.mount) shown.saved = $("#results", main) && !$("#results", main).hidden ? [...main.childNodes] : null;
-  shown = wf;
-  if (wf.mount) { wf.mount(main); return; }
-  if (wf.saved) { main.replaceChildren(...wf.saved); return; }
-  main.replaceChildren($("#" + wf.template).content.cloneNode(true));
-  if (missing.length) {
-    const n = document.createElement("div");
-    n.className = "notice";
-    n.innerHTML = "<strong>This browser can't run the tools yet.</strong> ";
-    n.append(missing.map((m) => `${m.label}: ${m.help}`).join(" "));
-    main.prepend(n);
-  }
-  setupForm(wf, main);
-}
-
-// --- form -----------------------------------------------------------------------------
-function setupForm(wf, root) {
-  const form = $("form", root);
-  const fileInput = $("#reads", root);
-  const drop = $("#drop", root);
-  const picked = $("#picked", root);
-  const runBtn = $("#run", root);
-  const hint = $("#run-hint", root);
-  let files = [];
-
-  const cores = navigator.hardwareConcurrency || 4;
-  $("#threads", root).value = Math.max(1, Math.min(16, cores - 1));
-
-  function setFiles(list) {
-    files = Array.from(list);
-    picked.hidden = files.length === 0;
-    picked.replaceChildren(...files.map((f) => {
-      const s = document.createElement("span");
-      s.textContent = `${f.name} · ${formatBp(f.size).join(" ").replace("bp", "B").replace("kb", "kB").replace("Mb", "MB")}`;
-      return s;
-    }));
-    wf.onFiles?.(files, root);
-    refresh();
-  }
-  let dataReady = !wf.data;
-  function refresh() {
-    const blocked = missing.length > 0;
-    runBtn.disabled = blocked || files.length === 0 || !dataReady;
-    hint.textContent = blocked ? "Unsupported browser"
-      : !dataReady ? "Install the database first"
-        : files.length ? "" : (wf.addHint || "Add reads to start");
-  }
-  if (wf.data) setupData(wf, root, (ready) => { dataReady = ready; refresh(); });
-  wf.setup?.(root); // workflow-specific controls (e.g. an optional database)
-
-  fileInput.addEventListener("change", () => setFiles(fileInput.files));
-  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
-  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
-  drop.addEventListener("drop", (e) => { e.preventDefault(); setFiles(e.dataTransfer.files); });
-
-  $("#use-example", root)?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    btn.textContent = "Loading example…";
-    const examples = wf.example.files || [wf.example];
-    setFiles(await Promise.all(examples.map(async (x) =>
-      new File([await fetch(x.url).then((r) => r.blob())], x.name))));
-    for (const [id, v] of Object.entries(wf.example.settings)) $("#" + id, root).value = v;
-    btn.textContent = "Example loaded";
-  });
-
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!form.reportValidity() || !files.length) return;
-    // Every named control except the file picker, by id (checkboxes as booleans).
-    const values = {};
-    for (const el of form.querySelectorAll("input[id], select[id]")) {
-      if (el.type === "file") continue;
-      values[el.id] = el.type === "checkbox" ? el.checked : el.value.trim();
-    }
-    values.threads = Number(values.threads) || 1;
-    run(wf, root, files, values);
-  });
-  refresh();
-}
-
-// --- run ---------------------------------------------------------------------------
-function run(wf, root, files, values) {
-  const progress = $("#progress", root);
-  const results = $("#results", root);
-  const gel = $("#gel", root);
-  const logEl = $("#log", root);
-  const runBtn = $("#run", root);
-  const elapsed = $("#elapsed", root);
-
-  results.hidden = true;
-  progress.hidden = false;
-  runBtn.disabled = true;
-  runBtn.textContent = wf.busyLabel || "Assembling…";
-  document.body.dataset.running = "1";
-  logEl.textContent = "";
-  $("h3", progress).textContent = "Running";
-
-  gel.style.setProperty("--lanes", wf.stages.length);
-  gel.replaceChildren(...wf.stages.map((s) => {
-    const li = document.createElement("li");
-    li.dataset.stage = s.id;
-    li.innerHTML = '<div class="well"><div class="band"></div></div><span class="lane-name"></span>';
-    li.querySelector(".lane-name").textContent = s.label;
-    return li;
-  }));
-  let current = null;
-  function setStage(id) {
-    const lanes = [...gel.children];
-    const idx = lanes.findIndex((l) => l.dataset.stage === id);
-    if (idx < 0) return;
-    lanes.forEach((l, i) => {
-      l.classList.toggle("done", i < idx);
-      l.classList.toggle("active", i === idx);
-    });
-    current = id;
-  }
-
-  let pending = "";
-  let flushQueued = false;
-  function appendLog(text) {
-    // timestamped copy for timing runs (autorun-result "log")
-    if (globalThis.bioTimings) (globalThis.bioLog ||= []).push(((performance.now() / 1000) | 0) + " " + text);
-    pending += text + "\n";
-    if (!flushQueued) {
-      flushQueued = true;
-      // a timer, not requestAnimationFrame: keeps flushing while the tab is in the background
-      setTimeout(() => {
-        const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
-        const frag = document.createDocumentFragment();
-        for (const line of pending.split("\n")) {
-          if (!line) continue;
-          const span = document.createElement("span");
-          if (line.startsWith("$ ")) span.className = "cmd";
-          else if (/ERROR|Traceback|aborted/i.test(line)) span.className = "err";
-          span.textContent = line + "\n";
-          frag.append(span);
-        }
-        logEl.append(frag);
-        if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-        pending = "";
-        flushQueued = false;
-      }, 100);
-    }
-  }
-
-  const t0 = performance.now();
-  const timer = setInterval(() => {
-    const s = Math.round((performance.now() - t0) / 1000);
-    elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  }, 1000);
-
-  registerTools(wf.tools);
-  // Reference data for the tools (read from the browser's storage on demand).
-  const dataReady = wf.data ? datastore.filesFor(wf.data).then(setDataFiles) : Promise.resolve();
-  const inputPaths = files.map((f) => "/input/" + f.name);
-  let worker = null;
-  let pool = { terminate() {} };
-
-  function finish() {
-    clearInterval(timer);
-    worker?.terminate();
-    pool.terminate();
-    clearFileCache();
-    running = null;
-    runBtn.disabled = false;
-    runBtn.textContent = wf.againLabel || "Assemble again";
-    delete document.body.dataset.running;
-  }
-  function done(code, outputs) {
-    finish();
-    const ok = code === 0 && outputName(wf.outputs.find((o) => o.primary), outputs);
-    [...gel.children].forEach((l) => {
-      l.classList.remove("active");
-      if (ok) l.classList.add("done");
-    });
-    if (!ok && current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
-    $("h3", progress).textContent = ok ? `Finished in ${elapsed.textContent}` : "Stopped with an error";
-    showResults(wf, root, outputs, ok, files);
-  }
-  function failed(message) {
-    finish();
-    appendLog(message);
-    $("h3", progress).textContent = "Stopped with an error";
-    if (current) gel.querySelector(`[data-stage="${current}"]`)?.classList.add("failed");
-  }
-
-  // Drivers that are themselves page tools (Snippy: Perl) run here, no worker.
-  if (wf.runOnPage) {
-    running = { timer };
-    const onLine = (line) => {
-      appendLog(line);
-      const st = wf.stageFromLine?.(line);
-      if (st) setStage(st);
-    };
-    dataReady
-      .then(() => wf.runOnPage({ files, inputPaths, values, onLine, env: wf.buildEnv(values) }))
-      .then(({ code, outputs }) => done(code, outputs), (err) => failed(String((err && err.stack) || err)));
-    return;
-  }
-
-  worker = new Worker(wf.worker, { type: "module" });
-  serveTools(worker, { inputs: files, onLine: appendLog });
-  // Helper Pythons for parallel Python stages (Flye), started on demand.
-  if (wf.python?.helperSetup) {
-    pool = servePython(worker, { inputs: files, onLine: appendLog,
-      packages: wf.python.packages, setup: wf.python.helperSetup });
-  }
-  running = { worker, timer };
-
-  worker.onmessage = (e) => {
-    const m = e.data;
-    if (m.type === "log") appendLog(m.text);
-    else if (m.type === "stage") setStage(wf.stageFor ? wf.stageFor(m.name) : m.name);
-    else if (m.type === "done") done(m.code, m.outputs);
-    else if (m.type === "error") failed(m.message);
-  };
-  worker.onerror = (e) => {
-    finish();
-    appendLog("Worker error: " + e.message);
-  };
-  dataReady.then(() => worker.postMessage({
-    type: "run", files, args: wf.buildArgs(values, inputPaths), env: wf.buildEnv(values),
-    data: wf.data ? { name: wf.data.name, extras: (wf.data.extras || []).map(({ name, mount }) => ({ name, mount })) } : null,
-    // helper Pythons for parallel stages; each holds a full Pyodide, so cap the count
-    pythonWorkers: Math.min(values.threads, 8),
-  }), (err) => failed("Database not readable: " + err));
-}
-
-/**
- * A workflow's tools: name -> "url base" (WebAssembly tool), or { base, preload,
- * spawn } (with packages / running other programs), or { runner, path } (a script).
- */
-function registerTools(tools) {
-  for (const [name, spec] of Object.entries(tools)) {
-    if (typeof spec === "string") registerTool(name, spec);
-    else if (spec.runner) registerScript(name, spec.runner, spec.path);
-    else registerTool(name, spec.base, spec);
-  }
-}
-
-/** An output's file name: fixed (`name`) or the produced file ending in `suffix`. */
-function outputName(out, outputs) {
-  if (out.name) return outputs[out.name] ? out.name : null;
-  return Object.keys(outputs).find((k) => k.endsWith(out.suffix)) || null;
-}
-
-/**
- * "Open in genome browser": the files a workflow names in wf.browse, each an
- * output spec ({ name } or { suffix }, as in wf.outputs) or { input: RegExp } for
- * one of the files the user gave (Snippy's reference).
- */
-function addBrowseButton(wf, downloads, outputs, inputs) {
-  const files = [];
-  for (const spec of wf.browse) {
-    if (spec.input) {
-      const f = inputs.find((x) => spec.input.test(x.name));
-      if (f) files.push(f);
-      continue;
-    }
-    const name = outputName(spec, outputs);
-    if (name) files.push(new File([outputs[name]], name));
-  }
-  if (!files.length) return;
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "browse";
-  b.textContent = "Open in genome browser";
-  b.title = files.map((f) => f.name).join(", ");
-  b.addEventListener("click", () => {
-    openWorkflow(genomeBrowser);
-    genomeBrowser.open(files);
-  });
-  downloads.prepend(b);
-}
-
-// --- reference databases ----------------------------------------------------------------
-/** Status and install controls for a workflow's database (wf.data). */
-function setupData(wf, root, onReady) {
-  const panel = $("#data-panel", root);
-  const state = $("#data-state", panel);
-  const bar = $("#data-progress", panel);
-  const folderInput = $("#data-folder", panel);
-  const fmtGB = (b) => (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB";
-
-  const extras = wf.data.extras || [];
-  async function missingExtras() {
-    const out = [];
-    for (const x of extras) if (!(await datastore.status(x.name))) out.push(x);
-    return out;
-  }
-  async function show() {
-    const st = await datastore.status(wf.data.name);
-    const missing = st ? await missingExtras() : extras;
-    const ready = !!st && !missing.length;
-    panel.classList.toggle("ready", ready);
-    state.textContent = ready
-      ? `Installed (${fmtGB(st.bytes)}, ${st.files} files${extras.length ? " + " + extras.map((x) => x.label).join(", ") : ""}). Stored in this browser; nothing is uploaded.`
-      : st
-        ? `Also needs: ${missing.map((x) => x.label).join(", ")}.`
-        : `Not installed yet. Needs about ${fmtGB(wf.data.bytes)} of browser storage, once.`;
-    $("#data-remove", panel).hidden = !st;
-    onReady(ready);
-    return { st, missing };
-  }
-  // Extras (e.g. a current AMRFinderPlus database) always come from their mirror.
-  async function installExtras(onProgress) {
-    for (const x of await missingExtras()) {
-      await datastore.installFromUrl(x.name, x.mirror, { onProgress, version: x.label });
-    }
-  }
-
-  async function install(fn) {
-    const { quota, usage } = await datastore.quota();
-    if (fn && quota && quota - usage < wf.data.bytes * 1.05) {
-      state.textContent = `Not enough browser storage: ${fmtGB(wf.data.bytes)} needed, ` +
-        `${fmtGB(Math.max(0, quota - usage))} available. Free up disk space and try again.`;
-      return;
-    }
-    await datastore.persist();
-    panel.classList.add("busy");
-    bar.hidden = false;
-    const progress = ({ done, total, file }) => {
-      bar.value = total ? done / total : 0;
-      state.textContent = `Installing… ${fmtGB(done)} of ${fmtGB(total)} (${file})`;
-    };
-    try {
-      if (fn) await fn(progress);
-      await installExtras(progress);
-    } catch (err) {
-      state.textContent = "Install failed: " + (err.message || err);
-      panel.classList.remove("busy");
-      bar.hidden = true;
-      return;
-    }
-    panel.classList.remove("busy");
-    bar.hidden = true;
-    show();
-  }
-
-  folderInput.addEventListener("change", () => {
-    if (!folderInput.files.length) return;
-    install((onProgress) => datastore.installFromFolder(wf.data.name, folderInput.files, {
-      onProgress, check: wf.data.check, version: wf.data.version,
-    }));
-  });
-  const dl = $("#data-download", panel);
-  dl.hidden = true;
-  if (wf.data.mirror) { // offer the download only where a mirror answers
-    fetch(wf.data.mirror.replace(/\/$/, "") + "/manifest.json", { method: "HEAD" })
-      .then((r) => { dl.hidden = !r.ok; }, () => {});
-  }
-  dl.addEventListener("click", () =>
-    install((onProgress) => datastore.installFromUrl(wf.data.name, wf.data.mirror, { onProgress, version: wf.data.version })));
-  $("#data-remove", panel).addEventListener("click", async () => {
-    await datastore.remove(wf.data.name);
-    for (const x of extras) await datastore.remove(x.name);
-    show();
-  });
-  // An installed main database with a missing extra: fetch the extra now.
-  show().then(({ st, missing }) => { if (st && missing.length) install(null); });
-}
-
-// --- results ---------------------------------------------------------------------------
-async function showResults(wf, root, outputs, ok, inputs = []) {
-  const results = $("#results", root);
-  const downloads = $("#downloads", root);
-  downloads.replaceChildren();
-  for (const out of wf.listOutputs ? wf.listOutputs(outputs) : wf.outputs) {
-    const name = outputName(out, outputs);
-    if (!name) continue;
-    const blob = outputs[name];
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    a.className = out.primary ? "primary" : "";
-    a.innerHTML = `<span></span><small></small>`;
-    a.querySelector("span").textContent = out.label;
-    a.querySelector("small").textContent = name;
-    downloads.append(a);
-  }
-  if (ok && wf.browse) addBrowseButton(wf, downloads, outputs, inputs);
-  results.hidden = false;
-  const verdict = $("#verdict", root);
-  if (wf.renderResults) {
-    await wf.renderResults(root, outputs, ok, { outputName: (o) => outputName(o, outputs) });
-    return;
-  }
-
-  const contigs = ok ? await wf.contigs(outputs) : null;
-  if (!contigs || !contigs.length) {
-    verdict.textContent = "No assembly was produced. Check the log for details.";
-    verdict.className = "verdict partial";
-    $("#stats", root).replaceChildren();
-    $("#contig-table", root).replaceChildren();
-    $("#contig-map", root).replaceChildren();
-    return;
-  }
-
-  const s = summarize(contigs);
-  // Short-read assemblers do not report circularity.
-  const shapes = wf.circularity !== false;
-  verdict.className = "verdict";
-  verdict.textContent = !shapes
-    ? `${s.count} contig${s.count === 1 ? "" : "s"}; half the assembly is in contigs of ${formatBp(s.n50).join(" ")} or longer.`
-    : s.count === 1 && s.circular === 1
-      ? "One circular contig: likely a complete chromosome."
-      : `${s.count} contig${s.count === 1 ? "" : "s"}, ${s.circular} circular.`;
-
-  const stat = (label, [v, unit]) => `<div><dt>${label}</dt><dd>${v}<small>${unit}</small></dd></div>`;
-  $("#stats", root).innerHTML = [
-    stat("Total length", formatBp(s.total)),
-    stat("Contigs", [s.count, ""]),
-    stat("N50", formatBp(s.n50)),
-    stat("Largest", formatBp(s.largest)),
-    shapes ? stat("Circular", [s.circular, ""]) : "",
-    wf.coverage === false ? "" : stat(wf.coverageLabel || "Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
-  ].join("");
-
-  const table = $("#contig-table", root);
-  const cov = wf.coverage !== false;
-  table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th>${cov ? '<th class="num">Coverage</th>' : ""}
-    ${shapes ? '<th>Shape</th><th class="hide-sm">Repeat</th>' : ""}</tr></thead>`;
-  const tbody = document.createElement("tbody");
-  const SHOWN = 500; // a fragmented short-read assembly can have thousands of contigs
-  for (const c of contigs.slice(0, SHOWN)) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td></td><td class="num"></td>` + (cov ? `<td class="num"></td>` : "") +
-      (shapes ? `<td></td><td class="hide-sm"></td>` : "");
-    const td = [...tr.children];
-    td[0].textContent = c.name;
-    td[1].textContent = c.length.toLocaleString();
-    if (cov) td[2].textContent = (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×";
-    const k = cov ? 3 : 2;
-    if (shapes) {
-      td[k].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
-      td[k + 1].textContent = c.repeat ? "yes" : "";
-    }
-    tbody.append(tr);
-  }
-  if (contigs.length > SHOWN) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="${(shapes ? 5 : 3) - (cov ? 0 : 1)}" class="more"></td>`;
-    tr.firstChild.textContent = `…and ${(contigs.length - SHOWN).toLocaleString()} shorter contigs (all are in the download)`;
-    tbody.append(tr);
-  }
-  table.append(tbody);
-  drawContigMap($("#contig-map", root), contigs);
-  $("#contig-map", root).closest("figure").querySelector("figcaption").textContent = shapes
-    ? "Contigs to scale. Rings are circular (complete) sequences; bars are linear."
-    : "The 40 longest contigs, to scale.";
-}
-
-/** Circular contigs as rings (circumference ∝ length), linear contigs as bars. */
-function drawContigMap(svg, contigs) {
-  const NS = "http://www.w3.org/2000/svg";
-  const W = 760;
-  const PAD = 16;
-  const LABEL = 22;
-  const max = Math.max(...contigs.map((c) => c.length));
-  const maxR = 70;
-  const anyRing = contigs.some((c) => c.circular);
-  const ringR = (c) => Math.max(6, maxR * Math.sqrt(c.length / max));
-  // Lay items out in rows; a row is as tall as its tallest item.
-  const rows = [];
-  let row = { items: [], width: PAD, height: 0 };
-  for (const c of contigs.slice(0, 40)) {
-    // every slot is at least as wide as its label (12px monospace ≈ 7.3px/char)
-    const labelW = `${c.name} · ${formatBp(c.length).join(" ")}`.length * 7.3 + 10;
-    const item = c.circular
-      ? { c, kind: "ring", r: ringR(c), w: Math.max(2 * ringR(c) + 24, labelW), h: 2 * ringR(c) + 8 }
-      : { c, kind: "bar", len: Math.max(8, (W - 2 * PAD) * (c.length / max)), h: 10 };
-    if (item.kind === "bar") item.w = Math.max(item.len, labelW);
-    if (row.items.length && row.width + item.w > W - PAD) {
-      rows.push(row);
-      row = { items: [], width: PAD, height: 0 };
-    }
-    item.x = row.width;
-    row.items.push(item);
-    row.width += item.w + 16;
-    row.height = Math.max(row.height, item.h);
-  }
-  if (row.items.length) rows.push(row);
-
-  svg.replaceChildren();
-  let y = PAD;
-  for (const r of rows) {
-    for (const it of r.items) {
-      const label = document.createElementNS(NS, "text");
-      label.textContent = `${it.c.name} · ${formatBp(it.c.length).join(" ")}`;
-      if (it.kind === "ring") {
-        const cx = it.x + it.w / 2;
-        const cy = y + r.height / 2;
-        const circle = document.createElementNS(NS, "circle");
-        circle.setAttribute("class", "ring");
-        circle.setAttribute("cx", cx);
-        circle.setAttribute("cy", cy);
-        circle.setAttribute("r", it.r);
-        circle.setAttribute("stroke-width", Math.max(3, it.r / 7));
-        svg.append(circle);
-        label.setAttribute("x", cx);
-        label.setAttribute("y", y + r.height + 16);
-        label.setAttribute("text-anchor", "middle");
-      } else {
-        const by = y + (r.height - 10) / 2;
-        const rect = document.createElementNS(NS, "rect");
-        rect.setAttribute("class", "bar");
-        rect.setAttribute("x", it.x);
-        rect.setAttribute("y", by);
-        rect.setAttribute("width", it.len);
-        rect.setAttribute("height", 10);
-        rect.setAttribute("rx", 3);
-        svg.append(rect);
-        label.setAttribute("x", it.x);
-        label.setAttribute("y", y + r.height + 16);
-      }
-      svg.append(label);
-    }
-    y += r.height + LABEL + (anyRing ? 12 : 6);
-  }
-  svg.setAttribute("viewBox", `0 0 ${W} ${y + PAD / 2}`);
-}
-
-openWorkflow(WORKFLOWS[0]);
-
-// Open a workflow with files and form settings (e.g. Bakta's results -> AMR screening).
-globalThis.bioOpenWith = (id, files, settings = {}) => {
-  const wf = WORKFLOWS.find((w) => w.id === id);
-  if (!wf || running) return;
-  openWorkflow(wf);
-  for (const [k, v] of Object.entries(settings)) { const el = $("#" + k); if (el) el.value = v; }
-  const dt = new DataTransfer();
-  for (const f of files) dt.items.add(f);
-  $("#reads").files = dt.files;
-  $("#reads").dispatchEvent(new Event("change"));
-  $("#workflow").scrollIntoView({ behavior: "smooth" });
+const ICON = {
+  samples: '<path d="M3 5.5h14M3 10h14M3 14.5h14"/>',
+  compare: '<path d="M4 4v5h6M4 9v7h6M10 6.5h6M10 11.5h0M10 16h6M10 6.5v0M10 14v4M10 4.5v4"/>',
+  browser: '<path d="M3 5h14M3 10h6M12 10h5M3 15h9M15 15h2"/>',
+  data: '<ellipse cx="10" cy="5" rx="6" ry="2.3"/><path d="M4 5v10c0 1.3 2.7 2.3 6 2.3s6-1 6-2.3V5M4 10c0 1.3 2.7 2.3 6 2.3s6-1 6-2.3"/>',
+  plus: '<path d="M10 4v12M4 10h12"/>',
+  play: '<path d="M6.5 4.5v11l9-5.5z" fill="currentColor" stroke="none"/>',
+  sun: '<circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/>',
+  moon: '<path d="M16 11.5A6.5 6.5 0 0 1 8.5 4a6.5 6.5 0 1 0 7.5 7.5z"/>',
+  arrow: '<path d="M4 10h12M11 5l5 5-5 5"/>',
+  x: '<path d="M5 5l10 10M15 5L5 15"/>',
 };
+const icon = (name) => h("span.icon", { html: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>` });
+
+const bp = (n) => formatBp(n).join(" ");
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const STATUS = { ready: "Ready to run", waiting: "Waiting", queued: "Queued", running: "Running", done: "Done",
+  failed: "Failed", stale: "Out of date", skipped: "Skipped" };
+
+// --- theme --------------------------------------------------------------------------
+const themePref = () => { try { return localStorage.getItem("theme"); } catch { return null; } };
+const isDark = () => (themePref() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+function applyTheme() { document.documentElement.dataset.theme = isDark() ? "dark" : "light"; }
+applyTheme();
+
+// --- routing ------------------------------------------------------------------------
+let view = null; // { update() }
+let shownHash = null;
+function go(hash) {
+  if (location.hash !== hash) location.hash = hash;
+  show();
+}
+addEventListener("hashchange", () => show());
+
+function parseRoute() {
+  const p = (location.hash.replace(/^#\/?/, "") || "").split("/").map(decodeURIComponent);
+  if (p[0] === "s" && project.samples.some((s) => s.id === p[1])) return { name: "sample", id: p[1], key: p[2] || "overview" };
+  if (p[0] === "tool" && TOOLS.some((w) => w.id === p[1])) return { name: "tool", id: p[1] };
+  if (["compare", "browser", "data"].includes(p[0])) return { name: p[0] };
+  return { name: "samples" };
+}
+let route = { name: "samples" };
+
+function show(force = false) {
+  if (!force && shownHash === location.hash) return;
+  shownHash = location.hash;
+  route = parseRoute();
+  const main = $("#view");
+  main.className = "view view-" + route.name;
+  main.scrollTop = 0;
+  view = VIEWS[route.name](main, route);
+  renderChrome();
+}
+
+// --- refresh on change (throttled; a timer so background tabs keep up) -----------------
+let dirty = false;
+function schedule() {
+  if (dirty) return;
+  dirty = true;
+  setTimeout(() => { dirty = false; renderChrome(); view?.update?.(); }, 80);
+}
+project.subscribe(schedule);
+onStepChange(schedule);
+
+// --- sidebar and top bar ----------------------------------------------------------------
+function sampleDot(s) {
+  const defs = project.stepDefs(s);
+  const sts = defs.map((d) => project.statusOf(s, d.key));
+  const st = sts.includes("running") ? "running" : sts.includes("queued") || s.pipeline ? "queued"
+    : sts.includes("failed") ? "failed" : sts.every((x) => x === "done") ? "done"
+      : sts.includes("done") ? "partial" : "idle";
+  return h("span.dot", { "data-st": st });
+}
+
+function renderChrome() {
+  const nav = $("#nav");
+  const link = (hash, label, ic, { count, active, cls = "" } = {}) => h("a.nav-item" + (cls ? "." + cls : ""),
+    { href: hash, "aria-current": active ? "page" : null }, ic && icon(ic), h("span.nav-label", label),
+    count ? h("span.count", String(count)) : null);
+  const r = route;
+  fill(nav, 
+    link("#/", "Samples", "samples", { count: project.samples.length, active: r.name === "samples" }),
+    project.samples.length ? h("div.nav-samples", project.samples.map((s) =>
+      h("a.nav-sample", { href: `#/s/${s.id}`, "aria-current": r.name === "sample" && r.id === s.id ? "page" : null, title: s.name },
+        sampleDot(s), h("span", s.name)))) : null,
+    link("#/compare", "Compare", "compare", { active: r.name === "compare" }),
+    link("#/browser", "Genome browser", "browser", { active: r.name === "browser" }),
+    h("div.nav-head", "Tools"),
+    h("div.nav-tools", TOOLS.map((w) => h("a.nav-tool", { href: `#/tool/${w.id}`, title: w.sub,
+      "aria-current": r.name === "tool" && r.id === w.id ? "page" : null },
+    h("span", w.name), toolSteps[w.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : null))),
+  );
+
+  const foot = $("#side-foot");
+  if (!foot.childElementCount) {
+    foot.append(
+      h("a.nav-item", { href: "#/data", id: "nav-data" }, icon("data"), h("span.nav-label", "Databases & storage")),
+      h("div.env", { title: caps.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}${c.ok ? "" : ": " + c.help}`).join("\n") },
+        h("span.dot", { "data-st": missing.length ? "failed" : "done" }),
+        h("span", missing.length ? "This browser can't run the tools" : "Runs on this computer. Nothing is uploaded.")),
+      h("button.theme", { type: "button", title: "Light or dark", "aria-label": "Switch between light and dark",
+        onclick: (e) => {
+          try { localStorage.setItem("theme", isDark() ? "light" : "dark"); } catch { /* private mode */ }
+          applyTheme();
+          fill(e.currentTarget, icon(isDark() ? "sun" : "moon"));
+        } }, icon(isDark() ? "sun" : "moon")),
+    );
+  }
+  $("#nav-data").setAttribute("aria-current", r.name === "data" ? "page" : "false");
+
+  // breadcrumb
+  const crumbs = $("#crumbs");
+  const s = r.name === "sample" && project.samples.find((x) => x.id === r.id);
+  const parts = r.name === "sample" && s ? [["#/", "Samples"], [null, s.name]]
+    : r.name === "tool" ? [[null, "Tools"], [null, TOOLS.find((w) => w.id === r.id).name]]
+      : r.name === "compare" ? [[null, "Compare"]] : r.name === "browser" ? [[null, "Genome browser"]]
+        : r.name === "data" ? [[null, "Databases & storage"]] : [[null, "Samples"]];
+  fill(crumbs, ...parts.flatMap(([href, label], i) => [
+    i ? h("span.sep", "/") : null, href ? h("a", { href }, label) : h("span", label)]).filter(Boolean));
+
+  // what is running
+  const jobs = $("#jobs");
+  const cur = currentStep();
+  const q = queued().length;
+  if (!cur) { fill(jobs, ); return; }
+  const o = cur.owner;
+  const label = o ? `${project.stepDefs(o.sample).find((d) => d.key === o.key)?.label || cur.wf.name} · ${o.sample.name}` : cur.wf.name;
+  fill(jobs, h("a.job", { href: routeOf(cur) },
+    h("span.dot", { "data-st": "running" }), h("span.job-name", label),
+    cur.stage ? h("span.job-stage", cur.stage) : null, h("span.job-time", clock(cur.seconds)),
+    q ? h("span.job-more", `+${q} queued`) : null));
+}
+function routeOf(step) {
+  if (step.owner) return `#/s/${step.owner.sample.id}/${step.owner.key}`;
+  if (step === compareStep) return "#/compare";
+  return `#/tool/${step.wf.id}`;
+}
+
+// --- toasts ---------------------------------------------------------------------------
+function toast(msg) {
+  const t = h("div.toast", { role: "status" }, msg);
+  $("#toasts").append(t);
+  setTimeout(() => t.classList.add("out"), 4200);
+  setTimeout(() => t.remove(), 4700);
+}
+
+// --- adding files -----------------------------------------------------------------------
+async function addFiles(files, into = null) {
+  if (!files.length) return;
+  const { added, updated, ignored } = await project.addFiles(files, into);
+  const bits = [];
+  if (added.length) bits.push(added.length === 1 ? `Added ${added[0].name}` : `Added ${added.length} samples`);
+  if (updated.length) bits.push(updated.length === 1 ? `Added files to ${updated[0].name}` : `Added files to ${updated.length} samples`);
+  if (ignored.length) bits.push(`Not reads or an assembly: ${ignored.join(", ")}`);
+  toast(bits.join(". ") || "Nothing to add");
+  if (into) show(true);
+  else if (added.length === 1 && !updated.length && project.samples.length === 1) go(`#/s/${added[0].id}`);
+  else if (route.name !== "samples") go("#/");
+  else show(true);
+}
+function chooseFiles(into = null) {
+  const input = $("#add-files");
+  input.onchange = () => { addFiles(Array.from(input.files), into); input.value = ""; };
+  input.click();
+}
+async function loadExample(btn) {
+  btn.disabled = true;
+  btn.textContent = "Loading the example…";
+  const get = async (url, name) => new File([await fetch(url).then((r) => r.blob())], name);
+  try {
+    const files = await Promise.all([
+      get("vendor/examples/ecoli_500kb_reads.fastq.gz", "ecoli_500kb_reads.fastq.gz"),
+      get("vendor/examples/GCF_000008865.2.fna.gz", "Ecoli_Sakai.fna.gz"),
+    ]);
+    const { added } = await project.addFiles(files);
+    const reads = added.find((s) => s.long.length);
+    if (reads) reads.presets = { flye: { "read-type": "--pacbio-raw", "genome-size": "500k" } };
+    go("#/");
+    show(true);
+  } catch (err) {
+    toast("The example could not be loaded: " + (err.message || err));
+    btn.disabled = false;
+    btn.textContent = "Try the example";
+  }
+}
+
+// whole-window drop on the samples pages
+{
+  const veil = $("#dropveil");
+  let depth = 0;
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  const here = () => route.name === "samples" || route.name === "sample";
+  addEventListener("dragenter", (e) => { if (hasFiles(e) && here()) { depth++; veil.hidden = false; } });
+  addEventListener("dragleave", () => { if (depth && --depth === 0) veil.hidden = true; });
+  addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    veil.hidden = true;
+    if (here()) addFiles(Array.from(e.dataTransfer.files));
+  });
+}
+
+// --- views ----------------------------------------------------------------------------
+const selected = new Set(); // sample ids ticked in the table
+const toolSteps = {};
+let compareStep = null;
+const browserHost = h("div.browser-host");
+
+function dataChips(s) {
+  const chips = [];
+  if (s.short.length) chips.push(h("span.tag", s.short.length === 2 ? "short reads, paired" : "short reads"));
+  if (s.long.length) chips.push(h("span.tag", "long reads"));
+  if (s.assembly) chips.push(h("span.tag", "assembly"));
+  return chips;
+}
+function pipelineDots(s) {
+  return h("span.dots", project.stepDefs(s).map((d) => {
+    const st = project.statusOf(s, d.key);
+    return h("span.dot", { "data-st": st, title: `${d.label}: ${st === "skipped" ? s.skipped[d.key] : STATUS[st]}` });
+  }));
+}
+function download(name, text) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text])), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const VIEWS = {
+  // ---- samples table ------------------------------------------------------------------
+  samples(main) {
+    if (!project.samples.length) {
+      fill(main, h("div.empty",
+        h("div.empty-mark", { html: '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="32" cy="32" r="21"/><path d="M32 11a21 21 0 0 1 18.2 10.5" stroke-width="5" class="acc"/><path d="M14 43a21 21 0 0 0 9 8" stroke-width="5"/></svg>' }),
+        h("h1", "Add your sequencing files"),
+        h("p", "Drop reads (FASTQ) or assemblies (FASTA) anywhere on this window. Files are grouped into samples by name, and every analysis runs on this computer."),
+        h("div.empty-actions",
+          h("button.btn.primary", { type: "button", onclick: () => chooseFiles() }, "Choose files"),
+          h("button.btn", { type: "button", onclick: (e) => loadExample(e.currentTarget) }, "Try the example")),
+        h("ul.empty-notes",
+          h("li", h("b", "Reads"), " are checked, assembled and polished."),
+          h("li", h("b", "Assemblies"), " are quality-checked, annotated, typed and screened for resistance genes and plasmids."),
+          h("li", h("b", "Several samples"), " can be compared in a core-genome tree."))));
+      return { update() { if (project.samples.length) show(true); } };
+    }
+    const bar = h("div.toolbar");
+    const wrap = h("div.table-card");
+    fill(main, h("div.page-head", h("h1", "Samples"), bar), wrap,
+      h("p.foot-hint", "Drop more files anywhere to add samples. Reads and assemblies with the same name go to one sample."));
+
+    function update() {
+      if (!project.samples.length) return show(true);
+      for (const id of [...selected]) if (!project.samples.some((s) => s.id === id)) selected.delete(id);
+      const sel = project.samples.filter((s) => selected.has(s.id));
+      const targets = sel.length ? sel : project.samples;
+      const idle = targets.filter((s) => !s.pipeline);
+      fill(bar, 
+        sel.length ? h("span.sel-count", `${sel.length} selected`) : null,
+        sel.length >= 2 ? h("button.btn.quiet", { type: "button", title: "The selected samples are one isolate: put their files together",
+          onclick: () => { project.mergeSamples(sel[0], sel.slice(1)); selected.clear(); } }, "Merge") : null,
+        sel.length ? h("button.btn.quiet", { type: "button", onclick: () => {
+          const busy = sel.filter(project.isBusy);
+          if (busy.length) return toast(`${busy[0].name} is running. Wait for it to finish.`);
+          for (const s of sel) project.removeSample(s);
+          selected.clear();
+        } }, "Remove") : null,
+        h("button.btn.quiet", { type: "button", onclick: () => download("samples.tsv", project.summaryTsv()) }, "Export table"),
+        h("button.btn", { type: "button", onclick: () => chooseFiles() }, icon("plus"), "Add files"),
+        h("button.btn.primary", { type: "button", disabled: !idle.length || missing.length > 0,
+          onclick: () => { for (const s of idle) project.runPipeline(s); } },
+        icon("play"), sel.length ? `Run pipeline (${sel.length})` : project.samples.length > 1 ? "Run all pipelines" : "Run pipeline"),
+      );
+      const all = project.samples.every((s) => selected.has(s.id));
+      const table = h("table.samples",
+        h("thead", h("tr",
+          h("th.chk", h("input", { type: "checkbox", checked: all, "aria-label": "Select all",
+            onchange: (e) => { for (const s of project.samples) e.target.checked ? selected.add(s.id) : selected.delete(s.id); update(); } })),
+          h("th", "Sample"), h("th", "Data"), h("th", "Species"), h("th", "Assembly"), h("th", "ST"),
+          h("th", "Resistance"), h("th", "Pipeline"))),
+        h("tbody", project.samples.map((s) => {
+          const f = s.facts;
+          const none = () => h("span.none", "–");
+          return h("tr", { class: selected.has(s.id) ? "sel" : "", onclick: () => go(`#/s/${s.id}`) },
+            h("td.chk", { onclick: (e) => e.stopPropagation() },
+              h("input", { type: "checkbox", checked: selected.has(s.id), "aria-label": `Select ${s.name}`,
+                onchange: (e) => { e.target.checked ? selected.add(s.id) : selected.delete(s.id); update(); } })),
+            h("td.name", h("a", { href: `#/s/${s.id}`, onclick: (e) => e.stopPropagation() }, s.name)),
+            h("td", h("span.tags", dataChips(s))),
+            h("td", f.species ? h("span", { class: f.species.mixed ? "warn" : "", title: f.species.flags.join(", ") },
+              h("i", f.species.name), f.species.mixed ? " · mixed?" : "") : none()),
+            h("td.mono", f.assembly ? `${bp(f.assembly.total)} · ${plural(f.assembly.contigs, "contig")}` : none()),
+            h("td.mono", f.mlst ? (f.mlst.st === "-" ? "none" : "ST" + f.mlst.st) : none()),
+            h("td", f.amr ? h("span", { title: f.amr.classes.join(", ") }, plural(f.amr.genes, "gene"),
+              f.amr.classes.length ? h("small", ` · ${plural(f.amr.classes.length, "class", "classes")}`) : null) : none()),
+            h("td", pipelineDots(s)));
+        })));
+      fill(wrap, table);
+    }
+    update();
+    return { update };
+  },
+
+  // ---- one sample ----------------------------------------------------------------------
+  sample(main, r) {
+    const s = project.samples.find((x) => x.id === r.id);
+    const defs = () => project.stepDefs(s);
+    if (r.key !== "overview" && !defs().some((d) => d.key === r.key)) r.key = "overview";
+
+    const name = h("input.sample-name", { value: s.name, "aria-label": "Sample name", spellcheck: false,
+      onchange: (e) => { project.renameSample(s, e.target.value); e.target.value = s.name; },
+      onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); } });
+    const actions = h("div.toolbar");
+    const rail = h("nav.rail", { "aria-label": "Steps" });
+    const content = h("div.step-pane");
+    fill(main, 
+      h("div.page-head", h("div.sample-title", name, h("span.tags", dataChips(s))), actions),
+      h("div.sample-body", rail, content));
+
+    let mountedSlot = null;
+    const dyn = h("div.step-notes");
+    const next = h("div.step-next");
+
+    function mountContent() {
+      if (r.key === "overview") { mountedSlot = "overview"; return; }
+      const def = defs().find((d) => d.key === r.key);
+      const step = project.getStep(s, r.key);
+      mountedSlot = r.key + ":" + def.wf.id;
+      const methods = r.key === "assemble" ? project.methodsFor(s) : [];
+      const head = h("div.step-head",
+        h("div", h("h2", def.label), h("p.step-sub", def.wf.sub)),
+        methods.length > 1 ? h("div.seg", { role: "group", "aria-label": "Assembly method" }, methods.map((m) =>
+          h("button", { type: "button", "aria-pressed": String(m.id === project.methodOf(s)), title: m.note,
+            onclick: () => {
+              if (project.statusOf(s, "assemble") === "running" || project.statusOf(s, "assemble") === "queued") return toast("Wait for the assembly to finish.");
+              project.setMethod(s, m.id);
+            } }, m.label))) : null);
+      fill(content, head, next, dyn, step.root);
+      project.prepare(s, r.key).then(update);
+    }
+
+    function overview() {
+      const f = s.facts;
+      const card = (key, label, value, sub) => {
+        const def = defs().find((d) => d.key === key);
+        const st = def ? project.statusOf(s, key) : "";
+        return h("a.fact", { href: def ? `#/s/${s.id}/${key}` : null, "data-st": st },
+          h("span.fact-label", label, def ? h("span.dot", { "data-st": st }) : null),
+          value ? h("span.fact-value", value) : h("span.fact-value.none", st === "running" ? "Running…" : st === "queued" ? "Queued" : st === "failed" ? "Failed" : st === "skipped" ? "Skipped" : "Not run yet"),
+          h("span.fact-sub", sub || (st === "skipped" ? s.skipped[key] : "")));
+      };
+      const qcKey = defs().find((d) => d.key.startsWith("qc-"))?.key;
+      const cards = [];
+      if (qcKey) {
+        const qcDone = project.statusOf(s, qcKey) === "done";
+        cards.push(card(qcKey, "Species", f.species ? h("i", f.species.name) : qcDone && h("span.unknown", "Not checked"),
+          f.species ? (f.species.mixed ? "Possible contamination: " + f.species.flags.join(", ") : `${f.species.share.toFixed(0)}% of identified k-mers`)
+            : qcDone ? "Install the species database to identify the sample." : ""));
+      }
+      cards.push(card(defs().some((d) => d.key === "assemble") ? "assemble" : null, "Assembly",
+        f.assembly && bp(f.assembly.total),
+        f.assembly ? `${plural(f.assembly.contigs, "contig")} · N50 ${bp(f.assembly.n50)} · ${f.assembly.source}` : ""));
+      cards.push(card("quality", "Completeness", f.quality && !Number.isNaN(f.quality.completeness) && f.quality.completeness.toFixed(1) + "%",
+        f.quality ? `${f.quality.contamination.toFixed(2)}% contamination` : ""));
+      cards.push(card("typing", "Sequence type", f.mlst && (f.mlst.st === "-" ? "No ST" : "ST" + f.mlst.st), f.mlst ? f.mlst.scheme : ""));
+      cards.push(card("amr", "Resistance", f.amr && plural(f.amr.genes, "gene"),
+        f.amr ? [f.amr.classes.slice(0, 6).join(", "), f.amr.virulence ? plural(f.amr.virulence, "virulence gene") : ""].filter(Boolean).join(" · ") : ""));
+      cards.push(card("annotate", "Genes", f.annotation && f.annotation.cds.toLocaleString(),
+        f.annotation ? `${f.annotation.trna} tRNA · ${f.annotation.rrna} rRNA` : ""));
+      cards.push(card("plasmids", "Plasmids", f.plasmids && f.plasmids.text, f.notes?.plasmids && !f.plasmids ? f.notes.plasmids : ""));
+
+      const todo = defs().filter((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)));
+      const files = [...s.short, ...s.long, ...(s.assembly ? [s.assembly] : [])];
+      const runBox = h("div.run-box",
+        h("div", h("h3", s.pipeline ? "Pipeline running" : todo.length ? "Run the pipeline" : "All steps are done"),
+          h("p", s.pipeline ? "Steps run one after another. You can open any step to watch it, or leave this page."
+            : todo.length ? `Runs ${todo.length === 1 ? "one step" : todo.length + " steps"}: ${todo.map((d) => d.label).join(", ")}. Each uses the result of the one before.`
+              : "Open a step to see its results and downloads.")),
+        todo.length && !s.pipeline ? h("button.btn.primary.big", { type: "button", disabled: missing.length > 0,
+          onclick: () => project.runPipeline(s) }, icon("play"), "Run pipeline") : null);
+      const pane = h("div.overview", runBox, h("div.facts", cards),
+        h("div.files", h("h3", "Files"), h("ul", files.map((x) => h("li", h("span.mono", x.name), h("span.size", fileSize(x.size))))),
+          h("button.link", { type: "button", onclick: () => chooseFiles(s) }, "Add files to this sample")));
+      fill(content, pane);
+      // steps that would be skipped for want of a database
+      if (todo.length && !s.pipeline) {
+        project.pipelinePreview(s).then((list) => {
+          const need = list.filter((d) => d.blocked);
+          if (!need.length || !pane.isConnected) return;
+          runBox.firstChild.append(h("p.need", "Will be skipped until their database is installed: ",
+            need.flatMap((d, i) => [i ? ", " : "", h("a", { href: `#/s/${s.id}/${d.key}` }, d.label)]), "."));
+        });
+      }
+    }
+
+    function update() {
+      if (!project.samples.includes(s)) return go("#/");
+      const ds = defs();
+      if (r.key !== "overview" && !ds.some((d) => d.key === r.key)) return go(`#/s/${s.id}`);
+      fill(actions, 
+        h("button.btn.quiet", { type: "button", onclick: () => {
+          if (project.isBusy(s)) return toast("This sample is running. Wait for it to finish.");
+          project.removeSample(s);
+          go("#/");
+        } }, "Remove"),
+        h("button.btn", { type: "button", onclick: () => chooseFiles(s) }, icon("plus"), "Add files"),
+        h("button.btn.primary", { type: "button", disabled: s.pipeline || missing.length > 0, onclick: () => project.runPipeline(s) },
+          icon("play"), s.pipeline ? "Pipeline running…" : "Run pipeline"));
+
+      fill(rail, 
+        h("a.rail-item", { href: `#/s/${s.id}`, "aria-current": r.key === "overview" ? "page" : null },
+          h("span.rail-label", "Overview")),
+        ...ds.map((d) => {
+          const st = project.statusOf(s, d.key);
+          const step = project.peekStep(s, d.key);
+          const sub = st === "running" ? `${step.stage || "starting"} · ${clock(step.seconds)}`
+            : st === "skipped" ? s.skipped[d.key]
+              : st === "done" ? (s.facts.notes?.[d.key] || "Done") : st === "ready" ? "" : STATUS[st];
+          return h("a.rail-item", { href: `#/s/${s.id}/${d.key}`, "aria-current": r.key === d.key ? "page" : null, "data-st": st },
+            h("span.dot", { "data-st": st }), h("span.rail-label", d.label), sub ? h("span.rail-sub", sub) : null);
+        }));
+
+      if (r.key === "overview") { overview(); return; }
+      const def = ds.find((d) => d.key === r.key);
+      if (mountedSlot !== r.key + ":" + def.wf.id) { mountContent(); return; }
+      const step = project.getStep(s, r.key);
+      const st = project.statusOf(s, r.key);
+      const wait = project.waitingOn(s, r.key);
+      content.classList.toggle("is-waiting", !!wait && !step.outputs);
+      const notes = [];
+      if (wait) {
+        const hasReads = s.short.length || s.long.length;
+        notes.push(h("div.callout",
+          h("div", h("strong", wait + "."), " ", hasReads ? "Run the assembly first; this step then uses its result." : "Add an assembly (FASTA) or reads to this sample."),
+          hasReads ? h("a.btn", { href: `#/s/${s.id}/assemble` }, "Go to Assembly") : h("button.btn", { type: "button", onclick: () => chooseFiles(s) }, "Add files")));
+      } else if (st === "stale") {
+        notes.push(h("div.callout", h("div", h("strong", "Out of date."), " An earlier step was run again since this result was made."),
+          h("button.btn", { type: "button", onclick: () => project.runStep(s, r.key) }, "Run again")));
+      } else if (st === "skipped") {
+        notes.push(h("div.callout", h("div", h("strong", "Skipped by the pipeline."), " ", s.skipped[r.key] + ".")));
+      } else if (st === "queued") {
+        notes.push(h("div.callout", h("div", h("strong", "Queued."), " Starts when the run before it finishes."),
+          h("button.btn", { type: "button", onclick: () => cancelQueued(step) }, "Take out of the queue")));
+      }
+      if ((r.key === "assemble" || r.key === "polish") && !wait && st !== "running") {
+        const kinds = ["short", "long"].filter((k) => s[k].length && project.usesCleanedReads(s, k));
+        if (kinds.length) notes.push(h("p.using", `Using the cleaned ${kinds.join(" and ")} reads from Read QC.`));
+      }
+      fill(dyn, ...notes);
+
+      const i = ds.findIndex((d) => d.key === r.key);
+      const nx = st === "done" ? ds.slice(i + 1).find((d) => project.statusOf(s, d.key) !== "done") : null;
+      const rest = ds.filter((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)));
+      fill(next, ...(st !== "done" ? [] : [
+        h("span.done-mark", h("span.dot", { "data-st": "done" }), `Done in ${clock(step.seconds)}`),
+        nx ? h("a.btn.primary", { href: `#/s/${s.id}/${nx.key}` }, `Next: ${nx.label}`, icon("arrow"))
+          : h("a.btn.primary", { href: `#/s/${s.id}` }, "Back to overview"),
+        rest.length > 1 && !s.pipeline ? h("button.btn", { type: "button", onclick: () => project.runPipeline(s) },
+          `Run the remaining ${rest.length} steps`) : null,
+      ]));
+    }
+    update();
+    return { update };
+  },
+
+  // ---- compare (core-genome tree) ----------------------------------------------------------
+  compare(main) {
+    compareStep ||= createStep(WORKFLOWS.find((w) => w.id === "phylo"));
+    const mine = new WeakSet();
+    const picker = h("div.panel.from-samples");
+    const filesOf = (s) => { const a = project.currentAssembly(s); return a ? [a] : [...s.short, ...s.long]; };
+    function renderPicker() {
+      if (!project.samples.length) {
+        fill(picker, h("p.muted", "No samples yet. Add files below, or add samples first and bring them in from here."));
+        return;
+      }
+      const boxes = project.samples.map((s) => h("label.check",
+        h("input", { type: "checkbox", value: s.id, checked: true }), s.name,
+        h("small", project.currentAssembly(s) ? " assembly" : " reads")));
+      fill(picker, 
+        h("div.from-head", h("span.label", "From your samples"),
+          h("button.btn", { type: "button", onclick: () => {
+            const ids = [...picker.querySelectorAll("input:checked")].map((x) => x.value);
+            const add = project.samples.filter((s) => ids.includes(s.id)).flatMap(filesOf);
+            for (const f of add) mine.add(f);
+            compareStep.setFiles([...compareStep.files.filter((f) => !mine.has(f) || add.includes(f)), ...add.filter((f) => !compareStep.files.includes(f))]);
+          } }, "Use the ticked samples")),
+        h("div.from-list", boxes),
+        h("p.muted", "Then add a reference genome (FASTA or GenBank) below and pick it as the reference."));
+    }
+    renderPicker();
+    fill(main, picker, compareStep.root);
+    compareStep.root.querySelector(".wf-head")?.after(picker);
+    return {};
+  },
+
+  // ---- one tool on its own -------------------------------------------------------------------
+  tool(main, r) {
+    const wf = TOOLS.find((w) => w.id === r.id);
+    const step = (toolSteps[wf.id] ||= createStep(wf));
+    fill(main, step.root);
+    return {};
+  },
+
+  browser(main) {
+    genomeBrowser.mount(browserHost);
+    fill(main, browserHost);
+    return {};
+  },
+
+  // ---- databases and storage -------------------------------------------------------------------
+  data(main) {
+    const usage = h("p.muted", "Checking storage…");
+    const list = h("div.data-list");
+    fill(main, h("div.page-head", h("h1", "Databases & storage")),
+      h("p.lede", "Some tools need a reference database. Each is downloaded once and kept in this browser's storage on this computer; nothing is uploaded."),
+      usage, list);
+    datastore.quota().then(({ quota, usage: used }) => {
+      usage.textContent = quota ? `Using ${(used / 1e9).toFixed(1)} GB of the ${(quota / 1e9).toFixed(0)} GB this browser allows.` : "";
+    }, () => { usage.textContent = ""; });
+    const seen = new Set();
+    for (const wf of TOOLS) {
+      if (!wf.data || seen.has(wf.data.name)) continue;
+      seen.add(wf.data.name);
+      const holder = h("div.data-item");
+      const tpl = $("#" + wf.template).content.querySelector("#data-panel");
+      holder.append(h("p.data-for", "Used by ", h("a", { href: `#/tool/${wf.id}` }, wf.name)), tpl.cloneNode(true));
+      list.append(holder);
+      setupData(wf, holder, () => {});
+    }
+    // the species-check database belongs to Read QC, which manages it itself
+    const probe = h("div");
+    probe.append($("#" + qc.template).content.cloneNode(true));
+    const panel = $("#species-db", probe);
+    if (panel) {
+      qc.setup(probe);
+      list.append(h("div.data-item", h("p.data-for", "Used by ", h("a", { href: "#/tool/qc" }, "Read QC"), " (optional)"), panel));
+    }
+    return {};
+  },
+};
+
+// --- links between steps ---------------------------------------------------------------------
+hooks.openBrowser = (files) => {
+  genomeBrowser.mount(browserHost);
+  go("#/browser");
+  genomeBrowser.open(files);
+};
+
+// Open a tool with files and settings (Bakta's results -> AMR screening).
+globalThis.bioOpenWith = (id, files, settings = {}) => {
+  const wf = TOOLS.find((w) => w.id === id);
+  if (!wf) return;
+  const step = (toolSteps[wf.id] ||= createStep(wf));
+  if (step.state === "running" || step.state === "queued") return toast(`${wf.name} is running. Wait for it to finish.`);
+  go(`#/tool/${id}`);
+  step.setFiles(files).then(() => {
+    for (const [k, v] of Object.entries(settings)) { const el = $("#" + k, step.root); if (el) el.value = v; }
+  });
+};
+
+addEventListener("beforeunload", (e) => {
+  if (project.samples.length || currentStep()) e.preventDefault();
+});
+
+show(true);
 
 // Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+  globalThis.benchtop = { project, go };
   // Render a results screen from sample outputs.
   globalThis.benchtopDebug = {
-    showResults: (outputs, id = "flye", inputs = []) =>
-      showResults(WORKFLOWS.find((w) => w.id === id), $("#workflow"), outputs, true, inputs),
+    showResults: (outputs, id = "flye", inputs = []) => {
+      go(`#/tool/${id}`);
+      return showResults(TOOLS.find((w) => w.id === id), toolSteps[id].root, outputs, true, inputs);
+    },
   };
   // ?wf=spades&autorun=<url>[,<url>]&type=--nano-hq&mode=--isolate&threads=8 : load
   // reads from URLs and run, then store timings in localStorage("autorun-result").
   // For timing in a tab that no automation debugger is attached to (an attached
   // debugger slows WebAssembly ~4x).
   const q = new URLSearchParams(location.search);
-  if (q.get("wf")) openWorkflow(WORKFLOWS.find((w) => w.id === q.get("wf")));
-  if (q.get("autorun")) {
+  if (q.get("wf") && TOOLS.some((w) => w.id === q.get("wf"))) go(`#/tool/${q.get("wf")}`);
+  if (q.get("autorun") && route.name === "tool") {
     (async () => {
-      const dt = new DataTransfer();
+      const step = toolSteps[route.id];
+      const root = step.root;
+      const files = [];
       for (const url of q.get("autorun").split(",")) {
-        const blob = await fetch(url).then((r) => r.blob());
-        dt.items.add(new File([blob], url.split("/").pop()));
+        files.push(new File([await fetch(url).then((r) => r.blob())], url.split("/").pop()));
       }
-      const input = $("#reads");
-      input.files = dt.files;
-      input.dispatchEvent(new Event("change"));
-      if (q.get("type")) $("#read-type").value = q.get("type");
-      if (q.has("mode")) $("#mode").value = q.get("mode"); // empty: standard SPAdes
-      if (q.get("threads")) $("#threads").value = q.get("threads");
+      await step.setFiles(files);
+      if (q.get("type")) $("#read-type", root).value = q.get("type");
+      if (q.has("mode")) $("#mode", root).value = q.get("mode"); // empty: standard SPAdes
+      if (q.get("threads")) $("#threads", root).value = q.get("threads");
       // &installdb=1: install a missing database from the mirror first (dev timing runs)
       await new Promise((r) => setTimeout(r, 1000));
-      const dl = document.querySelector("#data-download");
-      if (q.get("installdb") && dl && !dl.hidden && $("#run").disabled) dl.click();
+      const dl = $("#data-download", root);
+      if (q.get("installdb") && dl && !dl.hidden && $("#run", root).disabled) dl.click();
       // wait until the form is ready (database check or install)
-      for (let i = 0; i < 3000 && $("#run").disabled; i++) await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 3000 && $("#run", root).disabled; i++) await new Promise((r) => setTimeout(r, 200));
       const t0 = Date.now();
       globalThis.bioTimings = [];
       globalThis.bioLog = [];
-      $("#run").click();
-      const timer = setInterval(async () => {
-        if (document.body.dataset.running) return;
-        clearInterval(timer);
-        const lines = $("#log").textContent.split("\n")
-          .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));
-        const info = $("#results table")?.innerText || "";
-        // checksum of each .tsv/.tab result without # lines, to compare with native
-        const digests = {};
-        for (const a of document.querySelectorAll("a[download]")) {
-          if (!/\.(tsv|tab)$/.test(a.download)) continue;
-          const rows = (await (await fetch(a.href)).text()).split("\n").filter((l) => l && !l.startsWith("#"));
-          const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rows.join("\n")));
-          digests[a.download] = { rows: rows.length, sha256: [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("") };
-        }
-        try {
-          localStorage.setItem("autorun-result", JSON.stringify({
-            seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3").textContent,
-            stages: lines, contigs: info, tools: globalThis.bioTimings || [], digests,
-            log: (globalThis.bioLog || []).filter((l) => !/^\d+ \$ /.test(l)).slice(0, 400),
-          }));
-        } catch { /* storage unavailable */ }
-      }, 1000);
+      await step.submit();
+      const lines = $("#log", root).textContent.split("\n")
+        .filter((l) => />>>STAGE|Parallel stage|Computing consensus|Separating|Correcting|^=====/.test(l));
+      const info = $("#results table", root)?.innerText || "";
+      // checksum of each .tsv/.tab result without # lines, to compare with native
+      const digests = {};
+      for (const a of root.querySelectorAll("a[download]")) {
+        if (!/\.(tsv|tab)$/.test(a.download)) continue;
+        const rows = (await (await fetch(a.href)).text()).split("\n").filter((l) => l && !l.startsWith("#"));
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rows.join("\n")));
+        digests[a.download] = { rows: rows.length, sha256: [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("") };
+      }
+      try {
+        localStorage.setItem("autorun-result", JSON.stringify({
+          seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3", root).textContent,
+          stages: lines, contigs: info, tools: globalThis.bioTimings || [], digests,
+          log: (globalThis.bioLog || []).filter((l) => !/^\d+ \$ /.test(l)).slice(0, 400),
+        }));
+      } catch { /* storage unavailable */ }
     })();
   }
 }

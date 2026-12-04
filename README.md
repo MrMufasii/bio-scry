@@ -313,7 +313,12 @@ the table is iterated in a different order, so assemblies can differ by a few ba
 
 ```
 web/                          the web app (static files)
-  index.html, css/, js/app.js   UI: workflows, progress, results
+  index.html, css/app.css       page shell, one <template> per tool, styles
+  js/app.js                     the app: sidebar, routes (#/, #/s/<sample>/<step>, #/compare,
+                                #/tool/<id>, #/browser, #/data), views
+  js/core/project.js            samples, their steps and how each step gets its input
+  js/core/runner.js             a step (form, progress, results), the run queue, databases
+  fonts/                        IBM Plex Sans and Mono (OFL-1.1), served locally
   js/engine/tools.js            runs WebAssembly tools as "processes" (page main thread)
   js/engine/flye-worker.js      Flye's Python driver in Pyodide (module worker)
   js/engine/pyenv.js            shared Pyodide setup + client for tool/parallel requests
@@ -376,6 +381,29 @@ tools/typing/build.sh                 # mlst package (Perl + PubMLST db) for the
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
 ```
+
+## Using the app
+
+The app is organised around samples. Drop reads (FASTQ) or assemblies (FASTA) on the
+window: files with the same name stem become one sample (`S1_R1`/`S1_R2` pair up,
+`S1_long` or `S1_ont` join them, `S1.fasta` is its assembly). Each sample has a pipeline
+whose steps feed each other:
+
+    Read QC -> Assembly -> (Polish) -> Quality, Annotation, Typing, Resistance & virulence, Plasmids
+
+- The assembly method follows the reads (long: Flye or Raven; short: SPAdes; both:
+  Unicycler, or a long-read assembly polished with the short reads) and can be switched.
+- Read QC's cleaned reads go to the assembler; the assembly (polished if there is one)
+  goes to every later step as `<sample>.fasta`. Nothing is added twice.
+- "Run pipeline" queues every step that has not run. Steps run one at a time, on any
+  page; the top bar shows what is running. A step whose database is not installed is
+  skipped and says so. A result made from an input that has since changed is marked out
+  of date.
+- Compare builds the core-genome tree from the samples; every tool is also available on
+  its own under Tools, and databases are managed under Databases & storage.
+
+Samples and results are kept in memory: reloading the page clears them (downloads are
+the record). There is no way yet to stop a step once it has started.
 
 ## How the browser version works
 
@@ -456,5 +484,5 @@ Filtlong is GPL-3.0; Raven, Racon and spoa are MIT; mlst is GPL-2.0 and its
 PubMLST data are under PubMLST's terms; snp-sites and snp-dists are GPL-3.0,
 FastTree is GPL-2.0 or later (see each project).
 Bakta's database has its own terms (Zenodo record 10.5281/zenodo.14916843) and its
-component databases' licences apply to any mirror. Translated or ported code is a derivative work and keeps the
+component databases' licences apply to any mirror. The app's fonts, IBM Plex Sans and IBM Plex Mono, are under the SIL Open Font License 1.1 (web/fonts/LICENSE-IBM-Plex.txt). Translated or ported code is a derivative work and keeps the
 original licence and attribution.

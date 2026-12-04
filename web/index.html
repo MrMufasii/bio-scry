@@ -5,39 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Benchtop Genomics</title>
   <meta name="description" content="Free bacterial genomics that runs entirely in your browser. Nothing is uploaded.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='3' width='6' height='26' rx='1.5' fill='%231d1b16'/%3E%3Crect x='13' y='3' width='6' height='26' rx='1.5' fill='%231d1b16'/%3E%3Crect x='22' y='3' width='6' height='26' rx='1.5' fill='%231d1b16'/%3E%3Crect x='4' y='9' width='6' height='3' fill='%23e0592a'/%3E%3Crect x='13' y='16' width='6' height='3' fill='%23e0592a'/%3E%3Crect x='22' y='22' width='6' height='3' fill='%23e0592a'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='3' width='6' height='26' rx='1.5' fill='%2311161b'/%3E%3Crect x='13' y='3' width='6' height='26' rx='1.5' fill='%2311161b'/%3E%3Crect x='22' y='3' width='6' height='26' rx='1.5' fill='%2311161b'/%3E%3Crect x='4' y='9' width='6' height='3' fill='%23d9541f'/%3E%3Crect x='13' y='16' width='6' height='3' fill='%23d9541f'/%3E%3Crect x='22' y='22' width='6' height='3' fill='%23d9541f'/%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/ibm-plex-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <div class="grain" aria-hidden="true"></div>
-
-  <header class="masthead">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <div>
-        <h1>Benchtop Genomics</h1>
-        <p class="tagline">Bacterial genomics in your browser. <strong>Your data never leaves this computer.</strong></p>
-      </div>
+  <div class="app">
+    <aside class="side">
+      <a class="brand" href="#/" aria-label="Benchtop Genomics, samples">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="brand-name">Benchtop<small>Genomics</small></span>
+      </a>
+      <nav id="nav" class="nav" aria-label="Workspace"></nav>
+      <div id="side-foot" class="side-foot"></div>
+    </aside>
+    <div class="main">
+      <header class="top">
+        <div id="crumbs" class="crumbs"></div>
+        <div id="jobs" class="jobs" role="status" aria-live="polite"></div>
+      </header>
+      <main id="view" class="view"></main>
     </div>
-    <div id="compat" class="compat" role="status" aria-live="polite"></div>
-  </header>
-
-  <div class="layout">
-    <nav class="workflows" aria-label="Workflows">
-      <h2 class="eyebrow">Workflows</h2>
-      <ol id="workflow-list"></ol>
-    </nav>
-
-    <main id="workflow" class="sheet">
-      <!-- filled by app.js -->
-    </main>
   </div>
-
-  <footer class="colophon">
-    <p>Flye 2.9.6 · minimap2 2.24 · samtools 1.9 · Python via Pyodide. All compiled to WebAssembly and run locally.
-      Open source; each tool keeps its own licence.</p>
-  </footer>
+  <div id="dropveil" class="dropveil" hidden><div>Drop to add samples</div></div>
+  <div id="toasts" class="toasts"></div>
+  <input type="file" id="add-files" multiple hidden
+    accept=".fastq,.fq,.fastq.gz,.fq.gz,.fasta,.fa,.fna,.fas,.fsa,.fasta.gz,.fa.gz,.fna.gz">
 
   <template id="tpl-flye">
     <section class="wf-head">
