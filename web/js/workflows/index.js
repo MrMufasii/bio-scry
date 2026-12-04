@@ -9,12 +9,14 @@ import { phylo } from "./phylo.js";
 import { qc } from "./qc.js";
 import { typing } from "./typing.js";
 import { raven } from "./raven.js";
+import { quality } from "./quality.js";
 
 export const WORKFLOWS = [
   qc,
   flye,
   raven,
   spades,
+  quality,
   bakta,
   typing,
   { id: "plasmids", name: "Plasmids, virulence", sub: "MOB-suite · Kleborate", planned: true },
