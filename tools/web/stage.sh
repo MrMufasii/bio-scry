@@ -38,6 +38,7 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 [ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/polish/polypolish.wasm" ] || { echo "build first: TARGET=web tools/polish/build.sh" >&2; exit 1; }
 ls "$BUILD_ROOT"/polish-wheels/pypolca-*.whl >/dev/null 2>&1 || { echo "run first: tools/polish/setup-python.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/refasm/minimap2.wasm" ] && [ -f "$BUILD_ROOT/dist-web/refasm/refasm.zip" ] || { echo "build first: TARGET=web tools/refasm/build.sh, tools/refasm/setup.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/amr/abricate.zip" ] || { echo "build first: tools/amr/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/blast/blastdbcmd.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh (blastx, tblastn, makeblastdb, blastdbcmd too)" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/amrfinder/stxtyper.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh (with StxTyper)" >&2; exit 1; }
@@ -202,6 +203,11 @@ cp "$BUILD_ROOT"/dist-web/raven/raven.{js,wasm} "$VENDOR/raven/"
 rm -rf "$VENDOR/polish"; mkdir -p "$VENDOR/polish/wheels"
 cp "$BUILD_ROOT"/dist-web/polish/polypolish.{js,wasm} "$VENDOR/polish/"
 cp "$BUILD_ROOT"/polish-wheels/*.whl "$VENDOR/polish/wheels/"
+# Reference-guided assembly: minimap2 2.30 and refasm-depth (WebAssembly); the Perl
+# consensus driver, RagTag and the pysam stand-in (refasm.zip); wheels for RagTag correct
+rm -rf "$VENDOR/refasm"; mkdir -p "$VENDOR/refasm/wheels"
+cp "$BUILD_ROOT"/dist-web/refasm/{minimap2,refasm-depth}.{js,wasm} "$BUILD_ROOT/dist-web/refasm/refasm.zip" "$VENDOR/refasm/"
+cp "$BUILD_ROOT"/refasm-wheels/*.whl "$VENDOR/refasm/wheels/"
 
 # Plasmids: MOB-suite (Python, for Pyodide), Mash, the BLAST+ programs it adds, and
 # the zstd decoder for databases served as .zst (datastore.js)

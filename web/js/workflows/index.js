@@ -15,6 +15,7 @@ import { plasmids } from "./plasmids.js";
 import { unicycler } from "./unicycler.js";
 import { amr } from "./amr.js";
 import { quality } from "./quality.js";
+import { refasm } from "./refasm.js";
 
 export const WORKFLOWS = [
   qc,
@@ -22,6 +23,7 @@ export const WORKFLOWS = [
   raven,
   spades,
   unicycler,
+  refasm,
   polish,
   quality,
   bakta,

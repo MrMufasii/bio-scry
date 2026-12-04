@@ -1,0 +1,306 @@
+#!/usr/bin/env perl
+#
+# Reference-guided assembly from reads: map the reads to a reference, sort, and
+# call the sample's consensus genome with `samtools consensus`.
+#
+#   long reads   minimap2 -ax map-ont | map-hifi | map-pb   | samtools sort
+#   short reads  bwa mem (pairs or single files)            | samtools sort
+#   consensus    samtools consensus -a -d <min depth> (Bayesian mode; calibration
+#                by read type), positions below the minimum depth become N
+#
+# The same script is the driver on every target: natively it starts the native
+# tools found in PATH, in the browser (and under Node) it runs in the WebAssembly
+# Perl, whose shell starts the WebAssembly tools and connects them with pipes.
+# Only core Perl is used; refasm-depth (tools/refasm/refasm-depth.c) bins the depths.
+#
+# samtools consensus is run once, with every reference position kept
+# (-a --show-del yes --mark-ins): deleted bases appear as "*" and inserted bases
+# are prefixed with "_", so the result lines up with the reference. The consensus
+# FASTA is that output with the marks removed (identical to what samtools writes
+# without them; tools/refasm/test-node.sh checks this), and the same pass gives the
+# differences from the reference.
+#
+# Usage: refasm-consensus --ref ref.fa --outdir DIR --name SAMPLE --platform P
+#          (--long reads.fq ... | --pe R1.fq,R2.fq ... | --se reads.fq ...)
+#          [--cpus N] [--mindepth D] [--minmapq Q] [--indels apply|ignore]
+#          [--ambig n|iupac] [--config auto|none|hiseq|hifi|r10.4_sup|r10.4_dup|ultima]
+#   platforms: illumina, ont-r10, ont, hifi, clr
+use strict;
+use warnings;
+use Getopt::Long;
+
+my %PLATFORM = (
+    illumina  => { mapper => "bwa",      preset => "",         config => "hiseq",     mindepth => 10 },
+    "ont-r10" => { mapper => "minimap2", preset => "map-ont",  config => "r10.4_sup", mindepth => 5 },
+    ont       => { mapper => "minimap2", preset => "map-ont",  config => "none",      mindepth => 5 },
+    hifi      => { mapper => "minimap2", preset => "map-hifi", config => "hifi",      mindepth => 5 },
+    clr       => { mapper => "minimap2", preset => "map-pb",   config => "none",      mindepth => 5 },
+);
+my $LINE = 60;        # FASTA line length of the consensus
+
+my ($ref, $outdir, $name, $platform) = ("", "", "sample", "");
+my (@long, @pe, @se);
+my ($cpus, $mindepth, $minmapq, $indels, $ambig, $config) = (4, 0, 0, "apply", "n", "auto");
+GetOptions(
+    "ref=s" => \$ref, "outdir=s" => \$outdir, "name=s" => \$name, "platform=s" => \$platform,
+    "long=s" => \@long, "pe=s" => \@pe, "se=s" => \@se,
+    "cpus=i" => \$cpus, "mindepth=i" => \$mindepth, "minmapq=i" => \$minmapq,
+    "indels=s" => \$indels, "ambig=s" => \$ambig, "config=s" => \$config,
+) or die "refasm-consensus: bad options\n";
+
+sub msg { print STDERR "[refasm] @_\n"; }
+sub fail { msg("ERROR: @_"); exit 1; }
+sub sq { my $s = shift; $s =~ s/'/'\\''/g; return "'$s'"; }   # shell quoting
+my $hires = eval { require Time::HiRes; 1 };
+sub now { return $hires ? Time::HiRes::time() : time; }
+my $t_start = now();
+sub run {
+    my $cmd = shift;
+    msg("Running: $cmd");
+    my $t0 = now();
+    system($cmd) == 0 or fail("command failed (exit code " . ($? >> 8) . "): $cmd");
+    msg(sprintf("  finished in %.1f s", now() - $t0));
+}
+
+my $P = $PLATFORM{$platform} or fail("--platform must be one of: " . join(", ", sort keys %PLATFORM));
+$ref ne "" && -f $ref or fail("reference not found: '$ref'");
+$outdir ne "" or fail("--outdir is required");
+$name =~ s/[^A-Za-z0-9._-]+/_/g;
+$name = "sample" if $name eq "";
+$cpus = 1 if $cpus < 1;
+$mindepth = $P->{mindepth} if $mindepth < 1;
+$indels eq "apply" || $indels eq "ignore" or fail("--indels must be apply or ignore");
+$ambig eq "n" || $ambig eq "iupac" or fail("--ambig must be n or iupac");
+$config = $P->{config} if $config eq "auto";
+if ($P->{mapper} eq "bwa") {
+    @pe || @se or fail("no reads: give --pe R1,R2 or --se reads");
+    !@long or fail("--long reads need a long-read platform");
+} else {
+    @long or fail("no reads: give --long reads");
+    !@pe && !@se or fail("--pe/--se reads need --platform illumina");
+}
+for my $f (@long, @se, map { split /,/ } @pe) { -f $f or fail("reads not found: $f"); }
+
+# Everything below uses names relative to the output folder, so that the command
+# lines recorded in the BAM header do not depend on where it is.
+-d $outdir or mkdir $outdir or fail("cannot create $outdir: $!");
+chdir $outdir or fail("cannot enter $outdir: $!");
+-d "tmp" or mkdir "tmp" or fail("cannot create $outdir/tmp: $!");
+my $bam = "$name.bam";
+my $sort_threads = $cpus > 4 ? 4 : $cpus;
+my $sort = "samtools sort -@ $sort_threads -m 256M -T tmp/sort";
+
+# --- reference -------------------------------------------------------------------------
+msg("=== step: reference");
+msg("Sample $name; read type $platform; minimum depth $mindepth; indels: $indels; mixed positions: " .
+    ($ambig eq "iupac" ? "IUPAC codes" : "N"));
+if ($ref =~ /\.gz$/i) { run("gzip -dc " . sq($ref) . " > reference.fa"); }
+else { run("cp " . sq($ref) . " reference.fa"); }
+run("samtools faidx reference.fa");
+my (@refs, %ref_len);
+open(my $fai, "<", "reference.fa.fai") or fail("no reference index: $!");
+while (<$fai>) { my ($n, $l) = split /\t/; push @refs, $n; $ref_len{$n} = $l; }
+close $fai;
+@refs or fail("the reference has no sequences");
+
+# --- map + sort ------------------------------------------------------------------------
+msg("=== step: map");
+my $rg = "\@RG\\tID:$name\\tSM:$name";
+if ($P->{mapper} eq "minimap2") {
+    run("minimap2 -ax $P->{preset} --secondary=no -t $cpus -R " . sq($rg) . " reference.fa " .
+        join(" ", map { sq($_) } @long) . " | $sort -o $bam -");
+} else {
+    run("bwa index -p tmp/ref reference.fa");
+    my @libs = ((map { [split /,/] } @pe), (map { [$_] } @se));
+    my @parts;
+    for my $i (0 .. $#libs) {
+        my $out = @libs == 1 ? $bam : "tmp/lib" . ($i + 1) . ".bam";
+        run("bwa mem -t $cpus -R " . sq($rg) . " tmp/ref " . join(" ", map { sq($_) } @{ $libs[$i] }) .
+            " | $sort -o $out -");
+        push @parts, $out;
+    }
+    if (@parts > 1) {
+        run("samtools merge -@ $sort_threads -f -o $bam @parts");
+        unlink @parts;
+    }
+}
+run("samtools index -@ $sort_threads $bam");
+
+# --- consensus -------------------------------------------------------------------------
+msg("=== step: consensus");
+my $cons = "samtools consensus -@ $cpus -a -d $mindepth --min-MQ $minmapq --show-del yes";
+$cons .= $indels eq "apply" ? " --show-ins yes --mark-ins" : " --show-ins no";
+$cons .= " -X $config" if $config ne "none";
+$cons .= " -A" if $ambig eq "iupac";
+run("$cons -l 0 -o tmp/marked.fa $bam");
+
+# --- tables ----------------------------------------------------------------------------
+msg("=== step: tables");
+# reference sequences (upper case)
+my %ref_seq;
+{
+    open(my $fh, "<", "reference.fa") or fail("cannot read reference.fa: $!");
+    my $cur;
+    while (my $line = <$fh>) {
+        $line =~ s/[\r\n]+$//;
+        if ($line =~ /^>(\S+)/) { $cur = $1; $ref_seq{$cur} = ""; }
+        elsif (defined $cur) { $ref_seq{$cur} .= uc $line; }
+    }
+    close $fh;
+}
+
+# reads per reference sequence, and in all
+my (%reads, $flag_total, $flag_mapped);
+open(my $ix, "samtools idxstats $bam |") or fail("samtools idxstats: $!");
+while (<$ix>) { my ($n, undef, $m) = split /\t/; $reads{$n} = $m; }
+close $ix;
+open(my $fs, "samtools flagstat -@ $sort_threads $bam |") or fail("samtools flagstat: $!");
+while (<$fs>) {
+    $flag_total = $1 if /^(\d+) \+ \d+ primary$/;
+    $flag_mapped = $1 if /^(\d+) \+ \d+ primary mapped/;
+}
+close $fs;
+defined $flag_total && defined $flag_mapped or fail("could not read samtools flagstat");
+
+# depth: per window (for the plot) and per sequence, by refasm-depth (ours, C:
+# tools/refasm/refasm-depth.c) from samtools depth's text
+my (%depth_sum, %covered);
+run("samtools depth -aa $bam | refasm-depth $mindepth reference.fa.fai $name.depth.tsv tmp/depth-totals.tsv");
+open(my $dt, "<", "tmp/depth-totals.tsv") or fail("no depth totals: $!");
+while (<$dt>) { chomp; my ($n, $sum, $cov) = split /\t/; $depth_sum{$n} = $sum; $covered{$n} = $cov; }
+close $dt;
+
+
+# consensus: remove the marks, compare with the reference
+open(my $mk, "<", "tmp/marked.fa") or fail("no consensus was written: $!");
+open(my $fa, ">", "$name.consensus.fasta") or fail("cannot write consensus: $!");
+open(my $ch, ">", "$name.changes.tsv") or fail("cannot write changes: $!");
+open(my $bed, ">", "$name.changes.bed") or fail("cannot write changes: $!");
+print $ch "reference\tposition\ttype\treference_bases\tconsensus_bases\n";
+my (%st, $seq_name);
+my $one = sub {
+    my ($n, $m) = @_;
+    my $r = $ref_seq{$n};
+    defined $r or fail("consensus sequence $n is not in the reference");
+    my %s = (ins => 0, ins_bp => 0, del => 0, del_bp => 0, snp => 0, n => 0, ambig => 0);
+    my @events;   # [position (1-based), order, type, ref bases, consensus bases, bed start, bed end]
+
+    # inserted bases ("_x" after the reference position they follow)
+    my $col = $m;
+    if ($indels eq "apply") {
+        my $skipped = 0;
+        while ($m =~ /((?:_.)+)/g) {
+            my $at = $-[0] - $skipped;            # reference bases before the insertion
+            (my $bases = $1) =~ tr/_//d;
+            $skipped += length($1);
+            $s{ins}++; $s{ins_bp} += length($bases);
+            push @events, [$at, 1, "ins", "-", $bases, $at > 0 ? $at - 1 : 0, $at > 0 ? $at : 1];
+        }
+        $col =~ s/_.//g;
+    }
+    length($col) == length($r)
+        or fail("consensus of $n does not line up with the reference (" . length($col) . " vs " . length($r) . ")");
+
+    # deleted bases ("*")
+    while ($col =~ /(\*+)/g) {
+        my ($from, $len) = ($-[0], length($1));
+        $s{del}++; $s{del_bp} += $len;
+        push @events, [$from + 1, 0, "del", substr($r, $from, $len), "-", $from, $from + $len];
+    }
+    # positions without a call
+    my @bed;      # [start, end, label]
+    while ($col =~ /([Nn]+)/g) {
+        $s{n} += length($1);
+        push @bed, [$-[0], $-[0] + length($1), "N (no call: low depth or uncertain)"];
+    }
+    # substitutions: both bases are A, C, G or T and differ
+    my $uc = uc $col;
+    $s{ambig} = ($uc =~ tr/RYSWKMBDHV//);
+    (my $mc = $uc) =~ tr/ACGT/\xFF/;  $mc =~ tr/\xFF/\x00/c;
+    (my $mr = $r) =~ tr/ACGT/\xFF/;   $mr =~ tr/\xFF/\x00/c;
+    my $diff = ($uc ^ $r) & $mc & $mr;
+    while ($diff =~ /[^\x00]/g) {
+        my $p = $-[0];
+        $s{snp}++;
+        push @events, [$p + 1, 0, "snp", substr($r, $p, 1), substr($uc, $p, 1), $p, $p + 1];
+    }
+    $s{called} = ($mc =~ tr/\xFF//);
+    for my $e (sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @events) {
+        print $ch join("\t", $n, @$e[0, 2, 3, 4]), "\n";
+        my $label = $e->[2] eq "snp" ? "$e->[3]>$e->[4]"
+                  : $e->[2] eq "ins" ? "ins " . (length($e->[4]) > 20 ? length($e->[4]) . " bp" : $e->[4])
+                  :                    "del " . length($e->[3]) . " bp";
+        push @bed, [$e->[5], $e->[6], $label];
+    }
+    print $bed join("\t", $n, @$_), "\n" for sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] || $a->[2] cmp $b->[2] } @bed;
+
+    # the consensus itself
+    my $out = $m;
+    if ($indels eq "apply") { $out =~ tr/*_//d; }
+    else { $out =~ tr/*/N/; $s{n} += $s{del_bp}; }   # reference coordinates kept: a deleted base is N
+    $s{length} = length($out);
+    print $fa ">$n\n";
+    for (my $i = 0; $i < length($out); $i += $LINE) { print $fa substr($out, $i, $LINE), "\n"; }
+    $st{$n} = \%s;
+};
+while (my $line = <$mk>) {
+    $line =~ s/[\r\n]+$//;
+    if ($line =~ /^>(\S+)/) { $seq_name = $1; }
+    elsif (defined $seq_name && length $line) { $one->($seq_name, $line); }
+}
+close $mk; close $fa; close $ch; close $bed;
+%st or fail("no reads mapped to the reference: no consensus");
+
+# per reference sequence, and the totals
+my @cols = qw(reference length consensus_length alignments mean_depth pct_at_min_depth n_bases
+              snps insertions inserted_bp deletions deleted_bp ambiguous identity_pct);
+my %tot = map { $_ => 0 } qw(length consensus_length depth covered n snp ins ins_bp del del_bp ambig called);
+open(my $ct, ">", "$name.contigs.tsv") or fail("cannot write table: $!");
+print $ct join("\t", @cols), "\n";
+for my $n (@refs) {
+    my $len = $ref_len{$n};
+    my $s = $st{$n};
+    my $depth = ($depth_sum{$n} || 0) / $len;
+    my $cov = 100 * ($covered{$n} || 0) / $len;
+    $tot{length} += $len; $tot{depth} += $depth_sum{$n} || 0; $tot{covered} += $covered{$n} || 0;
+    if (!$s) {   # no reads on this sequence: it is not in the consensus
+        print $ct join("\t", $n, $len, 0, $reads{$n} || 0, sprintf("%.2f", $depth), sprintf("%.2f", $cov),
+            $len, 0, 0, 0, 0, 0, 0, "NA"), "\n";
+        $tot{n} += $len;
+        next;
+    }
+    $tot{consensus_length} += $s->{length};
+    $tot{$_} += $s->{$_} for qw(n snp ins ins_bp del del_bp ambig called);
+    print $ct join("\t", $n, $len, $s->{length}, $reads{$n} || 0, sprintf("%.2f", $depth), sprintf("%.2f", $cov),
+        $s->{n}, $s->{snp}, $s->{ins}, $s->{ins_bp}, $s->{del}, $s->{del_bp}, $s->{ambig},
+        $s->{called} ? sprintf("%.4f", 100 * (1 - $s->{snp} / $s->{called})) : "NA"), "\n";
+}
+close $ct;
+
+open(my $sm, ">", "$name.summary.tsv") or fail("cannot write summary: $!");
+my @summary = (
+    [sample => $name], [mode => "consensus"], [read_type => $platform],
+    [mapper => $P->{mapper} eq "bwa" ? "bwa mem" : "minimap2 -ax $P->{preset}"],
+    [consensus => "samtools consensus (Bayesian" . ($config ne "none" ? ", $config calibration" : "") . ")"],
+    [min_depth => $mindepth], [min_mapq => $minmapq], [indels => $indels],
+    [mixed_positions => $ambig eq "iupac" ? "IUPAC" : "N"],
+    [reads => $flag_total], [reads_mapped => $flag_mapped],
+    [pct_reads_mapped => $flag_total ? sprintf("%.2f", 100 * $flag_mapped / $flag_total) : "NA"],
+    [reference_sequences => scalar @refs], [consensus_sequences => scalar keys %st],
+    [reference_length => $tot{length}], [consensus_length => $tot{consensus_length}],
+    [mean_depth => sprintf("%.2f", $tot{depth} / $tot{length})],
+    [pct_at_min_depth => sprintf("%.2f", 100 * $tot{covered} / $tot{length})],
+    [n_bases => $tot{n}], [snps => $tot{snp}],
+    [insertions => $tot{ins}], [inserted_bp => $tot{ins_bp}],
+    [deletions => $tot{del}], [deleted_bp => $tot{del_bp}], [ambiguous => $tot{ambig}],
+    [identity_pct => $tot{called} ? sprintf("%.4f", 100 * (1 - $tot{snp} / $tot{called})) : "NA"],
+);
+print $sm "$_->[0]\t$_->[1]\n" for @summary;
+close $sm;
+
+msg(sprintf("Consensus: %d bp in %d sequence(s); %s%% of the reference at depth >= %d; %d N; " .
+    "%d substitutions, %d insertions, %d deletions against the reference.",
+    $tot{consensus_length}, scalar keys %st, sprintf("%.2f", 100 * $tot{covered} / $tot{length}), $mindepth,
+    $tot{n}, $tot{snp}, $tot{ins}, $tot{del}));
+msg(sprintf("=== step: done (%.1f s in all)", now() - $t_start));
+exit 0;
