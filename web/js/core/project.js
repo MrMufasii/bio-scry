@@ -427,7 +427,7 @@ async function updateFacts(s, key, step) {
       if (row && row.length > 2) f.mlst = { scheme: row[1], st: row[2] };
     } else if (key === "amr") {
       const rows = tsv(await text(out["amr-combined.tsv"]));
-      const amr = rows.filter((r) => /AMR/i.test(r.Type || ""));
+      const amr = rows.filter((r) => /resistance|AMR/i.test(r.Type || ""));
       const classes = [...new Set(amr.flatMap((r) => (r.Class || "").split("/")).filter(Boolean)
         .map((c) => c.toLowerCase()))].sort();
       f.amr = { genes: amr.length, classes, virulence: rows.filter((r) => /VIRULENCE/i.test(r.Type || "")).length };

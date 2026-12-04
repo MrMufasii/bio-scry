@@ -52,13 +52,21 @@ export function compareView(main) {
   const bar = h("div.grid-bar");
   const genesPane = h("div.compare-genes", bar, matrix);
   let token = 0;
+  let drawn = "";
   async function renderGenes() {
+    // only when something the matrix shows has changed (a run elsewhere refreshes every second)
+    const sig = kind + "|" + project.samples.map((s) => {
+      const st = project.peekStep(s, "amr");
+      return `${s.id}:${s.name}:${st?.state}:${st?.outputs?.["amr-combined.tsv"]?.size}:${st?.startedAt}`;
+    }).join("|");
+    if (sig === drawn && genesPane.isConnected) return;
+    drawn = sig;
     const mine2 = ++token;
     const data = [];
     for (const s of project.samples) data.push([s, await amrRows(s)]);
     if (mine2 !== token) return;
     const have = data.filter(([, rows]) => rows);
-    const want = (r) => (kind === "AMR" ? /AMR/i.test(r.Type) : kind === "Virulence" ? /VIRULENCE/i.test(r.Type) : true);
+    const want = (r) => (kind === "AMR" ? /resistance|AMR/i.test(r.Type) : kind === "Virulence" ? /VIRULENCE/i.test(r.Type) : true);
     const genes = new Map(); // gene -> { cls, n }
     for (const [, rows] of have) {
       for (const r of rows.filter(want)) {

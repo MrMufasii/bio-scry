@@ -961,7 +961,15 @@ function childBundle(FS, argv, cwd, shared = false) {
         if (e !== "." && e !== ".." && !isDir(FS, p)) paths.add(p);
       }
     } else if (isDir(FS, dirname(a))) {
-      dirs.add(dirname(a));
+      // a name that is only a prefix (a BLAST database "db" is db.nin, db.nsq, ...;
+      // an index "ref" is ref.bwt, ...): its files go along
+      const d = dirname(a);
+      dirs.add(d);
+      const stem = a.slice(d === "/" ? 1 : d.length + 1) + ".";
+      for (const e of FS.readdir(d)) {
+        const p = (d === "/" ? "" : d) + "/" + e;
+        if (e.startsWith(stem) && !isDir(FS, p)) paths.add(p);
+      }
     }
   }
   const files = [];
