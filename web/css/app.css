@@ -1137,6 +1137,14 @@ table.matrix td.hit { cursor: pointer; }
 .seg-count { margin-left: 6px; font: 400 11px/1 var(--mono); color: var(--ink-3); }
 .seg button[aria-pressed="true"] .seg-count { color: var(--accent-text); }
 .lib-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lib-selbar { display: flex; align-items: center; gap: 8px; padding: 7px 18px; border-bottom: 1px solid var(--line);
+  background: var(--accent-soft); font-size: 12.5px; }
+.lib-selbar[hidden] { display: none; }
+.lib-selcount { font-weight: 500; }
+.lib-export .check-row { align-items: flex-start; }
+.lib-import-report { display: flex; flex-direction: column; gap: 8px; min-width: min(540px, 76vw); max-height: 60vh; overflow: auto; }
+.lib-report-list { margin: 0; padding-left: 18px; font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; }
+.lib-report-list.warn { color: var(--err-text, #c0504d); }
 .lib-wrap { flex: 1; min-height: 0; overflow: auto; background: var(--surface); border-top: 1px solid var(--line); }
 .lib-icon { display: inline-grid; place-items: center; width: 16px; color: var(--ink-3); vertical-align: -3px; margin-right: 8px; }
 .lib-icon .icon, .lib-icon svg { width: 15px; height: 15px; }
@@ -1228,6 +1236,50 @@ td.lib-desc { color: var(--ink-3); max-width: 420px; }
 .se-about dd { margin: 0; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .form-grid .field.wide { grid-column: 1 / -1; }
+
+/* six tabs do not fit side by side on a narrow panel, so they scroll */
+.se-side-tabs { overflow-x: auto; scrollbar-width: none; }
+.se-side-tabs::-webkit-scrollbar { display: none; }
+.se-side-tabs button { flex: 0 0 auto; min-width: 68px; padding-inline: 9px; white-space: nowrap; }
+.se-note { font-size: 11.5px; line-height: 1.45; margin: -4px 0 0; }
+p.warn.se-note { color: var(--warn-text, #9a5b00); }
+.se-check { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+
+/* protein: the plot and the composition grid */
+.se-plot { width: 100%; height: auto; flex: 0 0 auto; aspect-ratio: 320 / 96; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; }
+.se-plot-axis { stroke: var(--ink-3); stroke-width: 0.6; }
+.se-plot-mark { stroke: var(--ink-3); stroke-width: 0.5; stroke-dasharray: 3 3; opacity: 0.6; }
+.se-plot-line { stroke: var(--accent); stroke-width: 1.4; stroke-linejoin: round; }
+.se-aa-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; }
+.se-aa { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 2px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--surface-2); font-size: 12px; }
+.se-aa b { font-size: 12.5px; }
+.se-aa small { font-size: 10px; color: var(--ink-3); }
+.se-aa.none { opacity: 0.45; }
+
+/* guides */
+.se-guide-opts { grid-template-columns: 1fr 1fr; }
+.se-guide-list { display: flex; flex-direction: column; gap: 3px; }
+.se-guide { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center;
+  column-gap: 6px; padding: 5px 7px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+.se-guide:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.se-guide.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.se-guide-seq { grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; letter-spacing: 0.02em; }
+.se-guide-pam { color: var(--accent-text); font-weight: 600; }
+.se-guide .icon-btn { grid-row: 1 / span 2; grid-column: 2; }
+.se-guide-meta { grid-row: 2; grid-column: 1; display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
+.se-fit { letter-spacing: -1px; color: var(--ok-text, #2f7d55); }
+.se-fit.warn { color: var(--warn-text, #9a5b00); }
+.se-guide-warn { display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--warn-text, #9a5b00); color: #fff; font: 700 9px var(--sans); }
+.se-oligo { margin: 4px 0 0; font-size: 12px; word-break: break-all; }
+.se-mm { color: var(--err-text, #c0504d); }
+tr.se-exact td { background: var(--accent-soft); }
+
+/* codon optimisation */
+.se-opt { display: flex; flex-direction: column; gap: 14px; min-width: min(520px, 76vw); }
+.se-opt-out { display: flex; flex-direction: column; gap: 6px; }
+.se-opt-out p { margin: 0; font-size: 12.5px; }
 
 /* cloning: the parts and options on the left, the product on the right */
 .clone-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }

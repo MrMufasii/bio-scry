@@ -24,15 +24,19 @@ export function libraryView(main) {
   let folder = pref.get("library.folder", "");
   let selected = new Set();
 
+  let shownIds = [];              // what the grid is showing, in order, for select-all and shift-click
+  let lastClicked = null;
+
   const search = h("input", { type: "search", placeholder: "Filter the library", "aria-label": "Filter the library", spellcheck: false,
     oninput: () => { filter = search.value.trim(); update(); } });
   const count = h("span.grid-count");
   const actions = h("div.toolbar");
   const seg = h("div.seg", { role: "group", "aria-label": "What to show" });
   const folderBar = h("div.lib-folders");
+  const selBar = h("div.lib-selbar", { hidden: true });
   const body = h("div.lib-body");
   const head = h("div.doc-head", h("div", h("h1", "Library"), h("p.step-sub", "Sequences you draw, edit, clone and align. Everything is kept in this browser, in this project.")), seg);
-  fill(main, head, h("div.grid-bar", h("label.grid-filter", icon("search"), search), count, h("span.sb-space"), actions), folderBar, body);
+  fill(main, head, h("div.grid-bar", h("label.grid-filter", icon("search"), search), count, h("span.sb-space"), actions), folderBar, selBar, body);
 
   const go = (hash) => app.go(hash);
 
@@ -44,16 +48,44 @@ export function libraryView(main) {
 
   // --- adding ---------------------------------------------------------------------------
   function importFiles() {
-    const input = h("input", { type: "file", multiple: true, accept: ".gb,.gbk,.gbff,.genbank,.ape,.dna,.fa,.fasta,.fna,.faa,.ffn,.seq,.ab1,.abi,.txt",
+    const input = h("input", { type: "file", multiple: true, accept: ".gb,.gbk,.gbff,.genbank,.ape,.dna,.fa,.fasta,.fna,.faa,.ffn,.seq,.ab1,.abi,.txt,.gz,.zip",
       onchange: () => addFiles(Array.from(input.files)) });
     input.click();
   }
-  async function addFiles(files) {
-    if (!files.length) return;
+
+  /** A .zip (a SnapGene folder, or this library exported) stands in for the files in it. */
+  async function expandArchives(files) {
+    const out = [];
+    const notes = [];
+    for (const f of files) {
+      if (!/\.zip$/i.test(f.name)) { out.push(f); continue; }
+      try {
+        const { unzip } = await import("../lib/zip.js");
+        const { files: inside, skipped } = await unzip(f);
+        let took = 0;
+        for (const e of inside) {
+          const name = e.path.split("/").pop();
+          if (!name || name.startsWith(".") || name.startsWith("__MACOSX") || !seqFileKind(name)) continue;
+          out.push(new File([e.blob], name, { type: "application/octet-stream" }));
+          took++;
+        }
+        notes.push(`${f.name}: ${took ? `${plural(took, "file")} taken from the archive` : "nothing in it this app can read"}`
+          + (skipped.length ? `, ${skipped.length} it could not unpack` : ""));
+      } catch (err) { notes.push(`${f.name}: ${err.message || err}`); }
+    }
+    return { files: out, notes };
+  }
+
+  async function addFiles(input) {
+    if (!input.length) return;
+    const note = input.length > 2 ? toast(`Reading ${plural(input.length, "file")}…`, null, 120000) : null;
+    const { files, notes } = await expandArchives(Array.from(input));
     const traces = files.filter((f) => seqFileKind(f.name) === "abif");
     const rest = files.filter((f) => !traces.includes(f));
+    const done = [];
+    const failed = [...notes.filter((n) => !/taken from the archive/.test(n))];
+    const fromZip = notes.filter((n) => /taken from the archive/.test(n));
     let added = 0;
-    const failed = [];
     for (const f of rest) {
       try {
         const recs = await readSequenceFile(f);
@@ -62,16 +94,32 @@ export function libraryView(main) {
           await library.addSequence({ ...r, name: library.nextName(r.name) }, { folder, origin: f.name });
           added++;
         }
+        done.push(`${f.name}: ${plural(recs.length, "sequence")}`);
       } catch (err) { failed.push(`${f.name}: ${err.message || err}`); }
     }
     if (traces.length) {
       await library.addTraces(traces);
+      done.push(`${plural(traces.length, "trace file")}`);
       tab = "traces";
     } else if (added) tab = "sequence";
     pref.set("library.tab", tab);
+    note?.remove();
     update();
-    const said = [added ? `Added ${plural(added, "sequence")}` : "", traces.length ? `Added ${plural(traces.length, "trace file")}` : "", ...failed];
-    toast(said.filter(Boolean).join(". ") || "Nothing to add");
+    // a handful of files is a line at the bottom; a batch deserves a list of what happened
+    if (failed.length || done.length > 4 || fromZip.some((n) => /could not unpack|nothing in it/.test(n))) {
+      dialog({ title: "What was imported", wide: true, body: h("div.lib-import-report",
+        h("p", added || traces.length
+          ? `Added ${[added ? plural(added, "sequence") : "", traces.length ? plural(traces.length, "trace file") : ""].filter(Boolean).join(" and ")}.`
+          : "Nothing was added."),
+        fromZip.length ? h("ul.lib-report-list", fromZip.map((t) => h("li", t))) : null,
+        done.length ? h("details", h("summary", `${plural(done.length, "file")} read`), h("ul.lib-report-list", done.map((t) => h("li", t)))) : null,
+        failed.length ? [h("p.warn", plural(failed.length, "file") + " could not be read:"),
+          h("ul.lib-report-list.warn", failed.map((t) => h("li", t)))] : null),
+      buttons: [{ label: "Close", primary: true }] });
+      return;
+    }
+    toast([added ? `Added ${plural(added, "sequence")}` : "", traces.length ? `Added ${plural(traces.length, "trace file")}` : ""]
+      .filter(Boolean).join(". ") || "Nothing to add");
   }
   app.libraryAddFiles = addFiles;
 
@@ -117,8 +165,18 @@ export function libraryView(main) {
   function sequenceRows() {
     let list = library.findSequences(filter);
     if (folder) list = list.filter((s) => (s.folder || "") === folder);
+    shownIds = list.map((s) => s.id);
     const row = (s) => h("tr", { class: selected.has(s.id) ? "sel" : "",
-      onclick: (e) => { if (e.metaKey || e.ctrlKey) { selected.has(s.id) ? selected.delete(s.id) : selected.add(s.id); update(); } else go(`#/seq/${s.id}`); },
+      onclick: (e) => {
+        if (e.shiftKey && lastClicked) {
+          // a run of rows, as a file list does
+          const a = shownIds.indexOf(lastClicked);
+          const b = shownIds.indexOf(s.id);
+          if (a >= 0 && b >= 0) { for (const id of shownIds.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(id); return update(); }
+        }
+        lastClicked = s.id;
+        if (e.metaKey || e.ctrlKey) { selected.has(s.id) ? selected.delete(s.id) : selected.add(s.id); update(); } else go(`#/seq/${s.id}`);
+      },
       ondblclick: () => go(`#/seq/${s.id}`),
       oncontextmenu: (e) => { e.preventDefault(); if (!selected.has(s.id)) { selected.clear(); selected.add(s.id); update(); } menu({ x: e.clientX, y: e.clientY }, sequenceMenu([...library.sequences.filter((x) => selected.has(x.id))])); } },
     h("td.lib-name", h("span.lib-icon", icon(s.circular ? "plasmid" : s.type === "protein" ? "protein" : "dna")), s.name),
@@ -204,12 +262,121 @@ export function libraryView(main) {
     download("library.zip", blob);
   }
 
+  // --- exporting in bulk ----------------------------------------------------------------
+  const safeName = (n) => String(n || "unnamed").replace(/[^\w.() -]+/g, "_").slice(0, 80);
+
+  /** A table of what is in the library, for a notebook or a spreadsheet. */
+  function libraryCsv(list) {
+    const esc = (v) => (/[",\n]/.test(String(v ?? "")) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""));
+    const head = ["name", "kind", "length", "circular", "features", "folder", "description", "origin", "changed"];
+    return [head.join(","), ...list.map((s) => [s.name, kindOfSequence(s), s.length, s.circular ? "yes" : "no",
+      (s.features || []).length, s.folder || "", s.description || "", s.origin || "",
+      new Date(s.modified).toISOString().slice(0, 10)].map(esc).join(","))].join("\n") + "\n";
+  }
+
+  async function exportDialog() {
+    const picked = library.sequences.filter((s) => selected.has(s.id));
+    const scope = h("select",
+      picked.length ? h("option", { value: "selection", selected: true }, `The ${plural(picked.length, "sequence")} selected`) : null,
+      h("option", { value: "shown", selected: !picked.length }, `The ${plural(shownIds.length, "sequence")} shown`),
+      h("option", { value: "all" }, `Everything in the library`));
+    const asGb = h("input", { type: "checkbox", checked: true });
+    const asFa = h("input", { type: "checkbox", checked: true });
+    const asCsv = h("input", { type: "checkbox", checked: true });
+    const withAln = h("input", { type: "checkbox", checked: true });
+    const withTraces = h("input", { type: "checkbox", checked: false });
+    dialog({ title: "Export", body: h("div.form-rows.lib-export",
+      h("label.field", h("span.label", "What"), scope),
+      h("label.check-row", asGb, h("div", h("span.label", "A GenBank file for each sequence"), h("p.hint", "Keeps the features, the shape and the notes. Folders become folders in the archive."))),
+      h("label.check-row", asFa, h("div", h("span.label", "One FASTA file with all of them"), h("p.hint", "For anything that reads plain sequences: BLAST, a read mapper, a tree."))),
+      h("label.check-row", asCsv, h("div", h("span.label", "A table of what is in it (.csv)"), h("p.hint", "Name, kind, length, features, folder and description, one row each."))),
+      h("label.check-row", withAln, h("div", h("span.label", "The alignments, as FASTA"))),
+      h("label.check-row", withTraces, h("div", h("span.label", "The Sanger trace files (.ab1)"), h("p.hint", "The originals, as they were imported. These can be large.")))),
+    buttons: [{ label: "Cancel" }, { label: "Export", primary: true, run: async () => {
+      if (!asGb.checked && !asFa.checked && !asCsv.checked && !withAln.checked && !withTraces.checked) {
+        toast("Pick at least one thing to export.");
+        return false;
+      }
+      const list = scope.value === "selection" ? picked
+        : scope.value === "shown" ? shownIds.map((id) => library.sequences.find((s) => s.id === id)).filter(Boolean)
+          : library.sequences;
+      const note = toast("Packing the files…", null, 120000);
+      try {
+        const entries = [];
+        const recs = [];
+        for (const s of list) recs.push(await library.fullSequence(s));
+        if (asGb.checked) {
+          for (let i = 0; i < recs.length; i++) {
+            const dir = list[i].folder ? `Sequences/${safeName(list[i].folder)}` : "Sequences";
+            entries.push({ path: `${dir}/${safeName(recs[i].name)}.gb`, blob: new Blob([toGenbank(recs[i])], { type: "text/plain" }) });
+          }
+        }
+        if (asFa.checked && recs.length) {
+          const dna = recs.filter((r) => r.type !== "protein");
+          const prot = recs.filter((r) => r.type === "protein");
+          if (dna.length) entries.push({ path: "sequences.fasta", blob: new Blob([dna.map((r) => toFasta(r)).join("")], { type: "text/plain" }) });
+          if (prot.length) entries.push({ path: "proteins.fasta", blob: new Blob([prot.map((r) => toFasta(r)).join("")], { type: "text/plain" }) });
+        }
+        if (asCsv.checked && list.length) entries.push({ path: "library.csv", blob: new Blob([libraryCsv(list)], { type: "text/csv" }) });
+        if (withAln.checked) {
+          for (const a of library.alignments) {
+            const rows = await library.rowsOf(a);
+            if (rows?.length) entries.push({ path: `Alignments/${safeName(a.name)}.fasta`,
+              blob: new Blob([rows.map((r) => `>${r.name}\n${r.seq}\n`).join("")], { type: "text/plain" }) });
+          }
+        }
+        if (withTraces.checked) {
+          for (const t of library.traceSets) {
+            for (const f of t.files) {
+              const blob = await library.traceFile(t, f.name);
+              if (blob) entries.push({ path: `Traces/${safeName(t.name)}/${f.name}`, blob });
+            }
+          }
+        }
+        if (!entries.length) throw new Error("There was nothing to put in the archive.");
+        // one file on its own does not need an archive around it
+        if (entries.length === 1) download(entries[0].path.split("/").pop(), entries[0].blob);
+        else {
+          const { zip } = await import("../lib/zip.js");
+          download("library.zip", await zip(entries));
+        }
+        note.remove();
+        toast(`Exported ${plural(entries.length, "file")}`);
+      } catch (err) { note.remove(); toast(String(err.message || err)); }
+    } }] });
+  }
+
+  function renderSelBar() {
+    const n = tab === "sequence" ? selected.size : 0;
+    selBar.hidden = !n;
+    if (!n) return;
+    const list = library.sequences.filter((s) => selected.has(s.id));
+    fill(selBar,
+      h("span.lib-selcount", `${plural(n, "sequence")} selected`),
+      h("button.btn.mini", { type: "button", onclick: () => { selected = new Set(shownIds); update(); } }, "Select all"),
+      h("button.btn.mini", { type: "button", onclick: () => { selected.clear(); update(); } }, "Clear"),
+      h("span.sb-space"),
+      h("button.btn.mini", { type: "button", onclick: exportDialog }, "Export…"),
+      n > 1 ? h("button.btn.mini", { type: "button", onclick: () => { app.alignPick = list.map((s) => s.id); go("#/align"); } }, "Align them") : null,
+      h("button.btn.mini", { type: "button", onclick: (e) => menu(e.currentTarget, sequenceMenu(list)) }, "More…"));
+  }
+
+  function onKey(e) {
+    if (tab !== "sequence" || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a") return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || document.querySelector(".overlay, dialog[open]")) return;
+    e.preventDefault();
+    selected = new Set(shownIds);
+    update();
+  }
+
   function renderActions() {
     fill(actions,
       h("button.btn", { type: "button", onclick: importFiles }, "Import files…"),
       tab === "sequence" ? [
         h("button.btn", { type: "button", onclick: newSequence }, "New sequence…"),
         h("button.btn", { type: "button", onclick: fromSample }, "From a sample…"),
+        h("button.btn", { type: "button", disabled: !library.sequences.length && !library.alignments.length, onclick: exportDialog }, "Export…"),
         h("button.btn.primary", { type: "button", onclick: () => { app.cloningPick = [...selected]; go("#/cloning"); } }, "Cloning"),
       ] : tab === "alignment" ? h("button.btn.primary", { type: "button", onclick: () => { app.alignPick = null; go("#/align"); } }, "New alignment")
         : h("button.btn.primary", { type: "button", onclick: importFiles }, "Add trace files…"));
@@ -239,11 +406,15 @@ export function libraryView(main) {
     renderActions();
     renderFolders();
     const { list, table } = tab === "sequence" ? sequenceRows() : tab === "alignment" ? alignmentRows() : traceRows();
+    if (tab === "sequence") selected = new Set([...selected].filter((id) => library.sequences.some((s) => s.id === id)));
+    renderSelBar();
     fill(count, table ? `${list.length} shown` : "");
     fill(body, table ? h("div.lib-wrap", table) : empty());
   }
 
   const off = library.subscribe(update);
+  document.addEventListener("keydown", onKey);
   update();
-  return { update, closed: off, primaryLabel: () => (tab === "sequence" ? "New sequence" : null), primary: () => (tab === "sequence" ? newSequence() : null) };
+  return { update, closed: () => { off(); document.removeEventListener("keydown", onKey); },
+    primaryLabel: () => (tab === "sequence" ? "New sequence" : null), primary: () => (tab === "sequence" ? newSequence() : null) };
 }

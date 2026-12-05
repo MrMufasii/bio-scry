@@ -11,6 +11,10 @@ import { toGenbank, toFasta } from "../lib/seqio.js";
 import { insertAt, deleteRange, replaceRange, reverseComplement, setOrigin, slice, history, featureLength, sliceLen } from "../lib/seqedit.js";
 import { ENZYMES, enzymeByName, findSites, digest, summarize } from "../browser/enzymes.js";
 import { translate, revcomp, composition, findMotif, checkDnaPattern, findOrfs } from "../browser/seqtools.js";
+import { proteinStats, hydropathy, AA_NAME, AMINO_ACIDS } from "../lib/protein.js";
+import { findGuides, offTargets, guideOligos, NUCLEASES } from "../lib/crispr.js";
+import { CODON_TABLES, adaptiveness, cai, optimise, rareCodons, usageFrom } from "../lib/codon.js";
+import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
 
 const FEATURE_TYPES = ["CDS", "gene", "promoter", "terminator", "RBS", "rep_origin", "primer_bind", "misc_feature",
   "regulatory", "protein_bind", "tRNA", "rRNA", "ncRNA", "mobile_element", "repeat_region", "oriT", "LTR", "source"];
@@ -506,17 +510,22 @@ export function seqEditView(main, route) {
   });
 
   // --- the side panel --------------------------------------------------------------------
-  const SIDE = { features: "Features", enzymes: "Enzymes", find: "Find", about: "About" };
+  const sidePanes = () => (rec?.type === "protein"
+    ? { features: "Features", protein: "Protein", find: "Find", about: "About" }
+    : { features: "Features", enzymes: "Enzymes", guides: "Guides", protein: "Protein", find: "Find", about: "About" });
   function renderSideTabs() {
-    fill(sideTabs, Object.entries(SIDE).map(([k, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(pane === k),
+    fill(sideTabs, Object.entries(sidePanes()).map(([k, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(pane === k),
       onclick: () => { pane = k; pref.set("seq.pane", k); renderSide(); } }, label)));
   }
 
   function renderSide() {
     if (!rec) return;
+    if (!sidePanes()[pane]) pane = "features";
     renderSideTabs();
     if (pane === "features") return renderFeaturePane();
     if (pane === "enzymes") return renderEnzymePane();
+    if (pane === "guides") return renderGuidePane();
+    if (pane === "protein") return renderProteinPane();
     if (pane === "find") return renderFindPane();
     return renderAboutPane();
   }
@@ -666,6 +675,311 @@ export function seqEditView(main, route) {
       out);
   }
 
+  // --- the protein pane ------------------------------------------------------------------
+  let proteinPick = "selection";
+  let hydroWindow = pref.get("seq.hydroWindow", 9);
+  const num = (x, d = 1) => (x == null || !isFinite(x) ? "—" : x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const codingFeatures = () => (rec.features || []).filter((f) => f.type === "CDS" || f.type === "gene");
+  const featureSeq = (f) => {
+    const s = sliceLen(rec, f.start, featureLength(f, rec.seq.length)).seq;
+    return f.strand === -1 ? revcomp(s) : s;
+  };
+
+  /** What the protein pane is looking at: the record itself, a coding feature, or the selection. */
+  function proteinSource() {
+    if (rec.type === "protein") return { seq: rec.seq, label: "the whole sequence", residues: true };
+    const f = codingFeatures().find((x) => `${x.start}:${x.end}` === proteinPick);
+    if (f) return { seq: translate(featureSeq(f), { table: 11, cds: true, toStop: true }), label: f.name, feature: f };
+    if (selLength() >= 3) return { seq: translate(selectedSeq(), { table: 11 }), label: "the selection" };
+    return null;
+  }
+
+  function renderProteinPane() {
+    const cds = rec.type === "protein" ? [] : codingFeatures();
+    const picker = rec.type === "protein" ? null : h("select", { "aria-label": "What to measure",
+      onchange: (e) => { proteinPick = e.target.value; renderProteinPane(); } },
+    h("option", { value: "selection", selected: proteinPick === "selection" }, selLength() >= 3 ? `The selection (${Math.floor(selLength() / 3)} codons)` : "The selection"),
+    cds.slice(0, 400).map((f) => h("option", { value: `${f.start}:${f.end}`, selected: proteinPick === `${f.start}:${f.end}` },
+      `${f.name} (${Math.round(featureLength(f, rec.seq.length) / 3)} aa)`)));
+    const src = proteinSource();
+    if (!src || !src.seq) {
+      return fill(sidePane, h("div.se-pane-head", h("span.label", "Protein")), picker,
+        h("p.muted", cds.length ? "Pick a coding feature, or select at least one codon in the sequence."
+          : "Select at least one codon in the sequence, or add a CDS feature to measure its protein."));
+    }
+    const s = proteinStats(src.seq);
+    const stopAt = src.seq.indexOf("*");
+    const e = s.extinction;
+    const abs = s.absorbance;
+    fill(sidePane,
+      h("div.se-pane-head", h("span.label", "Protein"),
+        rec.type === "protein" ? null : h("button.btn.mini", { type: "button", onclick: () => saveProtein(src) }, "Save to the library")),
+      picker,
+      stopAt >= 0 && stopAt < src.seq.length - 1
+        ? h("p.warn.se-note", `There is a stop codon at residue ${fmtPos(stopAt + 1)}; everything after it is left out.`) : null,
+      h("dl.se-about",
+        h("dt", "Residues"), h("dd", fmtPos(s.length) + (s.other ? ` (${s.other} unknown)` : "")),
+        h("dt", "Mass"), h("dd", `${num(s.mass / 1000, 2)} kDa`, h("small.muted", ` · ${num(s.mass, 1)} Da average, ${num(s.monoisotopic, 2)} monoisotopic`)),
+        h("dt", "Isoelectric point"), h("dd", num(s.pI, 2)),
+        h("dt", "Charge at pH 7"), h("dd", `${s.chargeAt7 > 0 ? "+" : ""}${num(s.chargeAt7, 1)}`,
+          h("small.muted", ` · ${s.negative} acidic, ${s.positive} basic`)),
+        h("dt", "ε at 280 nm"), h("dd", e.hasAromatics
+          ? [`${fmtPos(e.reduced)} M⁻¹cm⁻¹`, h("small.muted", e.cystines > e.reduced ? ` · ${fmtPos(e.cystines)} with cystines` : "")]
+          : h("span.muted", "no Trp or Tyr: it cannot be measured at 280 nm")),
+        e.hasAromatics ? [h("dt", "A₂₈₀ at 1 mg/ml"), h("dd", num(abs.reduced, 3))] : null,
+        h("dt", "GRAVY"), h("dd", `${num(s.gravy, 3)} `, h("small.muted", s.gravy > 0 ? "hydrophobic overall" : "hydrophilic overall")),
+        h("dt", "Aliphatic index"), h("dd", num(s.aliphatic, 1))),
+      h("div.se-pane-head", h("span.label", "Hydropathy"),
+        h("select", { "aria-label": "Window", onchange: (ev) => { hydroWindow = Number(ev.target.value); pref.set("seq.hydroWindow", hydroWindow); renderProteinPane(); } },
+          [7, 9, 11, 19, 21].map((n) => h("option", { value: String(n), selected: hydroWindow === n }, `${n} residues`)))),
+      hydroPlot(src.seq, hydroWindow) || h("p.muted", "The protein is shorter than the window."),
+      h("p.muted.se-note", "Kyte & Doolittle; above the line is hydrophobic. A window of 19 marks membrane-spanning stretches, 9 marks surface ones."),
+      h("div.se-pane-head", h("span.label", "Composition")),
+      h("div.se-aa-grid", [...AMINO_ACIDS].map((aa) => {
+        const n = s.counts[aa] || 0;
+        return h("div.se-aa" + (n ? "" : ".none"), { title: `${AA_NAME[aa]}: ${n} of ${s.length}` },
+          h("b.mono", aa), h("span", String(n)), h("small", s.length ? `${((100 * n) / s.length).toFixed(1)}%` : ""));
+      })));
+  }
+
+  function hydroPlot(seq, win) {
+    const pts = hydropathy(seq, win);
+    if (pts.length < 2) return null;
+    const W = 320;
+    const H = 96;
+    const pad = 5;
+    const max = 4.6;
+    const x = (i) => pad + (i / (pts.length - 1)) * (W - pad * 2);
+    const y = (v) => H / 2 - (Math.max(-max, Math.min(max, v)) / max) * (H / 2 - pad);
+    const d = pts.map((p, i) => `${i ? "L" : "M"} ${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join(" ");
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "se-plot", role: "img",
+      "aria-label": `Hydropathy over a window of ${win} residues` });
+    svg.append(
+      svgEl("line", { x1: pad, y1: H / 2, x2: W - pad, y2: H / 2, class: "se-plot-axis" }),
+      svgEl("line", { x1: pad, y1: y(1.6), x2: W - pad, y2: y(1.6), class: "se-plot-mark" }),
+      svgEl("path", { d, class: "se-plot-line", fill: "none" }));
+    const top = pts.reduce((a, b) => (b.value > a.value ? b : a));
+    svg.append(svgEl("title", {}, `Most hydrophobic at residue ${fmtPos(top.at)} (${top.value.toFixed(2)})`));
+    return svg;
+  }
+
+  async function saveProtein(src) {
+    const name = await ask({ title: "Save the protein", label: "Name",
+      value: library.nextName(src.feature ? `${src.feature.name} protein` : `${rec.name} protein`), action: "Save" });
+    if (!name) return;
+    const seq = src.seq.replace(/\*.*$/s, "");
+    const saved = await library.addSequence({ name, type: "protein", seq, circular: false, features: [] },
+      { folder: row.folder, origin: `translated from ${rec.name}` });
+    toast(`Saved ${fmtPos(seq.length)} residues as ${saved.name}`, { label: "Open it", run: () => app.go(`#/seq/${saved.id}`) });
+  }
+
+  // --- the guide pane --------------------------------------------------------------------
+  let guideNuclease = pref.get("seq.nuclease", "spcas9");
+  let guideWhere = pref.get("seq.guideWhere", "selection");
+  let guideOnlyClean = pref.get("seq.guideClean", false);
+
+  function renderGuidePane() {
+    const n = NUCLEASES[guideNuclease];
+    const a = Math.min(sel.start, sel.end);
+    const inSelection = guideWhere === "selection" && selLength() >= n.guide + n.pam.length;
+    const region = inSelection ? [a, a + selLength()] : null;
+    let guides = [];
+    try {
+      guides = findGuides(rec.seq, { nuclease: guideNuclease, circular: rec.circular, region });
+    } catch (err) { /* an empty list says it well enough */ }
+    const shown = guideOnlyClean ? guides.filter((g) => !g.warnings.length) : guides;
+    fill(sidePane,
+      h("div.se-pane-head", h("span.label", "CRISPR guides")),
+      h("div.form-grid.se-guide-opts",
+        h("label.field", h("span.label", "Nuclease"),
+          h("select", { onchange: (e) => { guideNuclease = e.target.value; pref.set("seq.nuclease", guideNuclease); renderGuidePane(); } },
+            Object.values(NUCLEASES).map((x) => h("option", { value: x.id, selected: x.id === guideNuclease }, `${x.name} · ${x.pam}`)))),
+        h("label.field", h("span.label", "Look in"),
+          h("select", { onchange: (e) => { guideWhere = e.target.value; pref.set("seq.guideWhere", guideWhere); renderGuidePane(); } },
+            h("option", { value: "selection", selected: guideWhere === "selection" }, "The selection"),
+            h("option", { value: "all", selected: guideWhere === "all" }, "The whole sequence")))),
+      h("p.muted.se-note", n.note),
+      guideWhere === "selection" && !inSelection
+        ? h("p.muted", `Select at least ${n.guide + n.pam.length} bases, or look in the whole sequence.`)
+        : [
+          h("div.se-pane-head", h("span.label", plural(shown.length, "guide") + (guides.length > shown.length ? ` of ${guides.length}` : "")),
+            h("label.se-check", h("input", { type: "checkbox", checked: guideOnlyClean,
+              onchange: (e) => { guideOnlyClean = e.target.checked; pref.set("seq.guideClean", guideOnlyClean); renderGuidePane(); } }),
+            h("span", "Only the clean ones"))),
+          shown.length ? h("div.se-guide-list", shown.slice(0, 400).map(guideRow)) : h("p.muted", "No guide with that PAM here."),
+          shown.length > 400 ? h("p.muted", `Showing the first 400 of ${fmtPos(shown.length)}.`) : null,
+        ],
+      h("p.muted.se-note", "These are every protospacer next to a PAM, with the checks people make by eye. "
+        + "This is not an efficiency prediction: there is no scoring model behind it."));
+  }
+
+  function guideRow(g) {
+    const dots = Math.round(g.fit * 3);
+    const el = h("div.se-guide" + (sel.start === g.start && sel.end === g.end ? ".on" : ""),
+      { onclick: () => { select(g.start, Math.min(g.end, rec.seq.length), { strand: g.strand }); scrollTo(g.start); },
+        oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, guideMenu(g)); },
+        title: g.warnings.length ? g.warnings.join("\n") : "Nothing against it" },
+      h("div.se-guide-seq", h("span.mono.se-guide-spacer", g.spacer), h("span.mono.se-guide-pam", g.pam)),
+      h("div.se-guide-meta",
+        h("span.mono", fmtPos(g.start + 1)),
+        h("span", g.strand === -1 ? "←" : "→"),
+        h("span", `GC ${Math.round(g.gc * 100)}%`),
+        h("span", { title: "Cuts before this base" }, `cuts ${fmtPos(g.cutAt + 1)}`),
+        h("span.se-fit" + (g.warnings.length ? ".warn" : ""), "●".repeat(Math.max(1, dots)) + "○".repeat(3 - Math.max(1, dots))),
+        g.warnings.length ? h("span.se-guide-warn", { "aria-label": "Something against it" }, "!") : null),
+      h("button.icon-btn.mini", { type: "button", "aria-label": "What to do with this guide",
+        onclick: (e) => { e.stopPropagation(); menu(e.currentTarget, guideMenu(g)); } }, icon("gear")));
+    return el;
+  }
+
+  const guideMenu = (g) => {
+    const o = guideOligos(g.spacer);
+    return [
+      { label: "Copy the spacer", run: () => { navigator.clipboard?.writeText(g.spacer); toast("Spacer copied"); } },
+      { label: "Copy the cloning oligos", run: () => {
+        navigator.clipboard?.writeText(`${o.top}\n${o.bottom}\n`);
+        toast("Two oligos copied", { label: "What are they?", run: () => dialog({ title: "Cloning oligos",
+          body: h("div", h("p", o.note), h("p.mono.se-oligo", `top    ${o.top}`), h("p.mono.se-oligo", `bottom ${o.bottom}`)),
+          buttons: [{ label: "Close", primary: true }] }) });
+      } },
+      { label: "Add it as a feature", run: () => {
+        const name = `${NUCLEASES[guideNuclease].name} guide ${fmtPos(g.start + 1)}`;
+        apply({ ...rec, features: [...(rec.features || []), { name, type: "misc_feature", start: g.start,
+          end: Math.min(g.end, rec.seq.length), strand: g.strand, color: "#8064a2",
+          q: { note: `spacer ${g.spacer}, PAM ${g.pam}, cuts before ${g.cutAt + 1}` } }] }, `adding ${name}`);
+      } },
+      "-",
+      { label: "Where else could it cut?…", run: () => offTargetDialog(g) },
+    ];
+  };
+
+  async function offTargetDialog(g) {
+    const body = h("div", h("p.muted", "Searching the library…"));
+    const dlg = dialog({ title: `Where else ${g.spacer} could cut`, body, buttons: [{ label: "Close", primary: true }] });
+    const rows = library.sequences.filter((s) => s.type !== "protein");
+    const targets = [];
+    let bases = 0;
+    for (const r of rows) {
+      const full = await library.fullSequence(r);
+      targets.push({ name: r.name, seq: full.seq, circular: full.circular });
+      bases += full.seq.length;
+    }
+    const hits = offTargets(g.spacer, targets, { nuclease: guideNuclease });
+    const others = hits.filter((x) => x.mismatches > 0 || x.spacer !== g.spacer);
+    const exact = hits.filter((x) => x.mismatches === 0).length;
+    fill(body,
+      h("p", `Searched ${plural(targets.length, "sequence")} in the library, ${bp(bases)} in all, `
+        + `for places where this guide differs in at most three bases.`),
+      h("p.muted", exact === 1 ? "One exact match: the place the guide came from."
+        : exact ? `${exact} exact matches — the guide is not unique among these sequences.` : "No exact match at all."),
+      hits.length ? h("table.mini-table",
+        h("thead", h("tr", h("th", "Sequence"), h("th.num", "At"), h("th", "Strand"), h("th", "Protospacer"), h("th.num", "Off"), h("th.num", "In the seed"))),
+        h("tbody", hits.slice(0, 200).map((x) => h("tr" + (x.mismatches ? "" : ".se-exact"),
+          h("td", x.name), h("td.num.mono", fmtPos(x.start + 1)), h("td", x.strand === -1 ? "←" : "→"),
+          h("td.mono", [...x.spacer].map((b, i) => h(x.at.includes(i) ? "b.se-mm" : "span", b))),
+          h("td.num", String(x.mismatches)), h("td.num", String(x.seed))))))
+        : h("p.muted", "Nowhere, not even where the guide came from — that should not happen."),
+      h("p.muted.se-note", "Mismatch counting against the sequences in this project only, not a genome-wide search. "
+        + "Mismatches in the twelve bases next to the PAM (the seed) matter most."),
+      others.length ? null : h("p.muted", "No other site within three mismatches."));
+    return dlg;
+  }
+
+  // --- codon optimisation ----------------------------------------------------------------
+  function optimiseDialog() {
+    const whole = !selLength();
+    const a = Math.min(sel.start, sel.end);
+    const source = whole ? rec.seq : selectedSeq();
+    if (source.length < 30 || source.length % 3) {
+      return toast(`${whole ? "The sequence" : "The selection"} is ${fmtPos(source.length)} bases: a coding sequence has to be a multiple of three.`);
+    }
+    const own = codingFeatures().filter((f) => featureLength(f, rec.seq.length) >= 60 && featureLength(f, rec.seq.length) % 3 === 0);
+    const tables = { ...CODON_TABLES };
+    const host = h("select", Object.entries(tables).map(([k, t]) => h("option", { value: k }, t.label)),
+      own.length >= 20 ? h("option", { value: "own" }, `This sequence's own ${own.length} coding features`) : null);
+    const avoid = h("input", { type: "text", spellcheck: false, value: enzymes.map((x) => x.site).join(" "),
+      placeholder: "GAATTC GGATCC" });
+    const maxRun = h("input", { type: "number", min: 3, max: 12, value: "5" });
+    const gcMax = h("input", { type: "number", min: 40, max: 90, value: "72" });
+    const out = h("div.se-opt-out");
+    let result = null;
+    const run = () => {
+      try {
+        const usage = host.value === "own" ? usageFrom(own.map(featureSeq)) : tables[host.value];
+        const w = adaptiveness(usage);
+        result = optimise(source, w, {
+          avoid: avoid.value.split(/[^A-Za-z]+/).filter((x) => x.length >= 4),
+          maxRun: Number(maxRun.value) || 5,
+          gcMax: Math.min(0.95, Math.max(0.4, Number(gcMax.value) / 100)),
+        });
+        const rareBefore = rareCodons(source, w).length;
+        const rareAfter = rareCodons(result.seq, w).length;
+        fill(out,
+          h("table.mini-table",
+            h("thead", h("tr", h("th", ""), h("th.num", "Now"), h("th.num", "After"))),
+            h("tbody",
+              h("tr", h("td", "CAI"), h("td.num", num(result.caiBefore, 3)), h("td.num", num(result.caiAfter, 3))),
+              h("tr", h("td", "GC"), h("td.num", `${num(result.gcBefore * 100, 1)}%`), h("td.num", `${num(result.gcAfter * 100, 1)}%`)),
+              h("tr", h("td", "Rare codons"), h("td.num", fmtPos(rareBefore)), h("td.num", fmtPos(rareAfter))))),
+          h("p", `${plural(result.changed, "codon")} changed of ${fmtPos(result.changed + result.kept)}; the protein is the same.`),
+          result.notes.length
+            ? h("p.warn.se-note", `${plural(result.notes.length, "codon")} could not be written inside the rules: `
+              + result.notes.slice(0, 3).map((x) => (x.at == null ? x.why : `${fmtPos(x.at + 1)} (${x.why})`)).join("; ") + ".")
+            : h("p.muted.se-note", "Every rule was met."),
+          h("p.muted.se-note", `CAI is the codon adaptation index (Sharp & Li 1987) against ${host.value === "own" ? "this sequence's own genes" : tables[host.value].label}. `
+            + "A higher one means the codons are the ones the host uses most; it is not a promise of more protein."));
+      } catch (err) {
+        result = null;
+        fill(out, h("p.warn", String(err.message || err)));
+      }
+    };
+    for (const el of [host, avoid, maxRun, gcMax]) el.addEventListener("change", run);
+    run();
+    dialog({ title: whole ? "Optimise the codons of the whole sequence" : `Optimise the codons of ${fmtPos(source.length / 3)} codons`,
+      body: h("div.se-opt",
+        h("div.form-grid",
+          h("label.field.wide", h("span.label", "Host"), host),
+          h("label.field.wide", h("span.label", "Keep these sequences out"), avoid),
+          h("label.field", h("span.label", "Longest run of one base"), maxRun),
+          h("label.field", h("span.label", "Most GC over 50 bases (%)"), gcMax)),
+        out),
+      buttons: [
+        { label: "Cancel" },
+        { label: "Save as a new sequence", run: () => {
+          if (!result) return false;
+          saveOptimised(result);
+        } },
+        { label: whole ? "Replace the sequence" : "Replace the selection", primary: true, run: () => {
+          if (!result) return false;
+          if (whole) apply({ ...rec, seq: result.seq }, "optimising the codons");
+          else {
+            const text = sel.strand === -1 ? revcomp(result.seq) : result.seq;
+            apply(replaceRange(rec, a, a + selLength(), text), "optimising the codons");
+          }
+        } }] });
+  }
+
+  async function saveOptimised(result) {
+    const name = await ask({ title: "Save the optimised sequence", label: "Name",
+      value: library.nextName(`${rec.name} optimised`), action: "Save" });
+    if (!name) return;
+    const saved = await library.addSequence({ name, type: "dna", seq: result.seq, circular: false, features: [] },
+      { folder: row.folder, origin: `codon-optimised from ${rec.name}` });
+    toast(`Saved ${bp(result.seq.length)} as ${saved.name}`, { label: "Open it", run: () => app.go(`#/seq/${saved.id}`) });
+  }
+
+  // --- the map as a figure ---------------------------------------------------------------
+  async function exportMap(kind) {
+    const svg = mapHost.querySelector("svg");
+    if (!svg) return toast("There is no map to save.");
+    if (kind === "svg") return download(`${safeName()}-map.svg`, inLightTheme(() => svgToString(svg)));
+    try {
+      const png = await svgToPng(svg, { scale: 3 });
+      if (!png) throw new Error("The browser gave back no image.");
+      download(`${safeName()}-map.png`, png);
+    } catch (err) { toast(`The map could not be turned into a PNG: ${err.message || err}`); }
+  }
+
   function renderAboutPane() {
     const c = rec.type === "protein" ? null : composition(rec.seq);
     const desc = h("textarea", { rows: 3, spellcheck: true, value: rec.description || "" });
@@ -716,6 +1030,10 @@ export function seqEditView(main, route) {
           select(0, 0);
         } },
         "-",
+        rec.type !== "protein" && { label: selLength() ? "Optimise the codons of the selection…" : "Optimise the codons…", run: optimiseDialog },
+        rec.type !== "protein" && { label: "Find CRISPR guides", run: () => { pane = "guides"; pref.set("seq.pane", "guides"); renderSide(); } },
+        { label: "Measure the protein", run: () => { pane = "protein"; pref.set("seq.pane", "protein"); renderSide(); } },
+        "-",
         { label: "Use in cloning", run: () => { app.cloningPick = [row.id]; app.go("#/cloning"); } },
         { label: "Align with another sequence", run: () => { app.alignPick = [row.id]; app.go("#/align"); } },
         { label: "Save the selection as a primer…", disabled: !selLength() || selLength() > 120, run: () => saveSelection(`${rec.name} primer`) },
@@ -725,6 +1043,9 @@ export function seqEditView(main, route) {
         { label: "FASTA (.fasta)", run: () => download(`${safeName()}.fasta`, toFasta(rec)) },
         selLength() && { label: "The selection as FASTA", run: () => download(`${safeName()}-selection.fasta`, `>${rec.name} ${sel.start + 1}-${sel.end}\n${selectedSeq()}\n`) },
         rec.type !== "protein" && { label: "The translation of the selection", disabled: !selLength(), run: () => download(`${safeName()}-protein.fasta`, `>${rec.name} translated\n${translate(selectedSeq(), { table: 11 })}\n`) },
+        "-",
+        { label: "The map as an SVG (for a figure)", run: () => exportMap("svg") },
+        { label: "The map as a PNG (300 dpi)", run: () => exportMap("png") },
       ]) }, "Save as"),
       h("button.btn.primary", { type: "button", onclick: () => app.go("#/library") }, "Library"));
   }

@@ -49,8 +49,31 @@ export function deleteRange(rec, start, end) {
   return touch(rec, { seq: rec.seq.slice(0, start) + rec.seq.slice(end), features });
 }
 
-/** Replace [start, end) with `text`. */
-export const replaceRange = (rec, start, end, text) => insertAt(deleteRange(rec, start, end), start, text);
+/**
+ * Replace [start, end) with `text`.
+ *
+ * This is not a delete followed by an insert as far as the features are concerned:
+ * a feature that covers exactly the piece being replaced is still that feature
+ * afterwards. Rewriting a gene's codons, or typing over a selection, must not throw
+ * the gene away. A feature wholly inside the replaced piece does go, and one that
+ * only overlaps an edge keeps the part outside.
+ */
+export function replaceRange(rec, start, end, text) {
+  if (end <= start) return insertAt(rec, start, text);
+  const delta = text.length - (end - start);
+  const seq = rec.seq.slice(0, start) + text + rec.seq.slice(end);
+  if (!delta) return touch(rec, { seq });     // same length: nothing moves at all
+  if ((rec.features || []).some(wraps)) return insertAt(deleteRange(rec, start, end), start, text);
+  const left = (x) => (x <= start ? x : x >= end ? x + delta : start + text.length);
+  const right = (x) => (x <= start ? x : x >= end ? x + delta : start);
+  const features = [];
+  for (const f of rec.features || []) {
+    const s = left(f.start);
+    const e = right(f.end);
+    if (e > s) features.push({ ...f, start: s, end: e });
+  }
+  return touch(rec, { seq, features });
+}
 
 /** The other strand, read 5' to 3'; features change sides with it. */
 export function reverseComplement(rec) {

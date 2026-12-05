@@ -62,3 +62,51 @@ export async function zip(entries, when = new Date()) {
   end.setUint32(16, offset, true);
   return new Blob([...parts, ...central, end], { type: "application/zip" });
 }
+
+/**
+ * The files in a .zip, as `[{ path, blob }]`: enough of a reader for the archives
+ * people export from other software, and for this app's own. Stored and deflated
+ * entries both work; anything else (encrypted, bzip2) is reported by name.
+ *
+ * It reads the central directory at the end rather than walking the stream, so an
+ * entry whose size is only in its data descriptor is still found.
+ */
+export async function unzip(blob, { maxEntries = 4000 } = {}) {
+  const tailSize = Math.min(blob.size, 66000);
+  const tail = new DataView(await blob.slice(blob.size - tailSize).arrayBuffer());
+  let end = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error("That does not look like a .zip file.");
+  const count = tail.getUint16(end + 10, true);
+  let at = tail.getUint32(end + 16, true);              // where the central directory starts
+  const base = blob.size - tailSize;
+  const dir = at >= base ? tail : new DataView(await blob.slice(at, blob.size - tailSize + end).arrayBuffer());
+  let p = at >= base ? at - base : 0;
+  const dec = new TextDecoder();
+  const out = [];
+  const skipped = [];
+  for (let i = 0; i < Math.min(count, maxEntries); i++) {
+    if (p + 46 > dir.byteLength || dir.getUint32(p, true) !== 0x02014b50) break;
+    const method = dir.getUint16(p + 10, true);
+    const size = dir.getUint32(p + 20, true);
+    const nameLen = dir.getUint16(p + 28, true);
+    const extraLen = dir.getUint16(p + 30, true);
+    const commentLen = dir.getUint16(p + 32, true);
+    const start = dir.getUint32(p + 42, true);
+    const path = dec.decode(new Uint8Array(dir.buffer, dir.byteOffset + p + 46, nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    if (path.endsWith("/")) continue;
+    // the local header says how long its own name and extra field are
+    const local = new DataView(await blob.slice(start, start + 30).arrayBuffer());
+    if (local.getUint32(0, true) !== 0x04034b50) { skipped.push(path); continue; }
+    const from = start + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+    const piece = blob.slice(from, from + size);
+    if (method === 0) out.push({ path, blob: piece });
+    else if (method === 8) {
+      try {
+        out.push({ path, blob: await new Response(piece.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob() });
+      } catch { skipped.push(path); }
+    } else skipped.push(path);
+  }
+  return { files: out, skipped };
+}
