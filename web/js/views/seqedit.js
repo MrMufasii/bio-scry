@@ -16,6 +16,7 @@ import { findGuides, offTargets, guideOligos, NUCLEASES } from "../lib/crispr.js
 import { CODON_TABLES, adaptiveness, cai, optimise, rareCodons, usageFrom } from "../lib/codon.js";
 import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
 import { primerPane } from "./primers.js";
+import { gelDialog } from "./gel.js";
 
 const FEATURE_TYPES = ["CDS", "gene", "promoter", "terminator", "RBS", "rep_origin", "primer_bind", "misc_feature",
   "regulatory", "protein_bind", "tRNA", "rRNA", "ncRNA", "mobile_element", "repeat_region", "oriT", "LTR", "source"];
@@ -633,7 +634,9 @@ export function seqEditView(main, route) {
     const frags = sites.length ? digest(rec.seq.length, sites.map((s) => s.cut), rec.circular) : [];
     fill(sidePane,
       h("div.se-pane-head", h("span.label", "Restriction enzymes"),
-        h("button.btn.mini", { type: "button", disabled: !sites.length, onclick: () => app.go("#/cloning") }, "Cloning")),
+        h("span.se-pane-actions",
+          h("button.btn.mini", { type: "button", disabled: !enzymes.length, onclick: runGel }, "Gel"),
+          h("button.btn.mini", { type: "button", disabled: !sites.length, onclick: () => app.go("#/cloning") }, "Cloning"))),
       search, list,
       cutList.length ? h("div.se-cuts-table",
         h("table.mini-table", h("thead", h("tr", h("th", "Enzyme"), h("th.num", "Cuts"), h("th", "At"))),
@@ -641,6 +644,34 @@ export function seqEditView(main, route) {
             h("td.mono", r.cuts.slice(0, 6).map(fmtPos).join(", ") + (r.cuts.length > 6 ? "…" : ""))))))) : null,
       frags.length > 1 ? h("div.se-frags", h("span.label", `${plural(frags.length, "fragment")} if cut with all of them`),
         h("p.mono.se-frag-sizes", frags.map((f) => bp(f.size)).join(" · "))) : null);
+  }
+
+  /** A gel of this sequence: uncut, each enzyme on its own, then all of them together. */
+  function runGel() {
+    const len = rec.seq.length;
+    const cutters = summarize(sites, enzymes).filter((r) => r.count);
+    const asFragments = (list, label) => digest(len, list, rec.circular)
+      .map((f) => ({ size: f.size, start: f.start, end: f.end, label }));
+    const lanes = [
+      { name: "Uncut", note: rec.circular ? "An uncut plasmid is supercoiled and runs faster than its length suggests" : "The whole sequence",
+        fragments: [{ size: len, start: 0, end: len, label: rec.name }] },
+      ...cutters.map((r) => ({ name: r.enzyme.name, note: `${plural(r.count, "cut")}`,
+        fragments: asFragments(r.cuts, r.enzyme.name) })),
+    ];
+    if (cutters.length > 1) {
+      lanes.push({ name: cutters.map((r) => r.enzyme.name).join(" + "), note: "All of them together",
+        fragments: asFragments(sites.map((s) => s.cut), "all") });
+    }
+    gelDialog({
+      lanes,
+      title: `${rec.name} on a gel`,
+      base: safeName(),
+      sizes: lanes.flatMap((l) => l.fragments.map((f) => f.size)),
+      onBand: (band) => {
+        const f = band.fragments[0];
+        if (f && f.end !== f.start) { select(f.start, f.end); scrollTo(f.start); }
+      },
+    });
   }
 
   function renderFindPane() {

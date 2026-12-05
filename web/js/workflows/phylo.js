@@ -5,6 +5,7 @@
 import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
 import { tools as snippyTools } from "./snippy.js";
 import { parseNewick, midpointRoot, ladderize, drawTree } from "../lib/tree.js";
+import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn|gbk|gb|gbff)(\.gz)?$/i;
@@ -95,6 +96,21 @@ export function iqtreeArgs(values, shape, constSites) {
     else notes.push("Ultrafast bootstrap needs four or more sequences: left out.");
   }
   return { args, notes };
+}
+
+/** The tree as a figure: an SVG with its styles written in, or a 300 dpi PNG. */
+function saveTreeAs(root, svg) {
+  const grab = (blob, name) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  const asSvg = $("#tree-svg-save", root);
+  const asPng = $("#tree-png-save", root);
+  if (asSvg) asSvg.onclick = () => grab(inLightTheme(() => svgToString(svg)), "tree.svg");
+  if (asPng) asPng.onclick = async () => grab(await svgToPng(svg, { scale: 3 }), "tree.png");
 }
 
 function showTreeOptions(root) {
@@ -308,6 +324,7 @@ export const phylo = {
     }
     const tree = ladderize(midpointRoot(parseNewick(await outputs["core.nwk"].text())));
     drawTree(svg, tree, { highlight: "Reference" });
+    saveTreeAs(root, svg);
     showTreeOptions(root);
     const caption = $("#tree-caption", root);
     if (caption) {

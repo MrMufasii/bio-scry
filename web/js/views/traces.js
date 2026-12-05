@@ -78,6 +78,7 @@ export function tracesView(main, route) {
           { label: "Save the trimmed read as FASTQ", disabled: !trace.quality, run: () => download(`${safe(trace.name)}.fastq`, toFastq(trace, trim)) },
           { label: "Save the whole read as FASTA", run: () => download(`${safe(trace.name)}-untrimmed.fasta`, traceToFasta(trace)) },
           "-",
+          { label: "Save the chromatogram as a PNG", run: () => saveChromatogram(trace) },
           { label: "Add the trimmed read to the library", run: async () => {
             const saved = await library.addSequence({ name: library.nextName(trace.name), type: "dna", circular: false,
               seq: trace.bases.slice(trim.start, trim.end), description: `Sanger read, trimmed (${trim.start + 1}-${trim.end})`, features: [] },
@@ -96,9 +97,24 @@ export function tracesView(main, route) {
     drawTrace(canvas, t);
   }
 
-  function drawTrace(canvas, t) {
+  // `opts.light` draws the figure version: the light palette on a white ground,
+  // whatever theme the app is in, so a chromatogram in a paper is readable.
+  /** The chromatogram as a picture: three times the size, light, on white. */
+  function saveChromatogram(trace) {
+    const t = traces[current];
+    if (!t) return;
+    const out = document.createElement("canvas");
+    const scale = 3;
+    drawTrace(out, t, { light: true, scale });
+    out.toBlob((blob) => {
+      if (!blob) return toast("The browser could not make the picture.");
+      download(`${safe(trace.name)}-chromatogram.png`, blob);
+    }, "image/png");
+  }
+
+  function drawTrace(canvas, t, opts = {}) {
     const { trace, trim } = t;
-    const dpr = Math.min(2, devicePixelRatio || 1);
+    const dpr = opts.scale || Math.min(2, devicePixelRatio || 1);
     const height = 170;
     const width = Math.max(600, Math.round(trace.traceLength * zoom * 0.12));
     canvas.style.width = width + "px";
@@ -107,8 +123,8 @@ export function tracesView(main, route) {
     canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
-    const dark = app.isDark?.();
-    ctx.clearRect(0, 0, width, height);
+    const dark = opts.light ? false : app.isDark?.();
+    if (opts.light) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); } else ctx.clearRect(0, 0, width, height);
     const top = 26;
     const plot = height - top - 22;
     const n = trace.traceLength;

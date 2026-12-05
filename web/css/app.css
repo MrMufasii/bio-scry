@@ -708,7 +708,8 @@ input:invalid { border-color: var(--bad); }
 .features td.seq { font-family: var(--mono); max-width: 14ch; overflow-wrap: anywhere; }
 
 /* --- phylogeny ---------------------------------------------------------------------- */
-.tree-figure { margin: 0 0 22px; }
+.tree-figure { margin: 0 0 22px; position: relative; }
+.fig-tools { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 6px; }
 .tree-figure svg { width: 100%; height: auto; display: block; background: var(--card); border: 1px solid var(--rule); border-radius: 10px; }
 .tree-figure figcaption { font-size: 13px; color: var(--ink-3); margin-top: 6px; }
 svg.tree .branch { stroke: var(--ink-2); stroke-width: 1.6; stroke-linecap: round; }
@@ -1275,6 +1276,25 @@ p.warn.se-note { color: var(--warn-text, #9a5b00); }
 .se-oligo { margin: 4px 0 0; font-size: 12px; word-break: break-all; }
 .se-mm { color: var(--err-text, #c0504d); }
 tr.se-exact td { background: var(--accent-soft); }
+
+/* the gel */
+.gel-body { display: flex; flex-direction: column; gap: 12px; width: min(760px, 84vw); max-width: 100%; }
+.gel-controls { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.gel-controls .field { max-width: 120px; }
+.gel-scroll { overflow: auto; max-height: 58vh; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); padding: 8px; }
+.gel-svg { display: block; height: auto; }
+.gel-bg { fill: #10141a; }
+.gel-well { fill: #0a0d11; stroke: #2b3340; stroke-width: 0.6; }
+.gel-band { fill: #e8f1ff; }
+.gel-band-click { cursor: pointer; }
+.gel-band-click:hover { fill: #ffe9a8; }
+.gel-ladder-band { stroke: #9fb3cc; }
+.gel-ladder-label { fill: var(--ink-3); font: 400 10px var(--mono); }
+.gel-lane-name { fill: var(--ink-2); font: 500 11px var(--sans); }
+.gel-band-label { fill: #8fa3bb; font: 400 9.5px var(--mono); }
+.gel-foot { fill: var(--ink-3); font: 400 10px var(--sans); }
+.gel-warn p { margin: 0; color: var(--warn-text, #9a5b00); }
+.se-pane-actions { display: flex; gap: 6px; }
 
 /* primers */
 .se-primer { display: flex; flex-direction: column; gap: 12px; }
