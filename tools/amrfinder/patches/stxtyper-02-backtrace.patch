@@ -1,0 +1,13 @@
+--- a/common.cpp	2026-12-04 22:04:35
++++ b/common.cpp	2026-12-04 22:04:35
+@@ -301,8 +301,8 @@
+   constexpr size_t size = 100;  // PAR
+   void* buffer [size];
+   const int nptrs = backtrace (buffer, size);  // This function must be the first one
+-  if (nptrs <= 1)  
+-    errorExit (("backtrace size is " + to_string (nptrs)). c_str ());
++  if (nptrs <= 1)  // (no frames in Firefox and Safari: not an error of the program)  
++    return "Cannot get stack trace";
+   char** strings = backtrace_symbols (buffer, nptrs);
+   if (strings /*&& ! which ("addr2line"). empty ()*/) 
+   {

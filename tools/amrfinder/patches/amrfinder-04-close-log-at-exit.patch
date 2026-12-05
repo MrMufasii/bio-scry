@@ -1,0 +1,18 @@
+--- a/common.cpp	2026-12-04 22:44:28
++++ b/common.cpp	2026-12-04 22:44:28
+@@ -277,6 +277,7 @@
+ 
+   if (segmFault)
+     abort ();
++  if (logPtr) { delete logPtr; logPtr = nullptr; }  // (the log is closed first: exit() with it open hangs the WebAssembly builds)
+   exit (1);
+ }
+ 
+@@ -4377,6 +4378,7 @@
+         *os << error_caption;
+       }
+       *os << endl << e. what () << endl;
++      if (logPtr) { delete logPtr; logPtr = nullptr; }
+       exit (1);
+     }
+ 	catch (const std::exception &e)        { errorExitStr (ifS (errno, strerror (errno) + string ("\n")) + e. what ()); }

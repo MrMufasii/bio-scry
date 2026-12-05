@@ -1,0 +1,13 @@
+--- a/src/common/utils/memory_limit.cpp	2026-12-05 00:38:43
++++ b/src/common/utils/memory_limit.cpp	2026-12-05 00:38:43
+@@ -80,7 +80,9 @@
+ #else
+ 
+ size_t get_max_rss() {
+-    rusage ru;
++    // Emscripten's getrusage() fills in the times only: without this ru_maxrss is
++    // whatever was on the stack, and the memory left for buffers is worked out from it
++    rusage ru = {};
+     getrusage(RUSAGE_SELF, &ru);
+ 
+     return ru.ru_maxrss;

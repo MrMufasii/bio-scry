@@ -1,0 +1,14 @@
+--- a/amr_report.cpp	2026-12-04 22:38:32
++++ b/amr_report.cpp	2026-12-04 22:38:32
+@@ -2233,7 +2233,10 @@
+   iss. reset (line);
+   string target_name, accession, query_name, query_accession;
+   size_t n, of, env_from, env_to;
+-  double eValue, full_score, full_bias, cValue, i_eValue, domain_bias, accuracy;
++  // E-values are read as text: hmmsearch prints subnormal ones (5.4e-319), which
++  // libc++'s operator>> (double) rejects, leaving every later field 0
++  string eValue, cValue, i_eValue;
++  double full_score, full_bias, domain_bias, accuracy;
+   iss >> target_name >> accession >> seqLen 
+       >> query_name >> query_accession >> hmmLen 
+       >> eValue >> full_score >> full_bias 
