@@ -653,9 +653,10 @@ const TAKES = {
   qc: ["short", "long"], flye: ["long"], raven: ["long"], "short-asm": ["short"], hybrid: ["short", "long"],
   "ref-asm": ["short", "long", "assembly", "genbank"], polish: ["assembly", "short"], quality: ["assembly"],
   annotate: ["assembly"], amr: ["assembly"], plasmids: ["assembly"],
-  variants: ["short", "long", "assembly", "genbank"], phylo: ["short", "assembly"],
+  variants: ["short", "long", "assembly", "genbank"], phylo: ["short", "assembly"], pangenome: ["gff3"],
 };
-const KIND_LABEL = { short: "short reads", long: "long reads", assembly: "assembly", genbank: "annotated genome (GenBank)" };
+const KIND_LABEL = { short: "short reads", long: "long reads", assembly: "assembly", genbank: "annotated genome (GenBank)",
+  gff3: "annotation (GFF3)" };
 /** A sample's files of one kind ([] if it has none). */
 export function filesOfKind(s, kind) {
   if (kind === "short" || kind === "long") return s[kind].slice();
@@ -664,6 +665,11 @@ export function filesOfKind(s, kind) {
     const ann = peekStep(s, "annotate");
     const name = doneOk(ann) && Object.keys(ann.outputs).find((k) => k.endsWith(".gbff"));
     return name ? [cachedFile(s, "genbank", ann.outputs[name], s.name + ".gbff")] : [];
+  }
+  if (kind === "gff3") {
+    const ann = peekStep(s, "annotate");
+    const name = doneOk(ann) && Object.keys(ann.outputs).find((k) => k.endsWith(".gff3"));
+    return name ? [cachedFile(s, "gff3", ann.outputs[name], s.name + ".gff3")] : [];
   }
   return [];
 }

@@ -972,6 +972,10 @@ hooks.fromSample = (btn, wf, add) => {
   if (all.length > 1 && (wf.id === "amr" || wf.id === "phylo")) {
     items.unshift({ label: `Every sample's assembly (${all.length})`, run: () => add(all.flatMap((x) => x.files)) }, "-");
   }
+  const annotated = src.filter((x) => x.kind === "gff3");
+  if (annotated.length > 1 && wf.id === "pangenome") {
+    items.unshift({ label: `Every annotated genome (${annotated.length})`, run: () => add(annotated.flatMap((x) => x.files)) }, "-");
+  }
   menu(btn, items);
 };
 // A sample's files in a tool on its own page.

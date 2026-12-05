@@ -15,6 +15,7 @@ import { unicycler } from "./unicycler.js";
 import { amr } from "./amr.js";
 import { quality } from "./quality.js";
 import { refasm } from "./refasm.js";
+import { pangenome } from "./pangenome.js";
 
 export const WORKFLOWS = [
   qc,
@@ -30,5 +31,6 @@ export const WORKFLOWS = [
   plasmids,
   snippy,
   phylo,
+  pangenome,
   genomeBrowser,
 ];

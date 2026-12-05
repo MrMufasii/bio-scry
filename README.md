@@ -298,9 +298,9 @@ the package versions Pyodide ships) and the Pyodide build under Node on the same
 
 | Genomes | Mode | Gene families (core / soft core / shell / cloud) | Native | Node | Browser |
 |---|---|---|---|---|---|
-| MG1655 + six genomes simulated from it (`test-data/phylo`) | strict | 4,308 (4,307 / 0 / 1 / 0) | 39 s (4 threads), 26 s (8) | 66 s (4) | 62 s (4), 42–44 s (8) |
-| MG1655 + O157:H7 Sakai | strict | 5,800 (3,760 / 0 / 2,040 / 0) | 72 s (4) | 89 s (4) | 109 s (4) |
-| all eight | sensitive, `-c 0.95` | 5,879 (3,781 / 0 / 523 / 1,575) | 69 s (4) | 123 s (4) | 67 s (8) |
+| MG1655 + six genomes simulated from it (`test-data/phylo`) | strict | 4,308 (4,307 / 0 / 1 / 0) | 38 s (4 threads), 26 s (8) | 61 s (4) | 62 s (4), 42–44 s (8) |
+| MG1655 + O157:H7 Sakai | strict | 5,800 (3,760 / 0 / 2,040 / 0) | 72 s (4) | 78 s (4) | 109 s (4) |
+| all eight | sensitive, `-c 0.95` | 5,879 (3,781 / 0 / 523 / 1,575) | 68 s (4) | 96 s (4) | 67 s (8) |
 
 (Times on a machine that was running other builds; browser = headless Chrome driven by
 `tools/panaroo/test-browser.mjs`, including loading Pyodide, about 4 s.)
