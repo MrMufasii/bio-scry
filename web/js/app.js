@@ -17,6 +17,7 @@ import { sampleView } from "./views/sample.js";
 import { compareView } from "./views/compare.js";
 import { toolView, browserView, dataView, aboutView, browserHost } from "./views/pages.js";
 import { reportView } from "./views/report.js";
+import { pipelineView } from "./views/pipeline.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 const TOOL_GROUPS = [
@@ -31,10 +32,10 @@ const TOOL_GROUPS = [
   if (rest.length) TOOL_GROUPS.push(["Other", rest]);
 }
 const toolById = (id) => TOOLS.find((w) => w.id === id);
-const PAGES = { compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
+const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
   data: ["Databases & storage", "data"], about: ["Licences & references", "info"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
-  data: dataView, about: aboutView, report: reportView };
+  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView };
 const projectNow = project.projects.current();
 
 // --- theme --------------------------------------------------------------------------
@@ -237,6 +238,7 @@ function renderNav() {
     [leaf("#/", "All samples", { ic: icon("samples"), current: r.name === "samples" }),
       samples.length ? samples : h("p.tree-empty", "Drop FASTQ or FASTA files on the window.")]),
     section("analyses", "Analyses", null, [
+      leaf("#/pipeline", "Pipeline", { ic: icon("flow"), current: r.name === "pipeline" }),
       leaf("#/compare", "Compare samples", { ic: icon("tree"), current: r.name === "compare" }),
       leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" }),
       leaf("#/report", "Project report", { ic: icon("report"), current: r.name === "report" && !r.id })]),
@@ -693,10 +695,12 @@ const MENUS = {
       { label: "Stop the current run", disabled: !currentStep(), run: () => currentStep()?.stop() },
       { label: "Stop everything", disabled: !currentStep() && !queued().length, run: stopAllRuns },
       "-",
+      { label: "Pipeline board", run: () => go("#/pipeline") },
       { label: "Pipeline settings…", run: pipelineSettings },
     ];
   },
   Tools: () => [
+    { label: "Pipeline", run: () => go("#/pipeline") },
     { label: "Compare samples", run: () => go("#/compare") },
     { label: "Genome browser", run: () => go("#/browser") },
     ...TOOL_GROUPS.flatMap(([, ids]) => ["-", ...ids.map(toolById).filter(Boolean).map((w) => ({ label: w.name, run: () => go(`#/tool/${w.id}`) }))]),
@@ -757,7 +761,7 @@ function openPalette() {
       for (const it of make()) if (it && it !== "-" && !it.disabled) items.push({ group: name, label: it.label.replace(/…$/, ""), key: it.key, run: it.run });
     }
     items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
-      { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
+      { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Pipeline board", run: () => go("#/pipeline") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
     for (const w of TOOLS) items.push({ group: "Tools", label: w.name, hint: w.sub, run: () => go(`#/tool/${w.id}`) });
     return items;
   });

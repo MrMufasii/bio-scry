@@ -471,6 +471,52 @@ a.fact[href]:hover { background: var(--surface-2); }
 .fact-value { font-size: 21px; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
 .fact-value.none { font-size: 14px; font-weight: 400; color: var(--ink-3); letter-spacing: 0; padding-top: 5px; }
 .fact-sub { font-size: 12.5px; line-height: 1.4; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* a sample's pipeline as linked steps (views/pipeline.js: flow) */
+.flow { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding: 2px; }
+.flow-col { display: flex; flex-direction: column; justify-content: center; gap: 8px; flex: 1 1 0; min-width: 104px; }
+.flow-col.fan { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 2 1 0; min-width: 216px; align-content: center; }
+.flow-link { flex: 0 0 22px; align-self: center; height: 1.5px; background: var(--line-2); position: relative; }
+.flow-link::after { content: ""; position: absolute; right: 0; top: -3.5px; width: 7px; height: 7px; border-top: 1.5px solid var(--line-2); border-right: 1.5px solid var(--line-2); transform: rotate(45deg); }
+.flow-node { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 8px; row-gap: 1px; padding: 9px 12px; min-height: 52px; align-content: center;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-decoration: none; color: var(--ink); }
+a.flow-node:hover { border-color: var(--line-2); background: var(--surface-2); }
+.flow-node[data-st="running"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.flow-node[data-st="failed"] { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
+.flow-node[data-off] { border-style: dashed; }
+.flow-node[data-off] .flow-label { color: var(--ink-3); }
+.flow-input { background: var(--surface-2); border-style: dashed; grid-template-columns: minmax(0, 1fr); }
+.flow-label { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-sub { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.flow-input .flow-sub, .flow-node .dot + .flow-label + .flow-sub { grid-column: 1 / -1; }
+.files.runs { grid-column: 1 / -1; margin-top: 14px; }
+.files.runs .table-wrap { max-height: 260px; margin-bottom: 8px; }
+.run-log td, .run-log th { padding: 6px 12px; font-size: 13px; white-space: nowrap; }
+.run-log a { color: inherit; }
+
+/* the pipeline board: samples against steps */
+.board-wrap { overflow-x: auto; }
+.board { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.board th, .board td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+.board tbody tr:last-child > * { border-bottom: 0; }
+.board thead th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.board thead th .link { margin-left: 8px; font-size: 12px; }
+.board tbody th { font-weight: 400; min-width: 180px; }
+.board tbody th a { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); text-decoration: none; font-weight: 600; }
+.board tbody th a:hover .board-name { text-decoration: underline; }
+.board tbody th small { display: block; margin-left: 16px; color: var(--ink-3); font-size: 12px; }
+.board tbody tr:hover > * { background: var(--surface-2); }
+.board-cell { display: flex; align-items: center; gap: 7px; padding: 3px 6px; margin: -3px -6px; border-radius: 5px; text-decoration: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.board-cell + .board-cell { margin-top: 3px; }
+.board-cell:hover { background: var(--line); color: var(--ink); }
+.board-cell[data-st="done"] { color: var(--ink); }
+.board-cell[data-st="failed"] { color: var(--bad); }
+.board-cell[data-st="running"] { color: var(--accent-text); font-weight: 600; }
+.board-cell[data-st="skipped"], .board-cell[data-st="stale"] { color: var(--warn); }
+.board-cell small { color: var(--ink-3); font-weight: 400; }
+.board-none { color: var(--line-2); }
+.board-act { width: 1%; text-align: right; }
+.board-key { margin-top: 12px; max-width: 80ch; }
+
 .files h3 { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-bottom: 6px; }
 .files ul { list-style: none; margin: 0 0 8px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .files li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; font-size: 13px; }

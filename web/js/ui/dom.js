@@ -26,6 +26,7 @@ export function fill(el, ...kids) { el.replaceChildren(...kids.flat(3).filter((x
 export const MARK = '<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" aria-hidden="true"><path class="ring" d="M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56" stroke-width="2.3"/><path class="arc" d="M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26" stroke-width="2.3"/><circle class="pupil" cx="12" cy="12" r="3.1"/></svg>';
 
 const ICON = {
+  flow: '<rect x="2.5" y="7.5" width="4.5" height="5" rx="1"/><rect x="13" y="3" width="4.5" height="5" rx="1"/><rect x="13" y="12" width="4.5" height="5" rx="1"/><path d="M7 10h3M10 5.5v9M10 5.5h3M10 14.5h3"/>',
   info: '<circle cx="10" cy="10" r="7"/><path d="M10 9v4.5M10 6.4v.2"/>',
   samples: '<path d="M3 5.5h14M3 10h14M3 14.5h14"/>',
   compare: '<path d="M4 4v12M4 7h5v-2.5h7M4 13h5v2.5h7M9 13v-2h5"/>',
