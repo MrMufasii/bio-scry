@@ -155,7 +155,15 @@ function toolStep(id) {
   return toolSteps[id];
 }
 let compareStep = null;
-const getCompareStep = () => (compareStep ||= createStep(WORKFLOWS.find((w) => w.id === "phylo"), { fromSample: false }));
+function getCompareStep() {
+  if (!compareStep) { compareStep = createStep(WORKFLOWS.find((w) => w.id === "phylo"), { fromSample: false }); toolruns.watch("compare", compareStep); }
+  return compareStep;
+}
+/** The comparison tools' finished runs, for reports and exports: { variants, tree } (steps, or null). */
+function reportTools() {
+  const ok = (st) => (st && st.state === "done" && st.ok !== false && st.outputs ? st : null);
+  return { variants: ok(toolSteps.variants), tree: ok(compareStep) || ok(toolSteps.phylo) };
+}
 
 function routeOf(step) {
   if (step.owner) return `#/s/${step.owner.sample.id}/${step.owner.key}`;
@@ -828,7 +836,7 @@ $("#act-log-save").addEventListener("click", () => {
 }
 
 // --- what the views use ------------------------------------------------------------------------
-Object.assign(app, { go, openReport, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
+Object.assign(app, { go, openReport, reportTools, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
   openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
 
 // A tool's page: the samples' files as input.
@@ -902,7 +910,7 @@ project.restore().then(() => {
   if (target !== location.hash) location.hash = target;
   shownHash = null;
   show(true);
-  toolruns.restore((id) => (toolById(id) ? toolStep(id) : null)).then(() => { renderTabs(); });
+  toolruns.restore((id) => (id === "compare" ? getCompareStep() : toolById(id) ? toolStep(id) : null)).then(() => { renderTabs(); });
 });
 
 // Local development only.

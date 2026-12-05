@@ -6,6 +6,7 @@ import * as project from "./project.js";
 import { CREDITS, DATABASES } from "./credits.js";
 import { parseBaktaSummary } from "../workflows/bakta.js";
 import { nx, formatBp } from "../lib/assembly.js";
+import { parseNewick, midpointRoot, ladderize, leaves } from "../lib/tree.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const nf = (n, d = 0) => (n == null || Number.isNaN(Number(n)) ? "–" : Number(n).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -16,6 +17,7 @@ const tsv = (t) => {
   const head = (rows.shift() || []).map((x) => x.replace(/^#/, ""));
   return rows.map((r) => Object.fromEntries(head.map((k, i) => [k, r[i] ?? ""])));
 };
+const bytes = (n) => formatBp(n).join(" ").replace("bp", "B").replace("kb", "kB").replace("Mb", "MB").replace("Gb", "GB");
 const clock = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
 
 // --- which programs and reference data a step used ------------------------------------------
@@ -35,7 +37,12 @@ const PROGRAMS = {
   annotate: () => [["Bakta"], ["tRNAscan-SE"], ["ARAGORN"], ["Infernal (with Easel)", "Infernal"], ["PILER-CR"], ["DIAMOND"], ["AMRFinderPlus"]],
   amr: (v) => [["AMRFinderPlus"], v.plus && ["StxTyper"], Object.keys(v).some((k) => k.startsWith("abr-") && v[k]) && ["ABRicate"], ["BLAST+"]],
   plasmids: () => [["MOB-suite"], ["Mash"], ["BLAST+"]],
+  variants: (v) => (LONG_READS.has(v.readtype) ? [["minimap2 (reference-guided assembly)", "minimap2"], ["BCFtools"], ["SAMtools"]]
+    : [["Snippy"], ["BWA"], ["SAMtools"], ["freebayes"], ["BCFtools"]]),
+  phylo: () => [["Snippy"], ["BWA"], ["freebayes"], ["SNP-sites"], ["snp-dists"], ["FastTree"]],
 };
+const LONG_READS = new Set(["ont", "hifi", "clr"]);
+const READ_LABEL = { illumina: "Illumina", ont: "Nanopore", hifi: "PacBio HiFi", clr: "PacBio CLR" };
 const SPECIES = [["sourmash (method re-implemented as fracgather)", "sourmash gather method", true]];
 const ABR_DB = { "abr-vfdb": /^VFDB/, "abr-plasmidfinder": /^PlasmidFinder/, "abr-resfinder": /^ResFinder/, "abr-card": /^CARD/, "abr-ecoli_vf": /^ecoli_vf/ };
 const DATA = {
@@ -64,7 +71,13 @@ const SETTINGS = {
   annotate: (v) => [["translation table", v["translation-table"]], v.genus && ["genus", v.genus], v.species && ["species", v.species], v.complete && ["complete genome", "yes"]],
   amr: (v) => [["organism", v.organism], ["minimum identity", v.minid + " %"], ["minimum coverage", v.mincov + " %"]],
   plasmids: (v) => [["mode", v.mode === "recon" ? "reconstruction and typing" : "typing"]],
+  variants: (v) => [["read type", READ_LABEL[v.readtype] || v.readtype], v.mincov && ["minimum depth", v.mincov], Number(v.minfrac) > 0 && ["minimum fraction of reads", v.minfrac], v.minqual && ["minimum quality", v.minqual]],
+  phylo: (v) => [v["ref-pick"] && ["reference", v["ref-pick"]], v.mincov && ["minimum depth", v.mincov]],
 };
+const settingsOf = (id, v) => { try { return (SETTINGS[id]?.(v || {}) || []).filter((x) => x && x[1] !== "" && x[1] != null); } catch { return []; } };
+const methodOf = (id, label, v, seconds) => ({ label, seconds,
+  programs: (PROGRAMS[id]?.(v) || []).filter(Boolean).map(([name, lab, bare]) => ({ c: credit(name), label: lab || name, bare })).filter((p) => p.c),
+  settings: settingsOf(id, v), data: [] });
 
 // --- gathering ------------------------------------------------------------------------------
 function fastaStats(t) {
@@ -104,7 +117,13 @@ async function collect(s) {
   const done = (key) => { const st = project.peekStep(s, key); return st?.state === "done" && st.ok !== false && st.outputs ? st : null; };
   const out = (key, name) => done(key)?.outputs[name];
   const d = { s, name: s.name, notes: s.notes || "", facts: s.facts, defs,
-    files: [...s.short.map((f) => [f, "short reads"]), ...s.long.map((f) => [f, "long reads"]), ...(s.assembly ? [[s.assembly, "assembly"]] : []), ...(s.reference ? [[s.reference, "reference"]] : [])] };
+    files: [...s.short.map((f) => [f, "short reads"]), ...s.long.map((f) => [f, "long reads"]), ...(s.assembly ? [[s.assembly, "assembly"]] : []), ...(s.reference ? [[s.reference, "reference"]] : []),
+      ...(s.dropped || []).map((f) => [f, ({ short: "short reads", long: "long reads" }[f.kind] || f.kind) + " (not kept in the browser)"])]
+      .map(([f, kind]) => ({ name: f.name, size: f.size, kind, sum: project.checksumOf(s, f) })) };
+  // the runs behind the results shown, and every run recorded
+  const current = new Set();
+  for (const def of defs) { const st = done(def.key); if (st) { const h = [...(s.history || [])].reverse().find((r) => r.key === def.key && r.ok); if (h) current.add(h); } }
+  d.history = (s.history || []).map((r) => ({ ...r, current: current.has(r) }));
 
   // reads
   d.qc = [];
@@ -248,6 +267,138 @@ function contigStrip(a) {
 
 const meter = (pct, bad = false) => `<span class="meter"><i style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%${bad ? ";background:#c5352b" : ""}"></i></span>`;
 
+// --- the tools that compare: variants against a reference, the core-genome tree ---------------
+const toolDone = (step) => (step && step.state === "done" && step.ok !== false && step.outputs ? step : null);
+const HIGH = new Set(["transcript_ablation", "frameshift_variant", "stop_gained", "stop_lost", "start_lost"]);
+const MODERATE = new Set(["missense_variant", "conservative_inframe_insertion", "conservative_inframe_deletion", "disruptive_inframe_insertion", "disruptive_inframe_deletion"]);
+const prettyEffect = (t) => t.replace(/_variant$/, "").replace(/_region$/, "").replace(/_/g, " ");
+
+async function collectVariants(step) {
+  step = toolDone(step);
+  const tab = step && (step.outputs["snps.annotated.tab"] || step.outputs["snps.tab"]);
+  if (!tab) return null;
+  const rows = tsv(await text(tab));
+  const seen = new Map();
+  for (const r of rows) {
+    const k = [r.CHROM, r.POS, r.REF, r.ALT].join("\t");
+    const effects = (r.EFFECT || "").split(" ")[0].split("&").filter(Boolean);
+    const rank = effects.some((e) => HIGH.has(e)) ? 0 : effects.some((e) => MODERATE.has(e)) ? 1 : 2;
+    const cur = seen.get(k);
+    if (!cur || rank < cur.rank) seen.set(k, { ...r, pos: Number(r.POS), effects, rank, change: (r.EFFECT || "").split(" ").find((x) => x.startsWith("p.")) || (r.EFFECT || "").split(" ").find((x) => /^[cn]\./.test(x)) || "" });
+  }
+  const list = [...seen.values()];
+  const counts = {}, byEffect = new Map();
+  for (const v of list) { counts[v.TYPE] = (counts[v.TYPE] || 0) + 1; for (const e of v.effects) byEffect.set(e, (byEffect.get(e) || 0) + 1); }
+  // the reference's sequences and lengths, from the VCF header
+  const contigs = [];
+  const vcf = await text(step.outputs["snps.vcf"]);
+  for (const m of vcf.matchAll(/^##contig=<ID=([^,>]+),length=(\d+)/gm)) contigs.push({ name: m[1], length: Number(m[2]) });
+  if (!contigs.length) for (const v of list) { let c = contigs.find((x) => x.name === v.CHROM); if (!c) contigs.push((c = { name: v.CHROM, length: 0 })); c.length = Math.max(c.length, v.pos); }
+  const inputs = (step.inputs || []).map((f) => ({ name: f.name, size: f.size }));
+  const v = step.values?.() || {};
+  return { list, counts, byEffect: [...byEffect].sort((a, b) => b[1] - a[1]), annotated: !!step.outputs["snps.annotated.tab"], contigs, inputs, values: v,
+    leftOut: step.outputs["snps.homopolymer.vcf"] ? (await text(step.outputs["snps.homopolymer.vcf"])).split("\n").filter((l) => l && !l.startsWith("#")).length : 0,
+    method: methodOf("variants", "Variants vs reference", v, step.seconds) };
+}
+
+async function collectTree(step) {
+  step = toolDone(step);
+  if (!step?.outputs["core.nwk"]) return null;
+  let tree;
+  try { tree = ladderize(midpointRoot(parseNewick(await text(step.outputs["core.nwk"])))); } catch { return null; }
+  const rows = (await text(step.outputs["dists.tsv"])).split("\n").filter(Boolean).map((l) => l.split("\t"));
+  const names = (rows.shift() || []).slice(1);
+  const dist = rows.map((r) => r.slice(1).map(Number));
+  const order = leaves(tree).map((n) => n.name);
+  const coreSites = (await text(step.outputs["core.aln"])).split("\n")[1]?.length || 0;
+  const aligned = tsv(await text(step.outputs["core.txt"]));
+  const v = step.values?.() || {};
+  return { tree, names, dist, order, coreSites, aligned, inputs: (step.inputs || []).map((f) => ({ name: f.name, size: f.size })), values: v,
+    method: methodOf("phylo", "Core-genome tree", v, step.seconds) };
+}
+
+/** Variants along the reference: one bar per window, the sequences end to end. */
+function densityChart(v) {
+  const W = 680, H = 120, L = 40, R = 8, T = 8, B = 28, w = W - L - R, h = H - T - B;
+  const total = v.contigs.reduce((a, c) => a + c.length, 0) || 1;
+  const offset = new Map(); let o = 0;
+  for (const c of v.contigs) { offset.set(c.name, o); o += c.length; }
+  const N = 120, bins = new Array(N).fill(0);
+  for (const x of v.list) bins[Math.min(N - 1, Math.floor(((offset.get(x.CHROM) || 0) + x.pos) / total * N))]++;
+  const max = Math.max(1, ...bins), step = Math.max(1, Math.ceil(niceStep(max, 3) || 1));
+  const ticks = []; for (let t = 0; t <= max; t += step) ticks.push(t);
+  const y = (n) => T + h - (h * n) / max;
+  const bw = w / N;
+  const xs = niceStep(total, 6), xt = []; for (let t = 0; t <= total; t += xs) xt.push(t);
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Variants along the reference">
+${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" stroke="${LINE}"/><text x="${L - 6}" y="${(y(t) + 3.5).toFixed(1)}" text-anchor="end" class="tk">${t}</text>`).join("")}
+${bins.map((n, i) => (n ? `<rect x="${(L + i * bw + 0.5).toFixed(1)}" y="${y(n).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${(T + h - y(n)).toFixed(1)}" fill="${ACCENT}"/>` : "")).join("")}
+${(v.contigs.length > 12 ? [] : v.contigs.slice(1)).map((c) => { const x = L + (w * offset.get(c.name)) / total; return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T}" y2="${T + h + 4}" stroke="${INK3}" stroke-dasharray="2 2"/>`; }).join("")}
+${xt.map((t) => `<text x="${(L + (w * t) / total).toFixed(1)}" y="${T + h + 13}" text-anchor="middle" class="tk">${t ? short(t) : "0"}</text>`).join("")}
+<text x="${L + w / 2}" y="${H - 2}" text-anchor="middle" class="ax">position on the reference${v.contigs.length > 1 ? ` (${v.contigs.length} sequences end to end)` : ""}</text></svg>`;
+}
+
+function variantsBlock(v, tag = "h3") {
+  const n = v.list.length;
+  const reads = v.inputs.filter((f) => /\.(fastq|fq)(\.gz)?$/i.test(f.name)).map((f) => f.name);
+  const ref = v.inputs.filter((f) => !/\.(fastq|fq)(\.gz)?$/i.test(f.name)).map((f) => f.name);
+  const changing = v.list.filter((x) => x.rank < 2);
+  const shown = (v.annotated ? changing : v.list).slice(0, 60);
+  const seq = (x) => (x.length > 12 ? x.length + " bp" : x);
+  return `<${tag}>Variants against a reference</${tag}>
+<p class="cap up">${reads.length ? `Reads <code>${reads.map(esc).join("</code>, <code>")}</code>` : "Reads"} against ${ref.length ? `<code>${ref.map(esc).join("</code>, <code>")}</code>` : "the reference"}.</p>
+<dl class="stats">${[["Variants", n], ["SNPs", v.counts.snp || 0], ["MNPs", v.counts.mnp || 0], ["Insertions", v.counts.ins || 0], ["Deletions", v.counts.del || 0], ["Complex", v.counts.complex || 0],
+    ...(v.annotated ? [["Change a protein", changing.length]] : [])].map(([k, x]) => stat(k, nf(x))).join("")}</dl>
+${n ? `<figure>${densityChart(v)}</figure>` : `<p>No variants: the reads match the reference.</p>`}
+${v.byEffect.length ? `<p class="genes"><b>By effect.</b> ${v.byEffect.map(([e, c]) => `${esc(prettyEffect(e))} ${nf(c)}`).join(" · ")}</p>` : ""}
+${shown.length ? table(["Sequence", "#Position", "Type", "Ref", "Alt", ...(v.annotated ? ["Gene", "Effect", "Change", "Product"] : ["Evidence"])], shown.map((x) => [esc(x.CHROM), nf(x.pos), esc(x.TYPE), `<code>${esc(seq(x.REF))}</code>`, `<code>${esc(seq(x.ALT))}</code>`,
+    ...(v.annotated ? [`<i>${esc(x.GENE || x.LOCUS_TAG || "")}</i>`, esc(x.effects.map(prettyEffect).join(", ")), `<code>${esc(x.change)}</code>`, esc(x.PRODUCT || "")] : [esc(x.EVIDENCE || "")])]), "wide")
+    + `<p class="cap">${v.annotated ? `The ${nf(changing.length)} variant${changing.length === 1 ? "" : "s"} that change a protein${changing.length > shown.length ? ` (first ${shown.length} shown)` : ""}; the full table is in the results.` : n > shown.length ? `The first ${shown.length} of ${nf(n)} variants.` : "Every variant."}</p>` : ""}
+${v.leftOut ? `<p class="cap">${nf(v.leftOut)} insertion${v.leftOut === 1 ? "" : "s"} or deletion${v.leftOut === 1 ? "" : "s"} in runs of one base ${v.leftOut === 1 ? "was" : "were"} left out by the long-read rule.</p>` : ""}`;
+}
+
+/** The tree as a phylogram: branch lengths to scale, tips in the order of the distance matrix. */
+function treeChart(t) {
+  const tips = leaves(t.tree), ROW = 18, PAD = 8, W = 680;
+  const labelW = Math.min(240, Math.max(...tips.map((x) => x.name.length)) * 6 + 14);
+  let maxD = 0;
+  (function depth(n, d) { n._d = n === t.tree ? 0 : d + (n.length || 0); maxD = Math.max(maxD, n._d); for (const c of n.children) depth(c, n._d); })(t.tree, 0);
+  const plotW = W - 2 * PAD - labelW, x = (d) => PAD + (maxD ? (d / maxD) * plotW : 0);
+  let row = 0;
+  (function place(n) { if (!n.children.length) { n._y = PAD + row++ * ROW + ROW / 2; return; } n.children.forEach(place); n._y = (n.children[0]._y + n.children.at(-1)._y) / 2; })(t.tree);
+  const H = PAD * 2 + tips.length * ROW + 26;
+  let out = "";
+  (function draw(n) {
+    for (const c of n.children) {
+      out += `<path d="M${x(n._d).toFixed(1)},${c._y.toFixed(1)} H${x(c._d).toFixed(1)}" stroke="${INK}" stroke-width="1.2" fill="none"/>`;
+      draw(c);
+    }
+    if (n.children.length) out += `<path d="M${x(n._d).toFixed(1)},${n.children[0]._y.toFixed(1)} V${n.children.at(-1)._y.toFixed(1)}" stroke="${INK}" stroke-width="1.2" fill="none"/>`;
+    else out += `<line x1="${x(n._d).toFixed(1)}" x2="${(W - PAD - labelW + 4).toFixed(1)}" y1="${n._y.toFixed(1)}" y2="${n._y.toFixed(1)}" stroke="${LINE}" stroke-dasharray="1 3"/><text x="${W - PAD - labelW + 8}" y="${(n._y + 3.5).toFixed(1)}" class="${n.name === "Reference" ? "tk" : "tl"}">${esc(n.name)}</text>`;
+  })(t.tree);
+  const bar = niceStep(maxD, 4) || maxD;
+  const by = H - 14;
+  out += `<path d="M${PAD},${by} h${((bar / (maxD || 1)) * plotW).toFixed(1)}" stroke="${INK2}" stroke-width="1.2"/><text x="${PAD}" y="${by + 11}" class="tk">${Number(bar.toPrecision(2))} substitutions per variable site</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Core-genome tree">${out}</svg>`;
+}
+
+function treeBlock(t) {
+  const idx = t.order.map((n) => t.names.indexOf(n)).filter((i) => i >= 0);
+  const real = idx.filter((i) => t.names[i] !== "Reference");
+  let min = Infinity, max = 0, pair = null;
+  for (const i of real) for (const j of real) { if (j <= i) continue; if (t.dist[i][j] < min) { min = t.dist[i][j]; pair = [t.names[i], t.names[j]]; } max = Math.max(max, t.dist[i][j]); }
+  const top = Math.max(1, ...idx.flatMap((i) => idx.map((j) => t.dist[i][j])));
+  const heat = (d) => `background:rgba(214,74,30,${(0.55 * (1 - d / top)).toFixed(3)})`;
+  const al = t.aligned.filter((r) => r.ID && r.ID !== "Reference");
+  return `<section class="compare"><h2>Core-genome tree</h2>
+<p class="cap up">${real.length} samples mapped to ${t.values["ref-pick"] ? `<code>${esc(t.values["ref-pick"])}</code>` : "the reference"}; the tree is built from the positions every sample covers.</p>
+<dl class="stats">${stat("Samples", String(real.length))}${stat("Core SNP sites", nf(t.coreSites))}${pair ? stat("Closest pair", `${nf(min)} SNPs`, esc(pair.join(" and "))) + stat("Most distant", `${nf(max)} SNPs`) : ""}</dl>
+<figure>${treeChart(t)}<figcaption>Maximum-likelihood tree of the core SNP alignment (FastTree, GTR), rooted at its midpoint.</figcaption></figure>
+${idx.length <= 24 ? `<h3>SNP distances</h3>${table(["", ...idx.map((i) => "#" + t.names[i])], idx.map((i) => [`<b>${esc(t.names[i])}</b>`, ...idx.map((j) => (i === j ? `<span class="nil">·</span>` : `<span class="heat" style="${heat(t.dist[i][j])}">${nf(t.dist[i][j])}</span>`))]), "wide dist")}
+<p class="cap">Core SNPs between each pair; darker cells are closer.</p>` : ""}
+${al.length ? `<h3>Alignment to the reference</h3>${table(["Sample", "#Aligned", "#Unaligned", "#Variant sites", "#Low coverage"], al.map((r) => [esc(r.ID), nf(r.ALIGNED), nf(r.UNALIGNED), nf(r.VARIANT), nf(r.LOWCOV)]), "wide")}` : ""}</section>`;
+}
+
 // --- sections -------------------------------------------------------------------------------
 const table = (head, rows, cls = "") => `<table class="${cls}"><thead><tr>${head.map((x) => `<th${/^#/.test(x) ? ' class="num"' : ""}>${esc(x.replace(/^#/, ""))}</th>`).join("")}</tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td${/^#/.test(head[i]) ? ' class="num"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -268,7 +419,10 @@ function sampleSections(d) {
   const sec = [];
   const pending = d.defs.filter((x) => project.statusOf(d.s, x.key) !== "done").map((x) => x.label);
 
-  sec.push(`<h3>Input</h3>${table(["File", "Kind", "#Size"], d.files.map(([f, kind]) => [`<code>${esc(f.name)}</code>`, kind, esc(formatBp(f.size).join(" ").replace(/b$/, "B").replace("bp", "B"))]))}
+  const sums = d.files.some((f) => f.sum);
+  sec.push(`<h3>Input</h3>${table(["File", "Kind", "#Size", ...(sums ? ["SHA-256"] : [])], d.files.map((f) => [`<code>${esc(f.name)}</code>`, esc(f.kind), esc(bytes(f.size)),
+    ...(sums ? [f.sum ? `<code class="sha">${f.sum.sha256}</code>${f.sum.of ? `<small> of ${esc(f.sum.of)}</small>` : ""}` : `<span class="nil">not yet worked out</span>`] : [])]), "files")}
+${sums ? `<p class="cap">The checksum identifies the exact file: run <code>shasum -a 256</code> (macOS, Linux) or <code>certutil -hashfile &lt;file&gt; SHA256</code> (Windows) on your copy and compare.</p>` : ""}
 ${d.notes ? `<p class="notes"><b>Notes.</b> ${esc(d.notes)}</p>` : ""}`);
 
   if (d.qc.length) {
@@ -326,6 +480,14 @@ ${d.facts.notes?.amr && /point mutations were not searched/.test(d.facts.notes.a
 ${d.plasmids.chromosome ? `<p class="cap">${nf(d.plasmids.chromosome)} bp were assigned to the chromosome.</p>` : ""}`);
   }
 
+  if (d.variants?.length) for (const v of d.variants) sec.push(variantsBlock(v, "h3"));
+  if (d.history.length) {
+    const shown = d.history.slice(-40);
+    const when = (t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    sec.push(`<h3>Runs</h3>${table(["When", "Step", "Program", "Settings", "#Time", "Result"], shown.map((r) => [esc(when(r.at)), esc(r.label), esc(r.tool),
+      esc(settingsOf(r.wf, r.values).map(([k, v]) => `${k} ${v}`).join("; ") || "defaults"), clock(r.seconds), r.ok ? (r.current ? "<b>in this report</b>" : "replaced by a later run") : r.stopped ? "stopped" : "failed"]), "wide runs")}
+<p class="cap">Every run of this sample's steps since the record began${d.history.length > shown.length ? ` (the latest ${shown.length} of ${d.history.length})` : ""}. Results in this report come from the runs marked.</p>`);
+  }
   if (pending.length) sec.push(`<p class="cap pending">Not run for this sample: ${esc(pending.join(", "))}.</p>`);
   return sec.join("\n");
 }
@@ -349,10 +511,11 @@ function methodsSection(all) {
     }
   }
   if (!rows.size) return "";
-  const many = all.length > 1;
+  const many = all.filter((d) => !d.virtual).length > 1;
+  const nReal = all.filter((d) => !d.virtual).length;
   return `<section class="methods"><h2>Methods</h2>
 <p>Every analysis ran in the web browser on the user's computer with Bio-Scry, which runs the programs below compiled to WebAssembly. No data left the computer.</p>
-${table(["Step", "Programs", "Settings", ...(many ? ["Samples"] : [])], [...rows.values()].map((r) => [esc(r.label), r.progs, r.set || "defaults", ...(many ? [r.samples.length === all.length ? "all" : esc(r.samples.join(", "))] : [])]), "wide")}
+${table(["Step", "Programs", "Settings", ...(many ? ["Samples"] : [])], [...rows.values()].map((r) => [esc(r.label), r.progs, r.set || "defaults", ...(many ? [r.samples.length === nReal && !r.samples.includes("comparison") ? "all" : esc(r.samples.join(", "))] : [])]), "wide")}
 ${data.size ? `<h3>Reference data</h3>${table(["Database", "Version", "Terms"], [...data.values()].map(({ db, n }) => [`${esc(db.name)}<sup>${n.join(",")}</sup>`, esc(dbVersion(db)), esc(db.licence || "")]), "wide")}
 ${[...data.values()].some(({ db }) => /NC|non-commercial|academic/i.test(db.licence || "")) ? `<p class="cap">Some of these databases are free for academic and other non-commercial use only; commercial users need the provider's licence.</p>` : ""}` : ""}
 <h3>References</h3><ol class="refs">${refs.map((r) => `<li>${esc(r.text)}${r.doi ? ` <a href="https://doi.org/${esc(r.doi)}">doi:${esc(r.doi)}</a>` : ""}</li>`).join("")}</ol></section>`;
@@ -424,6 +587,9 @@ table.wide{font-size:9pt}table.matrix .nil{color:var(--line)}
 figure{margin:0}figure svg{display:block;width:100%;height:auto;margin-bottom:8px}
 figcaption,.cap{font-size:8.5pt;color:var(--ink3);margin-top:4px}
 .plot img{display:block;width:100%;height:auto}
+.tl{font:500 10.5px "IBM Plex Sans",sans-serif;fill:var(--ink)}.sha{font-size:6.5pt;white-space:nowrap;color:var(--ink2)}table.files td:first-child{word-break:break-all}
+.cap.up{margin:0 0 8px}section.compare{break-before:page}section.compare>h2{margin-top:30px;padding-bottom:6px;border-bottom:1px solid var(--ink);font-size:16pt}
+.heat{display:block;margin:-3px -4px;padding:3px 4px;border-radius:2px}table.dist{width:auto}table.dist th,table.dist td{padding-right:10px}table.runs td{vertical-align:top}
 .tk{font:400 10px "IBM Plex Sans",sans-serif;fill:var(--ink3)}.ax{font:500 10.5px "IBM Plex Sans",sans-serif;fill:var(--ink2)}
 .meter{display:inline-block;width:64px;height:6px;border-radius:3px;background:var(--line);vertical-align:1px;overflow:hidden}.meter i{display:block;height:100%;background:var(--ink)}
 .genes{font-size:9pt;color:var(--ink2)}.genes b{color:var(--ink);font-weight:600}
@@ -441,16 +607,30 @@ footer{margin-top:26px;padding-top:8px;border-top:1px solid var(--line);font-siz
  * The report of these samples as one HTML document.
  * One sample gives a sample report; several give a summary first, then a section each.
  */
-export async function buildReport(list, { projectName = project.projects.current().name, when = new Date() } = {}) {
+export async function buildReport(list, { projectName = project.projects.current().name, when = new Date(), tools = {} } = {}) {
   const all = [];
   for (const s of list) all.push(await collect(s));
-  const one = all.length === 1 ? all[0] : null;
+  // the comparison tools: variants go with the sample whose reads they used, the tree with the project
+  const extra = [];
+  const variants = await collectVariants(tools.variants).catch(() => null);
+  let loose = null;
+  if (variants) {
+    const names = new Set(variants.inputs.map((f) => f.name));
+    const owner = all.find((d) => [...d.s.short, ...d.s.long].some((f) => names.has(f.name) || names.has(f.name.replace(/\.(fastq|fq)(\.gz)?$/i, ".qc.fastq.gz"))));
+    if (owner) { (owner.variants ||= []).push(variants); owner.methods.push(variants.method); } else if (all.length > 1 || !all.length) { loose = variants; extra.push(variants.method); }
+  }
+  const tree = all.length !== 1 ? await collectTree(tools.tree).catch(() => null) : null;
+  if (tree) extra.push(tree.method);
+  if (extra.length) all.push({ name: "comparison", methods: extra, virtual: true });
+  const real = all.filter((d) => !d.virtual);
+  const one = real.length === 1 ? real[0] : null;
   const date = when.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const title = one ? one.name : projectName;
   const body = `<header class="top"><div><p class="kicker">${one ? "Sample report" : "Project report"}</p><h1>${esc(title)}</h1>
-<p class="meta">${one ? `Project ${esc(projectName)} · ` : `${all.length} samples · `}${date}</p></div><div class="brand">Bio<i>-</i>Scry</div></header>
-${one ? keyFigures(one) + sampleSections(one) : summarySection(all)}
-${one ? "" : all.map((d, i) => `<section class="sample" id="s${i}"><h2>${esc(d.name)}</h2>${keyFigures(d)}${sampleSections(d)}</section>`).join("\n")}
+<p class="meta">${one ? `Project ${esc(projectName)} · ` : `${real.length} samples · `}${date}</p></div><div class="brand">Bio<i>-</i>Scry</div></header>
+${one ? keyFigures(one) + sampleSections(one) : summarySection(real)}
+${tree ? treeBlock(tree) : ""}${loose ? `<section class="compare">${variantsBlock(loose, "h2")}</section>` : ""}
+${one ? "" : real.map((d, i) => `<section class="sample" id="s${i}"><h2>${esc(d.name)}</h2>${keyFigures(d)}${sampleSections(d)}</section>`).join("\n")}
 ${methodsSection(all)}
 <footer><span>Made with Bio-Scry (bioscry.app) on ${date}. For research use; not validated for clinical decisions.</span><span>${esc(title)}</span></footer>`;
   return `<!doctype html>

@@ -70,7 +70,13 @@ export function runPipelines(list) {
 export async function exportResults(list, name = project.projects.current().name) {
   const entries = project.exportEntries(list);
   if (entries.length < 2) return toast("No results to export yet.");
-  try { entries.splice(1, 0, { path: "report.html", blob: new Blob([await buildReport(list)], { type: "text/html" }) }); } catch (err) { console.warn("report not added:", err); }
+  const tools = app.reportTools();
+  try { entries.splice(1, 0, { path: "report.html", blob: new Blob([await buildReport(list, { tools })], { type: "text/html" }) }); } catch (err) { console.warn("report not added:", err); }
+  if (list.length > 1) {
+    for (const [dir, st] of [["Variants vs reference", tools.variants], ["Core-genome tree", tools.tree]]) {
+      for (const [file, blob] of Object.entries(st?.outputs || {})) entries.push({ path: `Comparison/${dir}/${file}`, blob });
+    }
+  }
   const note = toast(`Preparing ${plural(entries.length - 1, "file")}…`, null, 600000);
   try {
     download(name.replace(/[^\w.-]+/g, "_") + "-results.zip", await zip(entries));

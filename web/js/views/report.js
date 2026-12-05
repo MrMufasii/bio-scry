@@ -15,7 +15,8 @@ const hasResults = (s) => project.stepDefs(s).some((d) => project.statusOf(s, d.
 const signature = (list) => list.map((s) => [s.id, s.name, s.notes, s.method, ...project.stepDefs(s).map((d) => {
   const st = project.peekStep(s, d.key);
   return d.key + ":" + (st?.state || "") + (st?.seconds ?? "");
-})].join("|")).join("\n");
+})].join("|")).join("\n") + "\n" + Object.entries(app.reportTools()).map(([k, st]) => k + ":" + (st ? st.startedAt + "/" + st.seconds + "/" + Object.keys(st.outputs).length : "")).join("|")
+  + "\n" + list.map((s) => Object.keys(s.checksums || {}).length + ":" + (s.history || []).length).join("|");
 
 export function reportView(main, route) {
   let r = route, html = "", shown = null, building = false;
@@ -52,7 +53,7 @@ export function reportView(main, route) {
     if (sig === shown || building || list.some(project.isBusy)) return;
     building = true;
     try {
-      html = await buildReport(list);
+      html = await buildReport(list, { tools: app.reportTools() });
       shown = sig;
       const top = frame.contentWindow?.scrollY || 0;
       frame.srcdoc = html;

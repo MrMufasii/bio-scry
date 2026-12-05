@@ -8,6 +8,7 @@ import { nx } from "../lib/assembly.js";
 import { summarizeSpecies, parseCsv } from "../workflows/qc.js";
 import { parseBaktaSummary } from "../workflows/bakta.js";
 import * as store from "./store.js";
+import { sha256 } from "./hash.js";
 
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
@@ -37,9 +38,40 @@ async function gunzip(file) {
   return new File([blob], file.name.replace(/\.gz$/i, ""));
 }
 
+// --- checksums and the record of runs -------------------------------------------------
+// Each file's SHA-256 is worked out in the background when it is added, from the file
+// as it was given (a gzipped assembly is hashed before it is unpacked).
+const given = new WeakMap(); // the file a sample holds -> the file the user gave
+const fileKey = (f) => `${f.name}:${f.size}`;
+/** { sha256, of } for one of a sample's files: `of` names the file that was hashed when it differs. */
+export const checksumOf = (s, f) => s.checksums?.[fileKey(f)] || null;
+function hashFiles(s) {
+  s.checksums ||= {};
+  for (const f of [...s.short, ...s.long, ...(s.assembly ? [s.assembly] : []), ...(s.reference ? [s.reference] : [])]) {
+    const key = fileKey(f);
+    if (s.checksums[key]) continue;
+    const src = given.get(f) || f;
+    sha256(src).then((hex) => {
+      s.checksums[key] = { sha256: hex, ...(src.name !== f.name ? { of: src.name } : {}) };
+      saveMeta(s);
+      changed();
+    }, () => {});
+  }
+}
+const HISTORY_MAX = 200;
+/** Add a finished run to the sample's record: what ran, when, with which settings and files. */
+function recordRun(s, key, step) {
+  const def = stepDefs(s).find((d) => d.key === key);
+  s.history ||= [];
+  s.history.push({ key, label: def?.label || key, wf: step.wf.id, tool: step.wf.name, at: Date.now(), seconds: step.seconds || 0,
+    ok: !!step.ok, stopped: !!step.stopped, values: step.values(),
+    inputs: (step.inputs || []).map((f) => ({ name: f.name, size: f.size })) });
+  if (s.history.length > HISTORY_MAX) s.history.splice(0, s.history.length - HISTORY_MAX);
+}
+
 function newSample(name) {
   const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
-    facts: {}, skipped: {}, pipeline: false, dropped: [] };
+    facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [] };
   samples.push(s);
   return s;
 }
@@ -67,6 +99,7 @@ export async function addFiles(fileList, into = null) {
       list.sort((a, b) => a.name.localeCompare(b.name));
     } else {
       s.assembly = /\.gz$/i.test(file.name) ? await gunzip(file) : file;
+      if (s.assembly !== file) given.set(s.assembly, file);
       updateAssemblyFacts(s);
     }
   }
@@ -103,6 +136,7 @@ export async function setReference(s, file) {
   const plain = file && /\.gz$/i.test(file.name) ? await gunzip(file) : file;
   // "reference" in the name is how the tool tells it from the reads
   s.reference = plain ? new File([plain], /ref/i.test(plain.name) ? plain.name : "reference_" + plain.name, { lastModified: plain.lastModified }) : null;
+  if (s.reference) given.set(s.reference, file);
   if (s.reference && methodsFor(s).some((m) => m.id === "ref-asm")) s.method = "ref-asm";
   await saveFiles(s);
   changed();
@@ -142,6 +176,8 @@ export function mergeSamples(into, others) {
     into.short.push(...o.short);
     into.long.push(...o.long);
     into.assembly ||= o.assembly;
+    Object.assign((into.checksums ||= {}), o.checksums);
+    (into.history ||= []).push(...(o.history || []));
     samples.splice(samples.indexOf(o), 1);
     store.dropSample(o.id).catch(() => {});
   }
@@ -475,7 +511,7 @@ onStepChange((step) => {
   if (o) {
     if (step.state === "running" && !step.sigTaken) { step.ranSig = sig(step.files); step.sigTaken = true; }
     if (step.state === "done" || step.state === "failed") {
-      if (step.sigTaken) { step.sigTaken = false; updateFacts(o.sample, o.key, step); }
+      if (step.sigTaken) { step.sigTaken = false; recordRun(o.sample, o.key, step); updateFacts(o.sample, o.key, step); }
     }
   }
   changed();
@@ -499,7 +535,8 @@ function saveMeta(s) {
     steps[slotKey] = { ok: st.ok, seconds: st.seconds, ranSig: st.ranSig ?? null, snap: st.snap ?? null,
       values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= store.KEEP_MAX) };
   }
-  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps })
+  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps,
+    checksums: s.checksums || {}, history: s.history || [] })
     .catch((err) => console.warn("workspace not saved:", err));
 }
 async function saveFiles(s) {
@@ -510,6 +547,7 @@ async function saveFiles(s) {
       for (const f of list) if (f.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:in:${kind}:${f.name}`, f);
     }
   } catch (err) { console.warn("files not saved:", err); }
+  hashFiles(s);
   saveMeta(s);
 }
 async function saveStep(s, key, step) {
@@ -535,7 +573,7 @@ export async function restore() {
       nextId = Math.max(nextId, Number(rec.id) + 1);
       const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
         facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined,
-        notes: rec.notes || "" };
+        notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [] };
       for (const f of rec.files || []) {
         const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
         if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
@@ -581,6 +619,7 @@ export async function restore() {
   }
   // (a sample stored before its assembly was summarised)
   for (const s of samples) if (!s.facts.assembly && currentAssembly(s)) updateAssemblyFacts(s).catch(() => {});
+  for (const s of samples) hashFiles(s);
   changed();
 }
 
