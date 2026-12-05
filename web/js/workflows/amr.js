@@ -4,6 +4,7 @@
 // ResFinder, CARD, ...), each genome screened by both, shown as one table.
 // amrfinder (WebAssembly) runs BLAST+, HMMER and its helpers through the page's
 // process host; abricate is Perl in the WebAssembly Perl with the WebAssembly BLAST+.
+import { chartsHost, figure, split, bars } from "../ui/charts.js";
 import { run as runTool } from "../engine/tools.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -342,6 +343,19 @@ export const amr = {
 
     // drug classes x genomes
     const classes = drugClasses(rows, genomes);
+    const charts = chartsHost(root, verdict.closest(".results-head"));
+    const kinds = [["resistance", "resistance genes", "s1"], ["mutation", "point mutations", "s3"], ["virulence", "virulence factors", "s2"], ["stress", "stress and other", "s0"], ["plasmid", "plasmid replicons", "s4"]]
+      .map(([k, label, cls]) => ({ label, cls, value: new Set(rows.filter((r) => r.kind === k).map((r) => r.genome + "\t" + r.gene)).size }));
+    if (kinds.some((k) => k.value)) {
+      charts.append(figure("What was found", split(kinds), "Distinct genes and mutations by kind, over every database searched."));
+      if (classes.length) {
+        charts.append(figure("Resistance by drug class", bars(classes.map((c) => {
+          const genes = [...new Set(genomes.flatMap((g) => c.genes[g] || []))];
+          return { label: c.cls.toLowerCase(), value: genes.length, note: genes.slice(0, 6).join(", ") + (genes.length > 6 ? "…" : ""), cls: "s1" };
+        }).sort((a, b) => b.value - a.value)), "Genes and mutations AMRFinderPlus assigns to each class. A gene found is not proof of resistance: confirm with susceptibility testing."));
+      }
+    }
+    charts.hidden = !charts.children.length;
     matrix.innerHTML = "";
     const mh = matrix.createTHead().insertRow();
     mh.insertCell().outerHTML = "<th>Drug class (AMRFinderPlus)</th>";

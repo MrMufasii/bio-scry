@@ -6,6 +6,7 @@ import { summarize, formatBp } from "../lib/assembly.js";
 import { register as registerTool, registerScript, serveTools, clearFileCache, setDataFiles, stopAll } from "../engine/tools.js";
 import * as datastore from "../engine/datastore.js";
 import { servePython } from "../engine/pool.js";
+import { chartsHost, figure, cumulativeChart, scatter, shortBp } from "../ui/charts.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -654,6 +655,8 @@ export async function showResults(wf, root, outputs, ok, inputs = []) {
     $("#stats", root).replaceChildren();
     $("#contig-table", root).replaceChildren();
     $("#contig-map", root).replaceChildren();
+    const charts = $("#result-charts", root);
+    if (charts) charts.hidden = true;
     return;
   }
 
@@ -706,6 +709,21 @@ export async function showResults(wf, root, outputs, ok, inputs = []) {
   }
   table.append(tbody);
   drawContigMap($("#contig-map", root), contigs);
+  // charts: where the assembly's length sits, and which contigs stand apart in read depth
+  const mapFigure = $("#contig-map", root).closest("figure");
+  const charts = chartsHost(root, mapFigure);
+  if (contigs.length >= 3) {
+    charts.append(figure("Cumulative length", cumulativeChart(contigs.map((c) => c.length)),
+      "Contigs added from the longest down. A curve that reaches the top at once means few, long contigs; a long shallow tail means many small ones."));
+    const withDepth = cov ? contigs.filter((c) => c.coverage > 0) : [];
+    if (withDepth.length >= 3) {
+      charts.append(figure(wf.coverageLabel ? `${wf.coverageLabel} by contig length` : "Read depth by contig length",
+        scatter(withDepth.map((c) => ({ x: c.length, y: c.coverage, cls: c.circular ? "ring" : "",
+          title: `${c.name}: ${c.length.toLocaleString()} bp, ${Number(c.coverage).toFixed(0)}×${c.circular ? ", circular" : ""}` })),
+        { logX: true, xLabel: "Contig length", yLabel: "Depth", xFmt: shortBp, yFmt: (v) => v + "×", label: "Read depth by contig length" }),
+        "Each point is a contig. Small contigs well above the rest are usually plasmids or repeats; ones well below can be contamination."));
+    }
+  } else charts.hidden = true;
   $("#contig-map", root).closest("figure").querySelector("figcaption").textContent = shapes
     ? "Contigs to scale. Rings are circular (complete) sequences; bars are linear."
     : "The 40 longest contigs, to scale.";

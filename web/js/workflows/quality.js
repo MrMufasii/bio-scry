@@ -11,6 +11,7 @@
 //                               picks the marker set of its lineage; pplacer needs
 //                               about 14 GB of memory (CheckM's full tree, ~40 GB,
 //                               is not offered)
+import { chartsHost, figure, gauge } from "../ui/charts.js";
 import { formatBp } from "../lib/assembly.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -106,6 +107,17 @@ export const quality = {
       return;
     }
     const rows = parseTsv(await outputs["quality.tsv"].text());
+    const charts = chartsHost(root, verdict.closest(".results-head"));
+    for (const r of rows.slice(0, 12)) {
+      const comp = Number(r.Completeness), cont = Number(r.Contamination);
+      if (Number.isNaN(comp)) continue;
+      const box = document.createElement("div");
+      box.className = "gauges";
+      box.append(gauge("Completeness", comp, { limit: 90, want: "above" }), gauge("Contamination", cont, { max: Math.max(10, Math.ceil(cont)), limit: 5, want: "below" }));
+      charts.append(figure(rows.length > 1 ? r.Genome : "Completeness and contamination", box,
+        "Share of the marker genes expected for this lineage that were found once (completeness) and more than once (contamination). The marks are the usual limits for a high-quality genome."));
+    }
+    charts.hidden = !charts.children.length;
     // CheckM's guide: >90% complete and <5% contaminated is high quality (MIMAG)
     const high = rows.filter((r) => Number(r.Completeness) > 90 && Number(r.Contamination) < 5).length;
     verdict.className = high === rows.length ? "verdict" : "verdict partial";

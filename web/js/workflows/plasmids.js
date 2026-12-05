@@ -5,6 +5,7 @@
 // (Mash) and host range. MOB-suite (Python) runs in Pyodide; BLAST+ and Mash are
 // WebAssembly. Database: MOB-suite's (Zenodo 10304948) as tools/mobsuite/make-db.sh
 // prepares it, in the browser's storage.
+import { chartsHost, figure, split, bars, shortBp } from "../ui/charts.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn)$/i;
@@ -145,6 +146,22 @@ export const plasmids = {
         (genomes.size > 1 ? ` in ${genomes.size} genomes` : "") +
         `; ${mobile} predicted conjugative or mobilizable.`
       : "No plasmids found.";
+
+    const charts = chartsHost(root, verdict.closest(".results-head"));
+    if (typed.length) {
+      const dashed = (v) => (v && v !== "-" ? v : "");
+      charts.append(figure("Plasmids by size", bars(typed.map((r) => ({ label: (genomes.size > 1 ? r.genome + " " : "") + r.sample_id.split(":").pop(), mono: true, value: Number(r.size) || 0,
+        text: shortBp(Number(r.size) || 0), note: [dashed(r["rep_type(s)"]).replaceAll(",", ", "), r.predicted_mobility].filter(Boolean).join(" · "),
+        cls: r.predicted_mobility === "conjugative" ? "s1" : r.predicted_mobility === "mobilizable" ? "s2" : "s0" })).sort((a, b) => b.value - a.value)),
+      "Conjugative plasmids (accent) can move themselves to another cell; mobilizable ones need a helper; the rest stay put."));
+    }
+    const chrom = contigs.filter((c) => c.molecule_type === "chromosome").reduce((a, c) => a + Number(c.size || 0), 0);
+    const plas = contigs.filter((c) => c.molecule_type === "plasmid").reduce((a, c) => a + Number(c.size || 0), 0);
+    if (chrom && plas) {
+      charts.append(figure("Where the sequence went", split([{ label: "chromosome", value: chrom, cls: "s0" }, { label: "plasmids", value: plas, cls: "s1" }], { format: shortBp }),
+        "Contigs are assigned by their similarity to known plasmids and by replicon and relaxase genes. Small unassigned contigs stay with the chromosome."));
+    }
+    charts.hidden = !charts.children.length;
 
     // Plasmids
     if (typed.length) {

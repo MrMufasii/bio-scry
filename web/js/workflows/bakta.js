@@ -1,4 +1,5 @@
 // Genome annotation with Bakta (light database).
+import { chartsHost, figure, split, histogram } from "../ui/charts.js";
 import { formatBp } from "../lib/assembly.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -232,16 +233,33 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
     const fig = $("#genome-plot", root);
     const svg = outputName({ suffix: ".svg" });
     fig.hidden = !svg;
-    if (svg) $("img", fig).src = URL.createObjectURL(outputs[svg]);
+    if (svg) $("img", fig).src = URL.createObjectURL(new Blob([outputs[svg]], { type: "image/svg+xml" }));
 
     const tsv = outputName({ suffix: ".tsv" });
     const table = $("#feature-table", root);
     table.innerHTML = `<thead><tr><th>Locus</th><th>Type</th><th class="num">Start</th><th class="num">End</th>
       <th>Gene</th><th>Product</th></tr></thead>`;
+    const charts = chartsHost(root, $("#stats", root));
+    charts.hidden = true;
     if (!tsv) return;
     const SHOWN = 400;
     const text = await outputs[tsv].text();
-    const rows = parseBaktaTsv(text, SHOWN + 1);
+    const every = parseBaktaTsv(text);
+    const rows = every.slice(0, SHOWN + 1);
+    const cds = every.filter((r) => r.type === "cds");
+    if (cds.length >= 20) {
+      const hypo = cds.filter((r) => /hypothetical/i.test(r.product || "")).length;
+      const named = cds.filter((r) => r.gene).length;
+      charts.hidden = false;
+      charts.append(
+        figure("What the protein genes are", split([
+          { label: "named gene", value: named, cls: "s1" },
+          { label: "known product, no gene name", value: cds.length - hypo - cds.filter((r) => r.gene && !/hypothetical/i.test(r.product || "")).length, cls: "s2" },
+          { label: "hypothetical", value: hypo, cls: "s0" }]),
+        "Hypothetical proteins have no match with a known function. A high share is usual for poorly studied species, and for the light database."),
+        figure("Protein lengths", histogram(cds.map((r) => Math.round((r.stop - r.start + 1) / 3)), { bins: 40, range: [0, 1200], xLabel: "Amino acids", xFmt: (v) => v.toLocaleString(), label: "Protein lengths" }),
+          "Most bacterial proteins are 100 to 500 amino acids long. A pile-up of very short ones can mean a fragmented assembly or frameshifts from sequencing errors."));
+    }
     const tbody = document.createElement("tbody");
     for (const r of rows.slice(0, SHOWN)) {
       const tr = document.createElement("tr");

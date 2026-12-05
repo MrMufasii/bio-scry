@@ -19,6 +19,7 @@
 //   snps.annotated.tab   snps.tab with FTYPE ... PRODUCT filled, and a column NEARBY
 //   snps.annotated.vcf   snps.vcf with snpEff's ANN field in INFO
 //   reference.fa, reference.gff3   the reference as used (from a GenBank file)
+import { chartsHost, figure, split, alongGenome } from "../ui/charts.js";
 import { run as runTool } from "../engine/tools.js";
 import { pairReads } from "./spades.js";
 import { guessPlatform } from "./refasm.js";
@@ -466,6 +467,7 @@ export const snippy = {
       $("#stats", root).replaceChildren();
       $("#variant-table", root).replaceChildren();
       filters.hidden = true;
+      { const c = $("#result-charts", root); if (c) c.hidden = true; }
       return;
     }
     const annotated = !!outputs["snps.annotated.tab"];
@@ -513,6 +515,20 @@ export const snippy = {
         effectStats.append(div);
       }
     }
+
+    // where the variants are, and of which kind
+    const charts = chartsHost(root, $("#stats", root));
+    if (n) {
+      const seqs = [];
+      const vcfHead = outputs["snps.vcf"] ? await outputs["snps.vcf"].slice(0, 1 << 20).text() : "";
+      for (const m of vcfHead.matchAll(/^##contig=<ID=([^,>]+),length=(\d+)/gm)) seqs.push({ name: m[1], length: Number(m[2]) });
+      if (!seqs.length) for (const r of variants.values()) { let c = seqs.find((x) => x.name === r.chrom); if (!c) seqs.push((c = { name: r.chrom, length: 0 })); c.length = Math.max(c.length, r.pos); }
+      charts.append(figure("Variants along the reference", alongGenome(seqs, [...variants.values()].map((r) => ({ seq: r.chrom, pos: r.pos, cls: worst.get(r.variant) < 2 ? "hi" : "" })), { yLabel: "Variants", label: "Variants along the reference" }),
+        annotated ? "Each bar is a stretch of the reference; the accent part is the variants that change a protein. A tall cluster often marks a recombined or misaligned region." : "Each bar is a stretch of the reference. A tall cluster often marks a recombined or misaligned region.", "wide"));
+      charts.append(figure("Kinds of variant", split([["snp", "SNPs", "s1"], ["mnp", "MNPs", "s2"], ["ins", "insertions", "s3"], ["del", "deletions", "s4"], ["complex", "complex", "s0"]]
+        .map(([k, label, cls]) => ({ label, cls, value: counts[k] || 0 }))), "", "wide"));
+    }
+    charts.hidden = !n;
 
     const impact = (r) => (r.effects.some((e) => HIGH.has(e)) ? "high" : r.effects.some((e) => MODERATE.has(e)) ? "moderate" : "low");
     root.varState = { rows, annotated, sort: { by: null, dir: 1 }, effect: "", query: "", impact };
