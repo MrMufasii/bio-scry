@@ -23,6 +23,8 @@ import { cloningView } from "./views/cloning.js";
 import { alignmentView } from "./views/alignment.js";
 import { tracesView } from "./views/traces.js";
 import { findView } from "./views/find.js";
+import { oligosView } from "./views/oligos.js";
+import { isOligo } from "./lib/oligos.js";
 import * as library from "./core/library.js";
 import { seqFileKind } from "./lib/seqio.js";
 import { pipelineView } from "./views/pipeline.js";
@@ -43,10 +45,10 @@ const TOOL_GROUPS = [
 const toolById = (id) => TOOLS.find((w) => w.id === id);
 const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
   data: ["Databases & storage", "data"], about: ["Licences & references", "info"],
-  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"] };
+  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"], oligos: ["Primers", "dna"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
   data: dataView, about: aboutView, report: reportView, pipeline: pipelineView,
-  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView };
+  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView, oligos: oligosView };
 const projectNow = project.projects.current();
 
 // --- theme --------------------------------------------------------------------------
@@ -273,9 +275,14 @@ function renderNav() {
         onclick: (e) => { e.stopPropagation(); importSequences(); } }, icon("plus"))],
     [leaf("#/library", "Library", { ic: icon("library"), current: r.name === "library" }),
       leaf("#/find", "Find", { ic: icon("search"), current: r.name === "find" }),
-      ...library.sequences.slice(0, 40).map((x) => leaf(`#/seq/${x.id}`, x.name, { cls: ".tree-step", title: `${x.name} · ${bp(x.length)}`,
-        ic: icon(x.circular ? "plasmid" : x.type === "protein" ? "protein" : "dna"), current: r.name === "seq" && r.id === x.id })),
-      library.sequences.length > 40 ? h("p.tree-empty", `and ${library.sequences.length - 40} more in the library`) : null,
+      // the lab's oligos have a book of their own; a hundred of them in the tree help nobody
+      ...(() => {
+        const main = library.sequences.filter((x) => !isOligo(x));
+        return [...main.slice(0, 40).map((x) => leaf(`#/seq/${x.id}`, x.name, { cls: ".tree-step", title: `${x.name} · ${bp(x.length)}`,
+          ic: icon(x.circular ? "plasmid" : x.type === "protein" ? "protein" : "dna"), current: r.name === "seq" && r.id === x.id })),
+        main.length > 40 ? h("p.tree-empty", `and ${main.length - 40} more in the library`) : null];
+      })(),
+      leaf("#/oligos", "Primers", { ic: icon("dna"), current: r.name === "oligos" }),
       leaf("#/cloning", "Cloning", { ic: icon("clone"), current: r.name === "cloning" }),
       leaf("#/align", "Alignment", { ic: icon("align"), current: r.name === "align" && !r.id }),
       ...library.traceSets.map((x) => leaf(`#/traces/${x.id}`, x.name, { cls: ".tree-step", ic: icon("trace"), current: r.name === "traces" && r.id === x.id }))]),

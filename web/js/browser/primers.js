@@ -128,6 +128,31 @@ export function checkInput(left, right, opts = {}) {
   return lines.join("\n") + "\n";
 }
 
+/** The longest oligo Primer3 will score (its own PRIMER_MAX_SIZE limit). */
+export const MAX_CHECKED = 36;
+
+/**
+ * Boulder-IO input that has Primer3 report on a whole list of primers at once: one record
+ * per oligo, so a book of fifty is filled in by one run rather than fifty.
+ * Oligos longer than MAX_CHECKED are not included; Primer3 will not score them.
+ *
+ * The length, temperature and GC limits are opened right up on purpose. This is a
+ * catalogue of primers that already exist, not a design run: judging an oligo already in
+ * the freezer against the optimum for a new one would have Primer3 report "temperature too
+ * low" for a perfectly ordinary M13 primer. What is left in PROBLEMS is the chemistry that
+ * is wrong whatever the primer was made for — hairpins and self-dimers.
+ */
+export function checkManyInput(primers, opts = {}) {
+  const o = { ...DESIGN_DEFAULTS, ...opts };
+  const head = [...conditions(o), "PRIMER_EXPLAIN_FLAG=1", "PRIMER_PICK_ANYWAY=1",
+    "PRIMER_PICK_LEFT_PRIMER=1", "PRIMER_PICK_INTERNAL_OLIGO=0", "PRIMER_PICK_RIGHT_PRIMER=0",
+    "PRIMER_MIN_SIZE=10", `PRIMER_MAX_SIZE=${MAX_CHECKED}`,
+    "PRIMER_MIN_TM=20", "PRIMER_MAX_TM=95", "PRIMER_MIN_GC=0", "PRIMER_MAX_GC=100",
+    `PRIMER_MAX_POLY_X=${MAX_CHECKED}`, "PRIMER_MAX_NS_ACCEPTED=0"];
+  return primers.map((p, i) => ["SEQUENCE_ID=" + (p.id || `oligo_${i}`), "PRIMER_TASK=check_primers",
+    `SEQUENCE_PRIMER=${p.seq || p}`, ...head, "="].join("\n")).join("\n") + "\n";
+}
+
 /** Records of a Boulder-IO text: one object of TAG -> value per record. */
 export function parseBoulder(text) {
   const out = [];
