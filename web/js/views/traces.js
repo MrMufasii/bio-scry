@@ -5,8 +5,8 @@ import { menu, ask, confirm, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
 import { parseAbif, trimTrace, meanQuality, callHeights, toFastq, traceToFasta } from "../lib/abif.js";
-import { align, locate, alignmentStats } from "../lib/align.js";
-import { revcomp } from "../browser/seqtools.js";
+
+
 import { fileSize } from "../core/runner.js";
 
 const CHANNEL_COLOR = { A: "#1c8257", C: "#2a6ebb", G: "#11161b", T: "#c5352b" };
@@ -195,42 +195,36 @@ export function tracesView(main, route) {
           } }, refRow ? `Reference: ${refRow.name}` : "Choose a reference…"),
           h("button.btn.mini.primary", { type: "button", disabled: !refRow || !traces.length, onclick: runChecks }, "Compare the reads"))),
       checks ? checksTable() : h("p.hint", refRow
-        ? "Each read is placed on the reference, aligned there, and every difference inside the good stretch is listed."
-        : "Pick the plasmid or product you expected. Reads are aligned to it to show whether the clone is right."));
+        ? "Each read is placed on the reference, every difference is listed with the feature it falls in and what it does to the protein, and the stretches nobody read are named."
+        : "Pick the plasmid or product you expected. The reads are placed on it to say whether the clone is right — and which parts of it the reads never reached."));
   }
 
+  /**
+   * Check the reads against the reference properly: where each read sits, how much of the
+   * reference they cover, every difference with the feature it falls in and what it does to
+   * the protein, and one line saying whether the clone is right. lib/verify.js does the work.
+   */
   async function runChecks() {
     const refRow = library.sequences.find((s) => s.id === reference);
     if (!refRow) return;
-    const note = toast("Aligning the reads…", null, 120000);
+    const note = toast("Checking the reads against the reference…", null, 180000);
     try {
+      const { verify, verdict } = await import("../lib/verify.js");
       const ref = await library.fullSequence(refRow);
-      const contigs = [{ name: ref.name, seq: ref.seq }];
-      const out = [];
-      for (const t of traces) {
-        if (t.error) { out.push({ name: t.file.name, note: t.error }); continue; }
-        const read = t.trace.bases.slice(t.trim.start, t.trim.end);
-        if (read.length < 40) { out.push({ name: t.trace.name, note: "too little of the read survives trimming" }); continue; }
-        // try the sequence as it is and the other way round, on a circular reference too
-        const where = locate(contigs, read, { k: 12 }) || (ref.circular ? locate([{ name: ref.name, seq: ref.seq + ref.seq.slice(0, Math.min(ref.seq.length, 2000)) }], read, { k: 12 }) : null);
-        if (!where) { out.push({ name: t.trace.name, note: "does not match the reference anywhere" }); continue; }
-        const window = where.window;
-        const query = where.strand === -1 ? revcomp(read) : read;
-        const r = align(window, query, { mode: "fit" });
-        const diffs = [];
-        let refAt = where.windowStart + r.aStart;
-        for (let i = 0; i < r.a.length && diffs.length < 200; i++) {
-          const a = r.a[i];
-          const b = r.b[i];
-          if (a !== "-" && b !== "-" && a !== b) diffs.push({ at: refAt + 1, from: a, to: b, kind: "substitution" });
-          else if (a === "-") diffs.push({ at: refAt, from: "", to: b, kind: "insertion" });
-          else if (b === "-") diffs.push({ at: refAt + 1, from: a, to: "", kind: "deletion" });
-          if (a !== "-") refAt++;
-        }
-        out.push({ name: t.trace.name, strand: where.strand, start: where.start + r.aStart + 1, end: where.start + r.aEnd,
-          identity: r.identity, covered: r.bEnd - r.bStart, read: read.length, diffs });
-      }
-      checks = { reference: refRow.name, rows: out };
+      const queries = [];
+      const index = new Map();
+      const seen = new Set();
+      traces.forEach((t, i) => {
+        if (t.error) return;
+        let name = t.trace.name || t.file.name;
+        if (seen.has(name)) name = `${name} (${t.file.name})`;
+        seen.add(name);
+        queries.push({ name, seq: t.trace.bases.slice(t.trim.start, t.trim.end) });
+        index.set(name, i);
+      });
+      if (!queries.length) { note.remove(); return toast("None of these traces could be read."); }
+      const result = verify(ref, queries);
+      checks = { ref, refId: refRow.id, result, index, verdict: verdict(result, { features: ref.features || [] }) };
     } catch (err) {
       toast(String(err.message || err));
     }
@@ -238,23 +232,128 @@ export function tracesView(main, route) {
     render();
   }
 
+  // --- the report ---------------------------------------------------------------------------
   function checksTable() {
-    const good = checks.rows.filter((r) => r.diffs && !r.diffs.length).length;
+    const { result, verdict: v } = checks;
+    const n = result.reference.length;
+    const placed = result.reads.filter((r) => !r.note);
     return h("div.trace-checks",
-      h("p.step-sub", `Against ${checks.reference}: ${good} of ${checks.rows.length} reads match it exactly over the stretch they cover.`),
+      h("div.ver-verdict" + (v.ok ? ".ok" : ".no"),
+        h("span.ver-mark", v.ok ? "✓" : "!"),
+        h("div", h("p.ver-line", v.text),
+          h("p.hint", `${plural(placed.length, "read")} placed on ${result.reference.name}`
+            + ` · ${result.covered.bases.toLocaleString()} of ${n.toLocaleString()} bases read`
+            + ` · ${result.covered.depth.max}× deepest`)),
+        h("button.btn.mini", { type: "button", onclick: saveReport }, "Save the report")),
+      coverageBand(result),
       h("div.table-card", h("table.grid",
-        h("thead", h("tr", h("th", "Read"), h("th", "Where"), h("th", "Strand"), h("th.num", "Covered"), h("th.num", "Identity"), h("th", "Differences"))),
-        h("tbody", checks.rows.map((r) => h("tr", { class: r.note ? "" : r.diffs.length ? "" : "ok-row" },
-          h("td", r.name),
-          h("td.mono", r.note ? "—" : `${r.start.toLocaleString()}–${r.end.toLocaleString()}`),
+        h("thead", h("tr", h("th", "Read"), h("th", "Where it sits"), h("th", "Strand"),
+          h("th.num", "Used"), h("th.num", "Identity"), h("th.num", "Differences"))),
+        h("tbody", result.reads.map((r) => h("tr", { class: r.note ? "" : r.differences ? "" : "ok-row" },
+          h("td", r.note ? r.name : h("button.linkish", { type: "button", onclick: () => {
+            const i = checks.index.get(r.name);
+            if (i != null) { current = i; render(); }
+          } }, r.name)),
+          h("td.mono", r.note ? "—" : `${(r.start + 1).toLocaleString()}–${(r.wraps ? ((r.end - 1) % n) + 1 : r.end).toLocaleString()}${r.wraps ? " (over the origin)" : ""}`),
           h("td", r.note ? "" : r.strand === -1 ? "reverse" : "forward"),
-          h("td.num", r.note ? "" : `${r.covered} of ${r.read}`),
+          h("td.num", r.note ? "" : `${r.covered.toLocaleString()} of ${r.length.toLocaleString()}`),
           h("td.num", r.note ? "" : `${(r.identity * 100).toFixed(2)}%`),
-          h("td", r.note ? h("span.muted", r.note)
-            : r.diffs.length
-              ? h("span", { title: r.diffs.map((d) => `${d.kind} at ${d.at}: ${d.from || "-"}→${d.to || "-"}`).join("\n") },
-                r.diffs.slice(0, 6).map((d) => `${d.from || "-"}${d.at}${d.to || "-"}`).join(", ") + (r.diffs.length > 6 ? ` +${r.diffs.length - 6}` : ""))
-              : h("span.ok", "none"))))))));
+          h("td.num", r.note ? h("span.muted", r.note) : r.differences ? String(r.differences) : h("span.ok", "none"))))))),
+      differenceTable(),
+      result.gaps.length ? h("details.ver-gaps",
+        h("summary", `${plural(result.gaps.length, "stretch", "stretches")} of ${result.reference.name} nobody read`
+          + ` · ${result.gaps.reduce((a, g) => a + g.length, 0).toLocaleString()} bases`),
+        h("div.ver-gaplist", result.gaps.map((g) => h("span.mono", `${(g.start + 1).toLocaleString()}–${g.end.toLocaleString()}`)))) : null);
+  }
+
+  /**
+   * The reference end to end: how deeply each part was read, and under it the features,
+   * marked by whether a read went right through them. A clone is confirmed over the part
+   * that was read, so the part that was not is the first thing to show.
+   */
+  function coverageBand(result) {
+    const n = result.reference.length;
+    const cells = Math.min(n, 300);
+    const track = [];
+    for (let i = 0; i < cells; i++) {
+      const from = Math.floor((i * n) / cells);
+      const to = Math.max(from + 1, Math.floor(((i + 1) * n) / cells));
+      let low = Infinity;
+      let high = 0;
+      for (let j = from; j < to; j++) { const c = result.coverage[j]; if (c < low) low = c; if (c > high) high = c; }
+      const cls = high === 0 ? "none" : low === 0 ? "part" : high >= 2 ? "deep" : "once";
+      track.push(h(`span.ver-cell.${cls}`, { title: `${(from + 1).toLocaleString()}–${to.toLocaleString()}: `
+        + (low === high ? `${high} read${high === 1 ? "" : "s"}` : `${low}–${high} reads`) }));
+    }
+    const feats = [];
+    for (const f of checks.ref.features || []) {
+      const pieces = f.start >= f.end ? [[f.start, n], [0, f.end]] : [[f.start, f.end]];
+      const read = pieces.every(([a, b]) => { for (let i = a; i < b; i++) if (!result.coverage[i]) return false; return true; });
+      pieces.forEach(([a, b], k) => feats.push(h(`span.ver-feat.${read ? "read" : "miss"}`,
+        { style: `left:${((100 * a) / n).toFixed(3)}%;width:${Math.max(0.5, (100 * (b - a)) / n).toFixed(3)}%`,
+          title: `${f.name || f.type} · ${(a + 1).toLocaleString()}–${b.toLocaleString()} · ${read ? "read right through" : "not read in full"}` },
+        k === 0 ? f.name || f.type || "" : "")));
+    }
+    return h("div.ver-cov",
+      h("div.ver-track", track),
+      feats.length ? h("div.ver-feats", feats) : null,
+      h("div.ver-key",
+        h("span", h("i.ver-swatch.deep"), "read twice or more"),
+        h("span", h("i.ver-swatch.once"), "read once"),
+        h("span", h("i.ver-swatch.none"), "not read"),
+        h("span.ver-ends.mono", `1 – ${n.toLocaleString()}`)));
+  }
+
+  /** Every difference, with the feature it falls in and what it does to the protein. */
+  function differenceTable() {
+    const rows = checks.result.differences;
+    if (!rows.length) return h("p.hint", "Every read agrees with the reference wherever it reaches.");
+    return h("div.ver-diffs",
+      h("p.step-sub", `${plural(rows.length, "difference")} from ${checks.result.reference.name}`),
+      h("div.table-card", h("table.grid",
+        h("thead", h("tr", h("th.num", "Position"), h("th", "Change"), h("th", "Seen by"),
+          h("th", "Feature"), h("th", "Effect"), h("th", "Protein"), h("th", ""))),
+        h("tbody", rows.map((d) => h("tr", { class: d.impact === "HIGH" ? "bad-row" : "" },
+          h("td.num.mono", d.pos.toLocaleString()),
+          h("td.mono", changeText(d)),
+          h("td", h("span", { title: d.reads.join("\n") },
+            d.depth > 1 ? `${d.support} of ${d.depth} reads` : `${plural(d.support, "read")}`),
+            d.depth > 1 && !d.agreed ? h("span.warn-pill", "the reads disagree") : null),
+          h("td", d.feature || h("span.muted", d.nearby || "—")),
+          h("td", d.effect ? h("span", { class: d.impact === "HIGH" ? "bad" : d.impact === "MODERATE" ? "warn" : "" }, d.effect.replace(/_/g, " ")) : h("span.muted", "—")),
+          h("td.mono", d.hgvsP || d.hgvsC || ""),
+          h("td", h("button.btn.mini", { type: "button", onclick: () => {
+            app.seqGoto = { id: checks.refId, start: d.at, end: d.at + Math.max(1, d.ref.length) };
+            app.go(`#/seq/${checks.refId}`);
+          } }, "Show"))))))));
+  }
+
+  const changeText = (d) => d.kind === "substitution" ? `${d.ref} → ${d.alt}`
+    : d.kind === "deletion" ? `${d.ref.length === 1 ? d.ref : `${d.ref.length} bases`} lost`
+      : `${d.alt} gained`;
+
+  /** The report as a tab-separated file, which is what gets pasted into a lab record. */
+  function saveReport() {
+    const { result, verdict: v } = checks;
+    const lines = [`# ${result.reference.name} (${result.reference.length} bp${result.reference.circular ? ", circular" : ""})`,
+      `# ${v.text}`,
+      `# ${result.covered.bases} of ${result.reference.length} bases read, deepest ${result.covered.depth.max} reads`,
+      "", "read\tstrand\tstart\tend\tbases used\tidentity %\tdifferences\tnote"];
+    for (const r of result.reads) {
+      lines.push(r.note ? `${r.name}\t\t\t\t\t\t\t${r.note}`
+        : [r.name, r.strand === -1 ? "reverse" : "forward", r.start + 1, r.end, r.covered,
+          (r.identity * 100).toFixed(2), r.differences, r.wraps ? "crosses the origin" : ""].join("\t"));
+    }
+    lines.push("", "position\tchange\tref\talt\tseen by\tdepth\tfeature\teffect\timpact\tHGVS c.\tHGVS p.\treads");
+    for (const d of result.differences) {
+      lines.push([d.pos, d.kind, d.ref || "-", d.alt || "-", d.support, d.depth, d.feature || d.nearby || "",
+        d.effect, d.impact, d.hgvsC, d.hgvsP, d.reads.join(",")].join("\t"));
+    }
+    if (result.gaps.length) {
+      lines.push("", "not read from\tto\tlength");
+      for (const g of result.gaps) lines.push(`${g.start + 1}\t${g.end}\t${g.length}`);
+    }
+    download(`${safe(set.name)}-against-${safe(result.reference.name)}.tsv`, lines.join("\n") + "\n");
   }
 
   function renderChips() {

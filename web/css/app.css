@@ -1472,3 +1472,45 @@ tr.se-exact td { background: var(--accent-soft); }
 .asm-dis-at { font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .asm-dis-calls { font-family: var(--mono); }
 .asm-dis-depth { color: var(--ink-2); }
+
+/* --- the clone check report ------------------------------------------------------------ */
+.bad { color: var(--bad); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; }
+.linkish:hover { text-decoration: underline; }
+.grid tr.bad-row td { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.ver-verdict { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); margin: 2px 0 12px; }
+.ver-verdict.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); background: color-mix(in srgb, var(--ok) 7%, var(--surface)); }
+.ver-verdict.no { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
+.ver-verdict > div { flex: 1; min-width: 0; }
+.ver-verdict .ver-line { margin: 0 0 3px; font-size: 13.5px; font-weight: 550; }
+.ver-verdict .hint { margin: 0; }
+.ver-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.ver-verdict.ok .ver-mark { background: var(--ok); }
+.ver-verdict.no .ver-mark { background: var(--warn); }
+.ver-cov { margin: 0 0 14px; }
+.ver-track { display: flex; height: 16px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--line); }
+.ver-cell { flex: 1 1 0; min-width: 0; }
+.ver-cell.none { background: transparent; }
+.ver-cell.part { background: color-mix(in srgb, var(--ok) 45%, transparent); }
+.ver-cell.once { background: color-mix(in srgb, var(--ok) 75%, transparent); }
+.ver-cell.deep { background: var(--ok); }
+.ver-feats { position: relative; height: 17px; margin-top: 3px; }
+.ver-feat { position: absolute; top: 0; height: 15px; line-height: 15px; border-radius: 3px; font-size: 10.5px;
+  padding: 0 3px; overflow: hidden; white-space: nowrap; color: #fff; box-sizing: border-box; }
+.ver-feat.read { background: color-mix(in srgb, var(--accent) 80%, var(--surface)); }
+.ver-feat.miss { background: var(--bad); }
+.ver-key { display: flex; align-items: center; gap: 12px; margin-top: 5px; font-size: 11.5px; color: var(--ink-3); }
+.ver-key > span { display: inline-flex; align-items: center; gap: 4px; }
+.ver-key .ver-ends { margin-left: auto; font-size: 11px; }
+.ver-swatch { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); }
+.ver-swatch.deep { background: var(--ok); }
+.ver-swatch.once { background: color-mix(in srgb, var(--ok) 75%, transparent); }
+.ver-swatch.none { background: var(--line); }
+.ver-diffs { margin-top: 14px; }
+.warn-pill { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 9px; font-size: 10.5px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.ver-gaps { margin-top: 12px; font-size: 12.5px; color: var(--ink-2); }
+.ver-gaps summary { cursor: pointer; }
+.ver-gaplist { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 7px; font-size: 12px; color: var(--ink-3); }
