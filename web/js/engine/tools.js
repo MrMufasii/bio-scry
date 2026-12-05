@@ -183,6 +183,78 @@ export function applyChanges(hostFS, changed, sync) {
 // --- page side: forward to the tool host worker ------------------------------------------
 
 const ON_PAGE = typeof document !== "undefined";
+
+// Safari: address space for the tools' memories. Every tool instance asks for a
+// shared memory that may grow to 16 GB, and a browser sets that much address
+// space aside when the memory is made. Safari allows about 60 GB of it per page
+// (measured in WebKit 27.2: three memories of 16 GB, or fifteen of 4 GB), so the
+// seven "bcftools mpileup | bcftools call" pairs of a Variants run could never
+// all start, and waited for each other for good. In Safari a memory is therefore
+// made with a lower ceiling, by what the program needs (ceilingsFor): 16 GB for
+// the ones that need room (assemblers, read mappers, diamond, pplacer), 8 GB for
+// those that hold their reads or alignments (a samtools sort, Filtlong,
+// Porechop, Polypolish), 1 or 2 GB for the small ones (bcftools, the RNA and
+// HMM searches, BLAST), 4 GB for the rest, and one step lower when that much
+// is not free (then the run waits: finished tools' memory comes back, see below). The same 60 GB also hold the page's ordinary buffers, so the
+// ceilings leave room: with all of it taken, reading a file fails. A program
+// that outgrows its ceiling stops with its own "out of memory" error. Other
+// browsers set nothing aside up front and keep 16 GB.
+const SAFARI_HOST = !ON_PAGE && typeof navigator !== "undefined" &&
+  !/\bChrom(e|ium)\//.test(navigator.userAgent) && !/\bFirefox\//.test(navigator.userAgent);
+const ROOMY_TOOLS = /^(flye-modules|flye-minimap2|spades-core|spades-hammer|raven|minimap2|bwa|diamond|racon|pplacer)$/;
+const SMALL_TOOLS = new RegExp("^(aragorn|pilercr|cmscan|cmsearch|hmmsearch|hmmfetch|hmmalign|prodigal|guppy|" +
+  "covels-SE|coves-SE|eufindtRNA|trnascan-1\\.4|amr_report|amrfinder_index|fasta_check|fasta_extract|fasta2parts|gff_check|" +
+  "dna_mutation|disruption2genesymbol|blastn|blastp|blastx|tblastn|makeblastdb|blastdbcmd|snp-dists|snp-sites|" +
+  "primer3_core|readstats|fracgather|refasm-depth)$");
+function ceilingsFor(name, args) {
+  if (ROOMY_TOOLS.test(name)) return [16, 8]; // (not less: SPAdes stopped at 4; the run waits for room instead)
+  if (/samtools$/.test(name)) return args[0] === "sort" ? [8, 4] : [2, 1]; // (a sort takes its -m memory at once)
+  if (/^(filtlong|porechop|polypolish)$/.test(name)) return [8, 4];
+  if (name === "bcftools") return [1]; // (a Variants run starts 14 at once)
+  return SMALL_TOOLS.test(name) ? [2, 1] : [4, 2];
+}
+let ceilingsGb = [4, 2]; // for the memory made next (set per run in runHere)
+if (SAFARI_HOST) {
+  const NativeMemory = WebAssembly.Memory;
+  const PAGES_PER_GB = 16384;
+  const CeilingMemory = function (desc) {
+    if (!desc?.shared || Number(desc.maximum) !== 16 * PAGES_PER_GB) return new NativeMemory(desc);
+    let failure;
+    for (const gb of ceilingsGb) {
+      const pages = gb * PAGES_PER_GB;
+      if (pages < Number(desc.initial)) continue;
+      try {
+        return new NativeMemory({ ...desc, maximum: typeof desc.maximum === "bigint" ? BigInt(pages) : pages });
+      } catch (e) { failure = e; }
+    }
+    throw failure; // ("Out of memory": runHere waits for other tools to finish)
+  };
+  CeilingMemory.prototype = NativeMemory.prototype;
+  WebAssembly.Memory = CeilingMemory;
+}
+// Safari gives a finished tool's address space back only when this worker's
+// garbage is collected, and a worker with nothing to do collects nothing: the
+// next tools then wait for memory that is free in all but name. A few short-lived
+// buffers and objects make the collector run (measured: eight buffers of 8 MB
+// are enough, or a few hundred thousand objects). This is done only when a tool
+// waits for memory (the page then tells every host), and never in a worker with
+// a tool running: collecting after every run, or while SPAdes started its
+// threads, made SPAdes' pthread_create fail in 2 to 4 Unicycler runs of 10.
+let live = 0; // tool runs in this worker (runHere), and how many of them still
+let waiting = 0; // wait for their memory
+function collectNow() {
+  if (live > waiting) return; // (a tool runs here)
+  // (objects as well: with the address space full there is no buffer to be had)
+  let junk = [];
+  for (let i = 0; i < 400000; i++) junk.push({ i });
+  junk = null;
+  try { for (let i = 0; i < 8; i++) new ArrayBuffer(8 << 20); } catch { /* full */ }
+}
+/** When a host waits for memory (the threads of a tool that just ended go a moment later, hence the repeats). */
+export function collectSoon() {
+  if (!SAFARI_HOST) return;
+  for (const ms of [0, 100, 500, 2000]) setTimeout(collectNow, ms);
+}
 const hostCalls = new Map(); // id -> { resolve, reject, onLine, host }
 let hostSeq = 0;
 const inputIds = new Map(); // File -> id (each File crosses to each host once)
@@ -223,14 +295,33 @@ function pageModule(url) {
   return pageModules.get(url);
 }
 
+/** A tool's thread for a host in Firefox or Safari (tool-host.js: "Threads outside Chromium"). */
+function startPageWorker(h, m) {
+  const w = new Worker(new URL("./page-worker.js", import.meta.url), { type: "module", name: m.name });
+  h.threads.set(m.id, w);
+  w.onerror = (e) => {
+    e.preventDefault?.();
+    h.worker.postMessage({ type: "worker-error", id: m.id, message: e.message, filename: e.filename, lineno: e.lineno });
+  };
+  w.postMessage({ url: m.url, port: m.port }, [m.port]);
+}
+function endHost(h) {
+  h.worker.terminate();
+  for (const w of h.threads.values()) w.terminate();
+  h.threads.clear();
+}
+
 function newHost(pipe = false) {
   const i = hosts.length;
   const worker = new Worker(new URL("./tool-host.js", import.meta.url),
     { type: "module", name: pipe ? "tool-host-pipe-" + i : i ? "tool-host-" + i : "tool-host" });
-  const h = { worker, busy: 0, inputs: new Set(), pipe };
+  const h = { worker, busy: 0, inputs: new Set(), pipe, threads: new Map() };
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.type === "timing") { reportTiming(m.text); return; }
+    if (m.type === "low-memory") { for (const x of hosts) x.worker.postMessage({ type: "collect" }); return; }
+    if (m.type === "worker") { startPageWorker(h, m); return; }
+    if (m.type === "worker-end") { h.threads.get(m.id)?.terminate(); h.threads.delete(m.id); return; }
     if (m.type === "pipeline") { // a host's program runs a pipeline: its stages, at once
       runPipeline(m).then((results) => {
         const transfer = new Set();
@@ -240,7 +331,7 @@ function newHost(pipe = false) {
           }
         }
         worker.postMessage({ type: "pipeline", id: m.id, results }, [...transfer]);
-      }, (err) => worker.postMessage({ type: "pipeline", id: m.id, error: String((err && err.stack) || err) }));
+      }, (err) => worker.postMessage({ type: "pipeline", id: m.id, error: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) }));
       return;
     }
     if (m.type === "package") { // a host asks for an unpacked package
@@ -280,7 +371,7 @@ function newHost(pipe = false) {
  * with "Stopped". Hosts start again on demand (registered tools are replayed).
  */
 export function stopAll() {
-  for (const h of hosts) h.worker.terminate();
+  for (const h of hosts) endHost(h);
   hosts.length = 0;
   for (const [id, call] of hostCalls) {
     hostCalls.delete(id);
@@ -743,6 +834,14 @@ export async function run(name, args, stdin, bundle, inputs, onStderrLine, env, 
 }
 
 async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opts) {
+  live++;
+  try {
+    return await runInstance(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
+  } finally {
+    live--;
+  }
+}
+async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env, opts) {
   const def = defs.get(name);
   if (def?.runner) { // a script: run its interpreter with the script path first
     return run(def.runner, [def.path, ...args], stdin, bundle, inputs, onStderrLine, env, opts);
@@ -780,11 +879,17 @@ async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opt
     } catch (e) {
       // (a memory the module makes: "could not allocate memory"; one it exports,
       // made by WebAssembly.instantiate: "Cannot allocate Wasm memory for new instance")
-      if (!/could not allocate memory|cannot allocate wasm memory/i.test(String(e)) || attempt >= 1200) throw e;
-      await new Promise((r) => setTimeout(r, 100 + Math.random() * 200));
+      // (Safari: "RangeError: Out of memory"; Firefox: "out of memory" too)
+      if (!/could not allocate memory|cannot allocate wasm memory|out of memory/i.test(String(e)) || attempt >= 1200) throw e;
+      waiting++;
+      try {
+        if (SAFARI_HOST && attempt % 4 === 0) { collectNow(); self.postMessage({ type: "low-memory" }); } // (every host collects)
+        await new Promise((r) => setTimeout(r, 100 + Math.random() * 200));
+      } finally { waiting--; }
     }
   }
   function instantiate() {
+    ceilingsGb = ceilingsFor(name, args); // (Safari; the memory is made inside factory())
     // Emscripten does not see a failure of instantiateWasm's promise: without
     // `failed` such a run would wait forever (seen with many Perl instances at once)
     let fail;
@@ -808,7 +913,7 @@ async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opt
       // PROXY_TO_PTHREAD) is only reported here; without this the run would hang.
       printErr: (text) => {
         for (const ch of new TextEncoder().encode(text + "\n")) err.push(ch);
-        if (/^Pthread .* sent an error!/.test(text)) resolveExit(134);
+        if (/^(Pthread .*|worker) sent an error!/.test(text)) resolveExit(134);
       },
       onAbort: (what) => {
         for (const ch of new TextEncoder().encode("\naborted: " + what + "\n")) err.push(ch);
@@ -1068,7 +1173,7 @@ export function serveTools(worker, { inputs, onLine }) {
         ...result.changed.filter(([, d]) => d).map(([, d]) => d.buffer)];
       worker.postMessage({ type: "tool-result", id: m.id, result }, transfer);
     } catch (err) {
-      worker.postMessage({ type: "tool-result", id: m.id, error: String((err && err.stack) || err) });
+      worker.postMessage({ type: "tool-result", id: m.id, error: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
     }
   });
 }

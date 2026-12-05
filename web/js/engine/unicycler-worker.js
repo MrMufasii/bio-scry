@@ -88,7 +88,7 @@ async function runUnicycler({ files, args, env, pythonWorkers }) {
   self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
     client.parallelMap(module, func, ctx, njobs, shared, workers);
 
-  pyodide.globals.set("uni_args", pyodide.toPy([...args, "-o", OUT_DIR]));
+  { const p = pyodide.toPy([...args, "-o", OUT_DIR]); pyodide.globals.set("uni_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   pyodide.globals.set("python_workers", pythonWorkers || 1);
   const code = await pyodide.runPythonAsync(`
 import os, sys
@@ -123,6 +123,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runUnicycler(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

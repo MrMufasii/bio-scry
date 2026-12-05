@@ -113,8 +113,8 @@ async function runPolish({ files, args }) {
     // threads is more than a tab can have). Output does not depend on it.
     pyArgs.push("-t", threads, "-m", "128M", "-o", "/work/pypolca");
     if (careful) pyArgs.push("--careful");
-    pyodide.globals.set("pypolca_args", pyodide.toPy(pyArgs));
-    pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+    { const p = pyodide.toPy(pyArgs); pyodide.globals.set("pypolca_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
+    { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
     self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
     code = await pyodide.runPythonAsync(`
 import os, sys
@@ -144,6 +144,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runPolish(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

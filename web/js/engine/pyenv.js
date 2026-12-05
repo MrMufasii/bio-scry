@@ -101,3 +101,8 @@ export class PageClient {
       [payload.buffer]);
   }
 }
+
+// A note for the workers: a PyProxy made here (pyodide.toPy) is destroyed as soon as
+// Python holds the value. Left to the garbage collector, Safari finalises it while
+// Python is suspended in a tool call (JSPI), and Pyodide then throws "Attempted to use
+// PyProxy when Python GIL not held" in the worker.

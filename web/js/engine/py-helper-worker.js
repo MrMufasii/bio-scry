@@ -64,7 +64,7 @@ self.onmessage = async (e) => {
       self.postMessage({ type: "job-result", jobId: m.jobId, result }, [result.buffer]);
     }
   } catch (err) {
-    const message = String((err && err.stack) || err);
+    const message = String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err);
     if (m.type === "job") self.postMessage({ type: "job-result", jobId: m.jobId, error: message });
     else self.postMessage({ type: "log", text: "helper failed to start: " + message });
   }

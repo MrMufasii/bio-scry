@@ -412,6 +412,10 @@ export const snippy = {
     if (values.mincov) args.push("--mincov", String(values.mincov));
     if (Number(values.minfrac)) args.push("--minfrac", String(values.minfrac));
     if (values.minqual) args.push("--minqual", String(values.minqual));
+    // Safari: a tool's memory has a lower ceiling there (tools.js: ceilingsFor), and
+    // Snippy's samtools sorts take their whole allowance (8 GB) at once
+    const ua = globalThis.navigator?.userAgent || "";
+    if (/\bSafari\//.test(ua) && !/\bChrom(e|ium)\//.test(ua)) args.push("--ram", "4");
     return { tool: "snippy", args, type };
   },
 

@@ -58,8 +58,8 @@ async function runSpades({ files, args, env }) {
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
 
-  pyodide.globals.set("spades_args", pyodide.toPy([...args, "-o", OUT_DIR]));
-  pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+  { const p = pyodide.toPy([...args, "-o", OUT_DIR]); pyodide.globals.set("spades_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
+  { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   const code = await pyodide.runPythonAsync(`
 import logging, os, runpy, sys
 sys.path[:0] = ["/opt"]
@@ -122,6 +122,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runSpades(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

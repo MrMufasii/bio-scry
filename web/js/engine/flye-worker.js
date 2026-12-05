@@ -53,8 +53,8 @@ async function runFlye({ files, args, env, pythonWorkers }) {
   self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
     client.parallelMap(module, func, ctx, njobs, shared, workers);
 
-  pyodide.globals.set("flye_argv", pyodide.toPy(["flye", ...args, "-o", OUT_DIR]));
-  pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+  { const p = pyodide.toPy(["flye", ...args, "-o", OUT_DIR]); pyodide.globals.set("flye_argv", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
+  { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   pyodide.globals.set("python_workers", pythonWorkers || 1);
   const code = await pyodide.runPythonAsync(`
 import sys, os
@@ -99,6 +99,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runFlye(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

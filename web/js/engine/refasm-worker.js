@@ -45,7 +45,7 @@ async function runScaffold({ files, args }) {
     "--min-mapq", String(args.minMapq ?? 10), "--min-grouping", String(args.minGrouping ?? 0.2)];
   if (args.correct) argv.push("--correct");
   if (args.inferGaps) argv.push("--infer-gaps");
-  pyodide.globals.set("driver_args", pyodide.toPy(argv));
+  { const p = pyodide.toPy(argv); pyodide.globals.set("driver_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   const code = await pyodide.runPythonAsync(`
 import os, sys
 sys.path[:0] = ["/opt", "/opt/refasm/py"]
@@ -77,6 +77,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runScaffold(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

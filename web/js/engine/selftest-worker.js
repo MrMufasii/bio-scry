@@ -38,6 +38,6 @@ self.onmessage = async (e) => {
     const dec = new TextDecoder();
     self.postMessage({ code: res.code, stdout: dec.decode(res.stdout), stderr: dec.decode(res.stderr) });
   } catch (err) {
-    self.postMessage({ error: String((err && err.stack) || err) });
+    self.postMessage({ error: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

@@ -67,7 +67,7 @@ async function runMob({ files, args, data }) {
 
   // One MOB-suite run per entry of args.argv (mob_typer: one per plasmid file).
   pyodide.globals.set("mob_program", args.program);
-  pyodide.globals.set("mob_runs", pyodide.toPy(args.argv));
+  { const p = pyodide.toPy(args.argv); pyodide.globals.set("mob_runs", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   const code = await pyodide.runPythonAsync(`
 import os, sys
 sys.path[:0] = ["/opt", "/opt/mobsuite", "/opt/mobsuite/site"]  # /opt: the page's biobridge
@@ -93,6 +93,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runMob(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

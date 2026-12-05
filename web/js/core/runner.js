@@ -412,7 +412,7 @@ function execute(step) {
     step.snap = wf.snapshot?.() ?? null; // what the results screen needs besides the files
     job.state = ok ? "done" : "failed";
     job.seconds = step.seconds;
-    try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String((err && err.stack) || err)); }
+    try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err)); }
     step.setState(ok ? "done" : "failed");
     // a tool's own page keeps its form on top: bring the results into view if it is showing
     if (ok && !root.classList.contains("fixed-inputs") && root.isConnected) {
@@ -453,7 +453,7 @@ function execute(step) {
     };
     dataReady
       .then(() => wf.runOnPage({ files, inputPaths, values, onLine, env: wf.buildEnv(values) }))
-      .then(({ code, outputs }) => done(code, outputs), (err) => failed(String((err && err.stack) || err)));
+      .then(({ code, outputs }) => done(code, outputs), (err) => failed(String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err)));
     return finished;
   }
 
@@ -473,7 +473,7 @@ function execute(step) {
     else if (m.type === "done") done(m.code, m.outputs);
     else if (m.type === "error") failed(m.message);
   };
-  worker.onerror = (e) => failed("Worker error: " + e.message);
+  worker.onerror = (e) => failed(`Worker error: ${e.message}${e.filename ? ` (${e.filename.split("/").pop()}:${e.lineno})` : ""}`);
   dataReady.then(() => worker.postMessage({
     type: "run", files, args, env: wf.buildEnv(values),
     data: wf.data ? { name: wf.data.name, extras: (wf.data.extras || []).map(({ name, mount }) => ({ name, mount })) } : null,
@@ -573,7 +573,9 @@ export function setupData(wf, root, onReady) {
         `${fmtGB(Math.max(0, quota - usage))} available. Free up disk space and try again.`;
       return;
     }
-    await datastore.persist();
+    // Not awaited: Firefox asks the user, and the answer may never come. The install
+    // does not depend on it (it only stops the browser clearing the files under pressure).
+    datastore.persist();
     panel.classList.add("busy");
     bar.hidden = false;
     const progress = ({ done, total, file }) => {

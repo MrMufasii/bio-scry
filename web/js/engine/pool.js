@@ -88,7 +88,7 @@ export function servePython(coordinator, { inputs, onLine, packages, setup }) {
         const result = await pmap(m);
         coordinator.postMessage({ type: "pmap-result", id: m.id, result }, result.map((r) => r.buffer));
       } catch (err) {
-        coordinator.postMessage({ type: "pmap-result", id: m.id, error: String((err && err.stack) || err) });
+        coordinator.postMessage({ type: "pmap-result", id: m.id, error: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
       }
     }
   });

@@ -24,20 +24,40 @@ function chromiumVersion() {
 // The tools' runtime refuses older Chromium ("requires Chrome v133"), and JSPI
 // ships in 137. Feature probes alone are not enough: an outdated Chrome can
 // validate a 64-bit module (behind a flag or partially) and still fail at run time.
-const MIN_CHROMIUM = 137;
+// Firefox has 64-bit memory since 134 and JSPI since 153; Safari has JSPI since 27.0
+// and 64-bit memory since 27.3.
+const MIN = { chromium: 137, firefox: 153, safari: 27.3 };
+
+/** Which browser this is, with its version: { kind: chromium | firefox | safari | other, name, version }. */
+export function browser() {
+  const ua = navigator.userAgent;
+  const chromium = chromiumVersion();
+  if (chromium !== null) return { kind: "chromium", name: /Edg\//.test(ua) ? "Edge" : "Chrome", version: chromium };
+  let m = /Firefox\/(\d+)/.exec(ua);
+  if (m) return { kind: "firefox", name: "Firefox", version: Number(m[1]) };
+  m = /Version\/(\d+(?:\.\d+)?).*Safari\//.exec(ua);
+  if (m) return { kind: "safari", name: "Safari", version: Number(m[1]) };
+  return { kind: "other", name: "This browser", version: null };
+}
+
+const UPDATE = {
+  chromium: "Update it (Settings > About), then reload this page.",
+  firefox: "Update it (Firefox > About Firefox), then reload this page.",
+  safari: "Safari is updated with macOS (System Settings > General > Software Update). Chrome, Edge and Firefox work today.",
+};
 
 export function checkCapabilities() {
   const hasWasm = typeof WebAssembly === "object";
-  const chromium = chromiumVersion();
+  const b = browser();
+  const min = MIN[b.kind];
   return [
     {
       key: "version",
-      label: chromium ? `Chrome/Edge ${chromium}` : "Browser",
-      ok: chromium !== null && chromium >= MIN_CHROMIUM,
-      help: chromium !== null
-        ? `This browser is version ${chromium}; version ${MIN_CHROMIUM} or newer is needed. ` +
-          "Update it (in Chrome: Settings > About Chrome), then reload this page."
-        : `Use Chrome or Edge ${MIN_CHROMIUM}+ (Firefox and Safari are not supported yet).`,
+      label: b.version !== null ? `${b.name} ${b.version}` : "Browser",
+      // An unknown browser is judged by what it can do (the checks below). So is Safari:
+      // its version number says less than the probe (previews report an older one).
+      ok: min == null || b.version >= min || (b.kind === "safari" && hasWasm && validate(MEMORY64_PROBE)),
+      help: min != null ? `This is ${b.name} ${b.version}; version ${min} or newer is needed. ${UPDATE[b.kind]}` : "",
     },
     {
       key: "isolation",
@@ -49,7 +69,7 @@ export function checkCapabilities() {
       key: "memory64",
       label: "64-bit WebAssembly",
       ok: hasWasm && validate(MEMORY64_PROBE),
-      help: "Needs Chrome or Edge 133+, or Firefox 134+.",
+      help: "Needs Chrome or Edge 133+, Firefox 134+ or Safari 27.3+.",
     },
     {
       key: "simd",
@@ -61,7 +81,7 @@ export function checkCapabilities() {
       key: "jspi",
       label: "Python bridge (JSPI)",
       ok: hasWasm && typeof WebAssembly.Suspending === "function",
-      help: "Needs Chrome or Edge 137+ (WebAssembly JavaScript Promise Integration).",
+      help: "Needs Chrome or Edge 137+, Firefox 153+ or Safari 27+ (WebAssembly JavaScript Promise Integration).",
     },
   ];
 }

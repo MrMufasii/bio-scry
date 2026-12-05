@@ -545,8 +545,8 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 ## Technical decisions
 
 - **64-bit WebAssembly (Memory64).** Flye requires a 64-bit `size_t` (its k-mers are
-  packed into one), and 64-bit memory removes the 4 GB cap. It needs Chrome/Edge 133+
-  or Firefox 134+.
+  packed into one), and 64-bit memory removes the 4 GB cap. It needs Chrome/Edge 133+,
+  Firefox 134+ or Safari 27.3+.
 - **SIMD.** minimap2's SSE4.1 kernels compile to 128-bit WebAssembly SIMD
   (`-msimd128 -msse4.1`). The x86 CPU dispatch is not used.
 - **Threads.** These are Web Workers via Emscripten pthreads. Pages must be served with
@@ -557,7 +557,27 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 - **Allocator.** `-sMALLOC=mimalloc` for multithreaded allocation (see above).
 - **Python bridge.** Flye's Python stages (orchestration, consensus, bubble detection;
   about 4,700 lines) run unchanged under Pyodide 314.0.7. Synchronous tool calls use JSPI,
-  which needs Chrome/Edge 137+. Firefox and Safari are not supported yet.
+  which needs Chrome/Edge 137+, Firefox 153+ or Safari 27+.
+- **Browsers.** Chrome and Edge 137+, Firefox 153+ and Safari 27.3+ (the first Safari
+  with 64-bit WebAssembly memory; earlier ones get a notice instead of the app). Tested
+  in Chrome, in Firefox 160 (the example pipeline: QC, Flye, CheckM, Bakta, AMRFinderPlus,
+  MOB-suite; SPAdes, Raven, Unicycler, both Variants callers) and in WebKit 27.2 with
+  64-bit memory, the engine of Safari 27.3 (Flye, SPAdes, Raven, Unicycler, both Variants
+  callers; the workflows that need an installed database were not run there, because the
+  test build allows 1 GB of storage). Three things differ outside Chromium, all in
+  `web/js/engine`:
+  - A tool's threads are workers that the page starts for the tool's host, not workers
+    of the host itself. In Firefox a worker that ends some of its own workers while it
+    starts others can stop for good (Bakta's RNA searches hung on it); the page's main
+    thread does not have the problem.
+  - Safari's `Atomics.waitAsync` sometimes misses a wake-up (SPAdes stopped in one run
+    of three), so the tools there are loaded without it and send a message instead.
+  - Safari sets a memory's maximum aside as address space when the memory is made, about
+    60 GB for a page in all, and gives it back only when the worker's garbage is
+    collected. Tools there get a ceiling by what they need (16 GB for assemblers and
+    mappers, 1 to 8 GB for the others) instead of 16 GB each, and idle hosts are made to
+    collect when a tool waits for memory. A tool that outgrows its ceiling stops with an
+    out-of-memory error.
 
 ## Roadmap
 
@@ -565,7 +585,7 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
 2. ✅ Real-data test: 4.6 Mb E. coli nanopore assembly in the browser, same accuracy as native.
 3. ✅ Speed: Snippy as fast as native, SPAdes 1.1× and Bakta 1.2× of native, Flye 1.5×
    (real E. coli data, normal Chrome tab).
-   Next: Firefox/Safari without JSPI.
+   ✅ Firefox 153+ and Safari 27.3+ (see Technical decisions: Browsers).
 4. Read QC: ✅ fastp and Filtlong (identical to native), ✅ chopper, Porechop_ABI and a
    species check (sourmash's gather method, re-implemented in C).
 5. Assembly and polishing: ✅ SPAdes in the web app (isolate, standard, plasmid and meta

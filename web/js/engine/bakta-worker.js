@@ -65,8 +65,8 @@ async function runBakta({ files, args, data, pythonWorkers, concurrentRna }) {
   self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
     client.parallelMap(module, func, ctx, njobs, shared, workers);
 
-  pyodide.globals.set("bakta_args", pyodide.toPy(args));
-  pyodide.globals.set("tool_names", pyodide.toPy(TOOLS));
+  { const p = pyodide.toPy(args); pyodide.globals.set("bakta_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
+  { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   pyodide.globals.set("python_workers", pythonWorkers || 1);
   pyodide.globals.set("concurrent_rna", concurrentRna !== false);
   const code = await pyodide.runPythonAsync(`
@@ -183,6 +183,6 @@ self.onmessage = async (e) => {
     const { code, outputs } = await runBakta(m);
     self.postMessage({ type: "done", code, outputs });
   } catch (err) {
-    self.postMessage({ type: "error", message: String((err && err.stack) || err) });
+    self.postMessage({ type: "error", message: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
   }
 };

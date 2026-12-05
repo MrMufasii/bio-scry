@@ -107,7 +107,7 @@ export const qc = {
       panel.classList.add("busy");
       bar.hidden = false;
       try {
-        await datastore.persist();
+        datastore.persist(); // (not awaited: Firefox asks the user)
         await fn(({ done, total }) => {
           bar.value = total ? done / total : 0;
           state.textContent = `Installing… ${mb(done)} of ${mb(total)}`;
