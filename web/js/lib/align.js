@@ -305,3 +305,60 @@ export function identityMatrix(rows) {
   }
   return out;
 }
+
+// --- tidying a finished alignment -------------------------------------------------------
+// An alignment straight out of an aligner has ragged ends, where only one or two
+// sequences reach, and columns that are mostly gap because one sequence has an insertion
+// nobody else does. Both are honest output and both make the picture harder to read, so
+// they are cut here — never silently: every function below says how many columns it took
+// and the caller is expected to say so too.
+
+/** How many rows have a letter (not a gap) in each column. */
+export function coverage(rows) {
+  const width = Math.max(0, ...rows.map((r) => r.seq.length));
+  const out = new Int32Array(width);
+  for (const r of rows) for (let i = 0; i < width; i++) { const c = r.seq[i]; if (c && c !== "-" && c !== ".") out[i]++; }
+  return out;
+}
+
+/**
+ * Where the alignment really starts and ends: the first and last column that at least
+ * `minRows` of the sequences reach.
+ * @returns {{ from: number, to: number }} half-open, in columns
+ */
+export function raggedEnds(rows, { fraction = 0.5 } = {}) {
+  const cov = coverage(rows);
+  const need = Math.max(1, Math.ceil(rows.length * fraction));
+  let from = 0;
+  let to = cov.length;
+  while (from < to && cov[from] < need) from++;
+  while (to > from && cov[to - 1] < need) to--;
+  return { from, to };
+}
+
+/** The columns that are mostly gap: more than `maxGaps` of the rows have none. */
+export function gappyColumns(rows, { maxGaps = 0.5 } = {}) {
+  const cov = coverage(rows);
+  const out = [];
+  for (let i = 0; i < cov.length; i++) if (1 - cov[i] / rows.length > maxGaps) out.push(i);
+  return out;
+}
+
+/**
+ * The alignment with some columns taken out.
+ * `drop` is a set or array of column indices; `keep` a half-open range to stay inside.
+ * @returns {{ rows, removed: number, width: number }}
+ */
+export function trimColumns(rows, { drop = [], keep = null } = {}) {
+  const width = Math.max(0, ...rows.map((r) => r.seq.length));
+  const gone = drop instanceof Set ? drop : new Set(drop);
+  const from = keep ? Math.max(0, keep.from) : 0;
+  const to = keep ? Math.min(width, keep.to) : width;
+  const take = [];
+  for (let i = from; i < to; i++) if (!gone.has(i)) take.push(i);
+  const out = rows.map((r) => ({ ...r, seq: take.map((i) => r.seq[i] || "-").join("") }));
+  return { rows: out, removed: width - take.length, width: take.length };
+}
+
+/** A row with nothing left in it after trimming is no longer a sequence. */
+export const emptyRows = (rows) => rows.filter((r) => !/[^-.]/.test(r.seq)).map((r) => r.name);

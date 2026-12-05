@@ -1404,3 +1404,71 @@ tr.se-exact td { background: var(--accent-soft); }
   .se-side, .trace-list { border-left: 0; border-right: 0; }
   .clone-body { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* --- Find ------------------------------------------------------------------------ */
+.find-head { display: flex; flex-direction: column; gap: 10px; padding: 0 0 14px; }
+.find-box { width: 100%; resize: vertical; font: 13px/1.5 var(--mono); padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--r); background: var(--bg-1); color: var(--ink);
+  letter-spacing: .02em; }
+.find-box:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.find-controls { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.find-mode { color: var(--ink-2); font-size: 13px; padding-bottom: 7px; }
+.field.mini { font-size: 12px; }
+.field.mini select { padding: 4px 6px; font-size: 13px; }
+.check.mini { font-size: 13px; color: var(--ink-2); padding-bottom: 6px; }
+.find-count { color: var(--ink-2); font-size: 13px; margin: 0 0 10px; }
+.find-table { width: 100%; }
+.find-table td, .find-table th { white-space: nowrap; }
+.find-table td:first-child { white-space: normal; }
+
+/* --- annotate ------------------------------------------------------------------- */
+.se-annot { width: min(620px, 82vw); }
+.se-annot-list { display: flex; flex-direction: column; gap: 2px; max-height: 52vh; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--r); padding: 6px; }
+.se-annot-row { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: start;
+  padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.se-annot-row:hover { background: var(--bg-2); }
+.se-annot-row input { margin-top: 3px; }
+.se-annot-note { grid-column: 3; color: var(--ink-2); font-size: 12px; }
+
+/* --- site-directed mutagenesis ---------------------------------------------------- */
+.se-mut { width: min(620px, 82vw); display: flex; flex-direction: column; gap: 12px; }
+.se-mut-pick { display: flex; gap: 14px; flex-wrap: wrap; }
+.se-mut-pick select { min-width: 180px; }
+.se-mut-out { border-top: 1px solid var(--line); padding-top: 12px; min-height: 90px; }
+.se-mut-head { margin: 0 0 10px; font-weight: 600; }
+.se-mut-head small { font-weight: 400; color: var(--ink-2); }
+.se-mut-primers { display: flex; flex-direction: column; gap: 6px; }
+.se-mut-primer { display: flex; gap: 10px; align-items: baseline; }
+.se-mut-primer .label { flex: 0 0 64px; }
+.se-mut-primer code { font: 12.5px/1.5 var(--mono); word-break: break-all; letter-spacing: .03em; }
+.se-mut-warn { margin-top: 10px; border-left: 3px solid var(--warn); padding-left: 10px; }
+.se-mut-warn p { margin: 4px 0; }
+
+/* --- the agreement bar over an alignment ----------------------------------------- */
+.aln-conservation { position: relative; height: 22px; }
+.aln-conservation i { position: absolute; bottom: 1px; background: var(--ink-3); display: block; }
+.aln-conservation i.all { background: var(--accent); }
+.aln-name.aln-bar-name { height: 22px; line-height: 22px; font-size: 10.5px; color: var(--ink-3); }
+
+/* --- assembled Sanger reads ------------------------------------------------------- */
+.asm { width: min(720px, 86vw); display: flex; flex-direction: column; gap: 14px; }
+.asm-head { margin: 0; font-weight: 600; }
+.asm-warn { font-weight: 400; color: var(--warn); }
+.asm-rows { display: flex; flex-direction: column; gap: 4px; }
+.asm-row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; }
+.asm-row-name { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asm-row-bar { position: relative; height: 10px; background: var(--bg-2); border-radius: 3px; }
+.asm-row-bar i { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; opacity: .8; }
+.asm-depth { display: flex; align-items: flex-end; gap: 1px; height: 14px; margin-left: 160px; }
+.asm-depth i { flex: 1 1 auto; min-width: 2px; background: var(--ink-3); display: block; }
+.asm-depth i.bad { background: var(--bad); }
+.asm-dis .label { margin: 0 0 6px; }
+.asm-dis-list { display: flex; flex-direction: column; gap: 1px; max-height: 32vh; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--r); padding: 4px; }
+.asm-dis-row { display: grid; grid-template-columns: 90px 90px 1fr; gap: 10px; text-align: left;
+  background: none; border: 0; color: var(--ink); padding: 5px 8px; border-radius: 5px; cursor: pointer; font-size: 13px; }
+.asm-dis-row:hover { background: var(--bg-2); }
+.asm-dis-at { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.asm-dis-calls { font-family: var(--mono); }
+.asm-dis-depth { color: var(--ink-2); }

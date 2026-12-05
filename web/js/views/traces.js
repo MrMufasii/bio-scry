@@ -1,7 +1,7 @@
 // Sanger traces: the chromatogram of each .ab1 file, where quality says to trim it,
 // and the reads lined up against a reference to confirm a clone.
 import { h, fill, icon, download, toast, pref, plural } from "../ui/dom.js";
-import { menu, ask, confirm } from "../ui/overlay.js";
+import { menu, ask, confirm, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
 import { parseAbif, trimTrace, meanQuality, callHeights, toFastq, traceToFasta } from "../lib/abif.js";
@@ -283,9 +283,82 @@ export function tracesView(main, route) {
         }
         app.go("#/align");
       } }, "Align the reads"),
+      h("button.btn", { type: "button", onclick: assembleReads }, "Assemble into a contig"),
       h("button.btn.primary", { type: "button", onclick: () => app.go("#/library") }, "Library"));
   }
   const safe = (n) => String(n).replace(/[^\w.() -]+/g, "_");
+
+  // --- joining the reads into one sequence ------------------------------------------------
+  /**
+   * Assemble the trimmed reads. What comes back is a contig, a picture of which read
+   * covers what, and the places the reads disagree — which are the ones worth opening
+   * the chromatogram for, so each is a button that does exactly that.
+   */
+  async function assembleReads() {
+    const ok = traces.filter((t) => !t.error);
+    if (ok.length < 1) return toast("There are no readable traces here.");
+    const { assemble } = await import("../lib/assemble.js");
+    // Two traces of the same sample often carry the same name inside the file, so the
+    // file name settles it: a row has to point back at exactly one read.
+    const seen = new Map();
+    const input = ok.map((t) => {
+      const base = t.trace.name || t.file.name;
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      return { name: n > 1 || ok.some((x) => x !== t && (x.trace?.name || x.file.name) === base) ? `${base} (${t.file.name})` : base,
+        trace: t, seq: t.trace.bases.slice(t.trim.start, t.trim.end),
+        qual: t.trace.quality ? Array.from(t.trace.quality).slice(t.trim.start, t.trim.end) : null };
+    });
+    const byName = new Map(input.map((x) => [x.name, traces.indexOf(x.trace)]));
+    const r = assemble(input.map(({ name, seq, qual }) => ({ name, seq, qual })));
+    if (!r.seq) return toast("Nothing could be assembled from these reads.");
+    const width = r.width || 1;
+    const body = h("div.asm",
+      h("p.asm-head", `${r.seq.length.toLocaleString()} bp from ${plural(r.placed.length, "read")}`,
+        r.unplaced.length ? h("span.asm-warn", ` · ${r.unplaced.join(", ")} did not overlap anything and ${r.unplaced.length === 1 ? "was" : "were"} left out`) : null),
+      h("div.asm-rows", r.rows.map((row) => h("div.asm-row",
+        h("span.asm-row-name", { title: row.name }, row.name, row.strand === -1 ? h("small", " ←") : null),
+        h("span.asm-row-bar", h("i", { style: `left:${(100 * row.start) / width}%;width:${(100 * (row.end - row.start)) / width}%` }))))),
+      h("div.asm-depth", { title: "How many reads cover each part, and where they disagree" },
+        r.columns.map((c, i) => (i % Math.max(1, Math.ceil(width / 150)) ? null
+          : h("i" + (c.disagrees ? ".bad" : ""), { style: `height:${Math.min(14, 2 + 3 * c.depth)}px` })))),
+      r.disagreements.length
+        ? h("div.asm-dis",
+          h("p.label", plural(r.disagreements.length, "place") + " where the reads disagree"),
+          h("div.asm-dis-list", r.disagreements.slice(0, 200).map((d) => h("button.asm-dis-row", { type: "button",
+            onclick: () => goToColumn(r, d.at, byName) },
+          h("span.asm-dis-at", (d.at + 1).toLocaleString()),
+          h("span.asm-dis-calls", d.calls.join(" / ")),
+          h("span.asm-dis-depth", d.base === "n" ? `${plural(d.depth, "read")}, evenly split`
+            : `${plural(d.depth, "read")}, ${(100 * d.support).toFixed(0)}% for ${d.base}`)))),
+          r.disagreements.length > 200 ? h("p.muted.se-note", `and ${r.disagreements.length - 200} more`) : null)
+        : h("p.muted.se-note", "The reads agree everywhere they overlap."),
+      h("p.muted.se-note", "Every base is the quality-weighted majority of the reads covering it. "
+        + "Look at the chromatogram at each disagreement before you trust the sequence: that is what they are for."));
+    dialog({ title: `${set.name}: assembled`, wide: true, cls: "asm-dialog", body, buttons: [
+      { label: "Close" },
+      { label: "Save as FASTA", run: () => { download(`${safe(set.name)}-contig.fasta`,
+        `>${safe(set.name)} ${r.seq.length} bp from ${r.placed.length} reads\n${(r.seq.match(/.{1,70}/g) || []).join("\n")}\n`); return false; } },
+      { label: "Keep it in the library", primary: true, run: async () => {
+        const name = await ask({ title: "Keep the contig", label: "Name", value: library.nextName(`${set.name} contig`), action: "Keep" });
+        if (!name) return false;
+        const row = await library.addSequence({ name, type: "dna", seq: r.seq, circular: false, features: [],
+          description: `Assembled from ${plural(r.placed.length, "Sanger read")}${r.disagreements.length ? `, ${plural(r.disagreements.length, "disagreement")}` : ""}` },
+        { origin: `assembled from ${set.name}` });
+        toast(`${row.name} is in the library`);
+      } }] });
+  }
+
+  /** Open the read that covers a column, at that column. */
+  function goToColumn(result, at, byName) {
+    const row = result.rows.find((x) => at >= x.start && at < x.end);
+    if (!row) return;
+    const i = byName.get(row.name) ?? -1;
+    if (i < 0) return toast(`${row.name} is not one of the traces here.`);
+    current = i;
+    render();
+    toast(`${row.name}, around column ${(at + 1).toLocaleString()} of the contig`);
+  }
 
   function render() {
     renderChips();

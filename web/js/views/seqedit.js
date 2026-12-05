@@ -74,6 +74,13 @@ export function seqEditView(main, route) {
     rec = full;
     hist = history(full);
     renderAll();
+    // opened at a place: a hit from Find, or a feature someone clicked elsewhere
+    const jump = app.seqGoto;
+    if (jump && jump.id === row.id) {
+      app.seqGoto = null;
+      select(jump.start, Math.min(jump.end, full.seq.length), { strand: jump.strand === -1 ? -1 : 1 });
+      scrollTo(jump.start);
+    }
   });
   function apply(next, label) {
     if (!next || next === rec) return;
@@ -538,7 +545,9 @@ export function seqEditView(main, route) {
     fill(sidePane,
       h("div.se-pane-head",
         h("span.label", plural(list.length, "feature")),
-        h("button.btn.mini", { type: "button", disabled: !selLength(), onclick: addFeature }, "Add from the selection")),
+        h("span.se-pane-actions",
+          rec.type !== "protein" ? h("button.btn.mini", { type: "button", onclick: annotateDialog }, "Annotate") : null,
+          h("button.btn.mini", { type: "button", disabled: !selLength(), onclick: addFeature }, "Add from the selection"))),
       list.length ? h("div.se-feat-list", list.map((f) => h("div.se-feat-row" + (sel.start === f.start && sel.end === f.end ? ".on" : ""), {
         onclick: () => selectFeature(f),
         oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, featureMenu(f)); } },
@@ -548,10 +557,138 @@ export function seqEditView(main, route) {
       h("button.icon-btn.mini", { type: "button", "aria-label": `Edit ${f.name}`, onclick: (e) => { e.stopPropagation(); editFeature(f); } }, icon("gear")))))
         : h("p.muted", "No features yet. Select part of the sequence and add one, or import a GenBank file that has them."));
   }
+  /**
+   * Site-directed mutagenesis of one residue of a CDS.
+   *
+   * The protein is shown as it is now; pick a residue and what it should become, and the
+   * sequence, the new codon and the pair of primers that make the change all follow. The
+   * sequence is not touched until the change is applied.
+   */
+  async function mutateDialog(f) {
+    const m = await import("../lib/mutagenesis.js");
+    const cds = { start: f.start, end: f.end, strand: f.strand === -1 ? -1 : 1 };
+    let codons = [];
+    try { codons = m.codonsOf(rec, cds); } catch { codons = []; }
+    const residues = codons.filter((c) => c.aa !== "*");
+    if (residues.length < 2) return toast(`${f.name} is too short to mutate.`);
+    const usage = usageTable();
+    let index = 0;
+    let want = "";
+    const picker = h("select", { onchange: (e) => { index = Number(e.target.value); want = ""; draw(); } },
+      residues.map((c) => h("option", { value: String(c.index) }, `${c.aa}${c.index + 1}  (${c.codon})`)));
+    const toAa = h("select", { onchange: (e) => { want = e.target.value; draw(); } });
+    const result = h("div.se-mut-out");
+    let change = null;
+
+    function draw() {
+      const here = residues.find((c) => c.index === index);
+      fill(toAa, [h("option", { value: "", selected: !want }, "choose…"),
+        ...m.AMINO_ACIDS.filter((a) => a !== here.aa).map((a) => h("option", { value: a, selected: a === want },
+          a === "*" ? "stop" : `${a} — ${AA_NAME[a] || a}`))]);
+      if (!want) { change = null; return fill(result, h("p.muted.se-note", "Choose what it should become.")); }
+      try {
+        change = m.substitute(rec, cds, index, want, { usage });
+        const primers = m.mutagenesisPrimers(change);
+        change.primers = primers;
+        fill(result,
+          h("p.se-mut-head", `${m.describe(change)} · ${change.was} → ${change.codon}`,
+            h("small", ` · ${plural(change.changed.length, "base")} changed at ${fmtPos(change.start + 1)}`)),
+          h("div.se-mut-primers",
+            h("div.se-mut-primer", h("span.label", "Forward"), h("code", primers.forward)),
+            h("div.se-mut-primer", h("span.label", "Reverse"), h("code", primers.reverse)),
+            h("p.muted.se-note", `${primers.length} bases · ${primers.gc.toFixed(0)}% GC · Tm ${primers.tm.toFixed(1)} °C `
+              + "(the QuikChange formula, not a nearest-neighbour one)")),
+          primers.warnings.length ? h("div.se-mut-warn", primers.warnings.map((w) => h("p.se-note", w))) : null);
+      } catch (err) {
+        change = null;
+        fill(result, h("p.clone-problem", String(err.message || err)));
+      }
+    }
+    draw();
+
+    dialog({ title: `Change a residue of ${f.name}`, wide: true, cls: "se-mut-dialog", body: h("div.se-mut",
+      h("p.muted.se-note", `${plural(residues.length, "residue")}, read ${cds.strand === -1 ? "on the reverse strand" : "forwards"}`
+        + `${rec.circular && f.start >= f.end ? ", across the origin" : ""}.`),
+      h("div.se-mut-pick", h("label.field", h("span.label", "Residue"), picker),
+        h("label.field", h("span.label", "Becomes"), toAa)),
+      result), buttons: [
+      { label: "Cancel" },
+      { label: "Save the primers", run: async () => {
+        if (!change) return toast("Choose what the residue should become first.");
+        const stem = await ask({ title: "Save the primers", label: "Name them after",
+          value: library.nextName(`${rec.name} ${m.describe(change)}`), action: "Save" });
+        if (!stem) return false;
+        for (const [tag, text] of [["F", change.primers.forward], ["R", change.primers.reverse]]) {
+          await library.addSequence({ name: `${stem} ${tag}`, type: "dna", seq: text, circular: false, features: [] },
+            { folder: row.folder, origin: `mutagenesis primer for ${rec.name} ${m.describe(change)}` });
+        }
+        toast(`Saved ${stem} F and ${stem} R`);
+        return false;
+      } },
+      { label: "Make the change", primary: true, run: () => {
+        if (!change) return toast("Choose what the residue should become first.");
+        apply({ ...rec, seq: change.seq }, m.describe(change));
+        select(change.start, change.start + 3);
+        toast(`${m.describe(change)} made. The primers are in the dialog's Save button if you still want them.`);
+      } }] });
+  }
+
+  /** The codon usage table the codon tools are set to, for picking a codon. */
+  function usageTable() {
+    const id = pref.get("seq.codonTable", "ecoli");
+    const t = CODON_TABLES[id] || Object.values(CODON_TABLES)[0];
+    return t ? adaptiveness(t) : null;
+  }
+
+  /**
+   * Annotate the sequence: fixed elements, tags in the translation, and features of the
+   * other sequences in the library. Nothing is written until it is accepted, and every
+   * row says where its name came from, because a name without a provenance is a guess.
+   */
+  async function annotateDialog() {
+    const note = toast("Looking…", null, 120000);
+    let found = [];
+    try {
+      const { annotate } = await import("../lib/annotate.js");
+      const others = [];
+      for (const other of library.sequences) {
+        if (other.id === row.id || other.type === "protein" || !(other.features || []).length) continue;
+        others.push(await library.fullSequence(other));
+      }
+      found = annotate(rec, { library: others });
+      // one that is already on the map is not news
+      found = found.filter((f) => !(rec.features || []).some((x) => Math.min(x.end, f.end) - Math.max(x.start, f.start) > 0.8 * Math.min(x.end - x.start, f.length)));
+    } finally { note.remove(); }
+    if (!found.length) return toast("Nothing recognised that is not on the map already.");
+    const picked = new Set(found);
+    const body = h("div.se-annot",
+      h("p.muted.se-note", `${plural(found.length, "feature")} recognised. Each one says where its name came from; `
+        + "a name taken from another sequence in the library is only as good as that sequence's own annotation."),
+      h("div.se-annot-list", found.map((f) => h("label.se-annot-row",
+        h("input", { type: "checkbox", checked: true, onchange: (e) => { e.target.checked ? picked.add(f) : picked.delete(f); } }),
+        h("span.se-swatch", { style: `background:${f.colour || colorOfFeature(f)}` }),
+        h("div.se-feat-text",
+          h("div.se-feat-name", f.name, f.strand === -1 ? h("small", " ←") : h("small", " →")),
+          h("div.se-feat-meta", `${f.type} · ${fmtPos(f.start + 1)}–${fmtPos(Math.min(f.end, rec.seq.length))} · ${bp(f.length)} · `
+            + `${f.from}${f.identity < 1 ? ` · ${(f.identity * 100).toFixed(1)}% identical` : ""}`)),
+        f.note ? h("div.se-annot-note", f.note) : null))));
+    dialog({ title: "Annotate", wide: true, body, buttons: [
+      { label: "Cancel" },
+      { label: "Add them", primary: true, run: () => {
+        const add = [...picked].map((f) => ({ name: f.name, type: f.type, start: f.start % rec.seq.length,
+          end: f.end > rec.seq.length ? f.end - rec.seq.length : f.end, strand: f.strand,
+          color: f.colour || undefined, q: { note: `${f.note ? f.note + "; " : ""}found from ${f.from}` } }));
+        if (!add.length) return toast("Nothing was ticked.");
+        apply({ ...rec, features: [...(rec.features || []), ...add] }, `annotating (${plural(add.length, "feature")})`);
+        toast(`${plural(add.length, "feature")} added.`);
+      } }] });
+  }
+
   const featureMenu = (f) => [
     { label: "Select it", run: () => selectFeature(f) },
     { label: "Edit…", run: () => editFeature(f) },
     { label: "Save it to the library…", run: () => { select(f.start, f.end, { strand: f.strand === -1 ? -1 : 1 }); saveSelection(f.name); } },
+    f.type === "CDS" && rec.type !== "protein" && { label: "Change a residue…", run: () => mutateDialog(f) },
     f.type === "CDS" && { label: "Copy the protein", run: () => {
       const n = featureLength(f, rec.seq.length);
       const s = sliceLen(rec, f.start, n).seq;
@@ -1089,6 +1226,9 @@ export function seqEditView(main, route) {
         "-",
         { label: "Use in cloning", run: () => { app.cloningPick = [row.id]; app.go("#/cloning"); } },
         { label: "Align with another sequence", run: () => { app.alignPick = [row.id]; app.go("#/align"); } },
+        { label: selLength() ? "Find the selection elsewhere" : "Find this sequence elsewhere",
+          run: () => { app.findQuery = { text: selLength() ? selectedSeq() : rec.seq, name: selLength() ? `${rec.name} ${sel.start + 1}–${sel.end}` : rec.name };
+            app.findRunNow = true; app.go("#/find"); } },
         { label: "Save the selection as a primer…", disabled: !selLength() || selLength() > 120, run: () => saveSelection(`${rec.name} primer`) },
       ]) }, "Edit"),
       h("button.btn", { type: "button", onclick: (e) => menu(e.currentTarget, [
@@ -1108,7 +1248,7 @@ export function seqEditView(main, route) {
     const n = selLength();
     const a = Math.min(sel.start, sel.end);
     const text = n
-      ? `${fmtPos(a + 1)}–${fmtPos(a + n)} · ${rec.type === "protein" ? `${fmtPos(n)} residues` : `${bp(n)}${n >= 3 ? ` · ${Math.floor(n / 3)} codons` : ""}`}${rec.type !== "protein" ? ` · GC ${(composition(selectedSeq()).gc * 100).toFixed(1)}%` : ""}${sel.strand === -1 ? " · reverse strand" : ""}`
+      ? `${fmtPos(a + 1)}–${fmtPos(a + n)} · ${rec.type === "protein" ? `${fmtPos(n)} residues` : `${bp(n)}${n >= 3 ? ` · ${plural(Math.floor(n / 3), "codon")}` : ""}`}${rec.type !== "protein" ? ` · GC ${(composition(selectedSeq()).gc * 100).toFixed(1)}%` : ""}${sel.strand === -1 ? " · reverse strand" : ""}`
       : `Position ${fmtPos(sel.start + 1)} of ${fmtPos(rec.seq.length)}`;
     fill(ruler, h("span", text), n && rec.type !== "protein" ? h("span.mono.se-status-seq", (selectedSeq().length > 48 ? selectedSeq().slice(0, 45) + "…" : selectedSeq())) : null);
   }

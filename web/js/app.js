@@ -22,6 +22,7 @@ import { seqEditView } from "./views/seqedit.js";
 import { cloningView } from "./views/cloning.js";
 import { alignmentView } from "./views/alignment.js";
 import { tracesView } from "./views/traces.js";
+import { findView } from "./views/find.js";
 import * as library from "./core/library.js";
 import { seqFileKind } from "./lib/seqio.js";
 import { pipelineView } from "./views/pipeline.js";
@@ -42,10 +43,10 @@ const TOOL_GROUPS = [
 const toolById = (id) => TOOLS.find((w) => w.id === id);
 const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
   data: ["Databases & storage", "data"], about: ["Licences & references", "info"],
-  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"] };
+  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
   data: dataView, about: aboutView, report: reportView, pipeline: pipelineView,
-  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView };
+  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView };
 const projectNow = project.projects.current();
 
 // --- theme --------------------------------------------------------------------------
@@ -271,6 +272,7 @@ function renderNav() {
       h("button.icon-btn.mini", { type: "button", title: "Import sequences", "aria-label": "Import sequences",
         onclick: (e) => { e.stopPropagation(); importSequences(); } }, icon("plus"))],
     [leaf("#/library", "Library", { ic: icon("library"), current: r.name === "library" }),
+      leaf("#/find", "Find", { ic: icon("search"), current: r.name === "find" }),
       ...library.sequences.slice(0, 40).map((x) => leaf(`#/seq/${x.id}`, x.name, { cls: ".tree-step", title: `${x.name} · ${bp(x.length)}`,
         ic: icon(x.circular ? "plasmid" : x.type === "protein" ? "protein" : "dna"), current: r.name === "seq" && r.id === x.id })),
       library.sequences.length > 40 ? h("p.tree-empty", `and ${library.sequences.length - 40} more in the library`) : null,

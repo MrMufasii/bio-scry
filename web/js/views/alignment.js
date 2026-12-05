@@ -8,7 +8,10 @@ import { h, fill, icon, bp, download, toast, pref, plural } from "../ui/dom.js";
 import { menu, ask, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
-import { align, columns, consensusOf, identityMatrix, alignmentStats, locate } from "../lib/align.js";
+import { align, columns, consensusOf, identityMatrix, alignmentStats, locate,
+  raggedEnds, gappyColumns, trimColumns, emptyRows, coverage } from "../lib/align.js";
+import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
+import { confirm } from "../ui/overlay.js";
 
 const BASE_CLASS = { A: "a", C: "c", G: "g", T: "t", U: "t", "-": "gap" };
 let mafftModule = null;      // null = not asked yet, false = not in this build
@@ -155,6 +158,7 @@ export function alignmentView(main, route) {
   }
 
   // --- the viewer --------------------------------------------------------------------------
+  const statLine = h("span.aln-stat");
   const nameCol = h("div.aln-names");
   const scroll = h("div.aln-scroll");
   const inner = h("div.aln-inner");
@@ -174,13 +178,13 @@ export function alignmentView(main, route) {
     fill(seg, [["diff", "Differences"], ["base", "Bases"], ["plain", "Plain"]].map(([k, label]) =>
       h("button", { type: "button", "aria-pressed": String(colouring === k), onclick: () => { colouring = k; pref.set("align.colour", k); drawRows(); } }, label)));
     if (!viewer.contains(scroll)) {
-      fill(viewer,
-        h("div.aln-bar",
-          h("span.aln-stat", `${plural(rows.length, "sequence")} · ${stats.width.toLocaleString()} columns · ${((100 * stats.identical) / Math.max(1, stats.width)).toFixed(1)}% of columns identical`),
-          h("span.sb-space"), seg),
-        h("div.aln-grid", nameCol, scroll), detail);
+      fill(viewer, h("div.aln-bar", statLine, h("span.sb-space"), seg), h("div.aln-grid", nameCol, scroll), detail);
     }
-    fill(nameCol, [h("div.aln-name.aln-head", ""), ...rows.map((r) => h("div.aln-name", { title: r.name }, r.name)), h("div.aln-name.aln-consensus", "Consensus")]);
+    // the counts change when the alignment is trimmed, so they are written every time
+    fill(statLine, `${plural(rows.length, "sequence")} · ${stats.width.toLocaleString()} columns · `
+      + `${((100 * stats.identical) / Math.max(1, stats.width)).toFixed(1)}% of columns identical`);
+    fill(nameCol, [h("div.aln-name.aln-head", ""), h("div.aln-name.aln-bar-name", "Agreement"),
+      ...rows.map((r) => h("div.aln-name", { title: r.name }, r.name)), h("div.aln-name.aln-consensus", "Consensus")]);
     if (!charW) measure();
     inner.style.width = stats.width * charW + "px";
     drawRows();
@@ -209,9 +213,19 @@ export function alignmentView(main, route) {
     // the ruler every ten columns
     let marks = "";
     for (let c = Math.ceil(from / 10) * 10; c < to; c += 10) marks += `<span style="left:${(c - from) * charW}px">${(c + 1).toLocaleString()}</span>`;
+    // the conservation bar: how much of each column agrees, drawn above the rows
+    let bars = "";
+    for (let c = from; c < to; c++) {
+      const col = stats.cols[c];
+      if (!col || !col.total) continue;
+      const height = Math.round(2 + 16 * col.support);
+      bars += `<i style="left:${(c - from) * charW}px;width:${Math.max(1, charW - 0.5)}px;height:${height}px"`
+        + (col.identical ? ' class="all"' : "") + "></i>";
+    }
     fill(inner,
       h("div.aln-shift", { style: `transform:translateX(${from * charW}px)` },
         h("div.aln-ticks", { html: marks }),
+        h("div.aln-conservation", { html: bars, title: "How much of each column agrees" }),
         ...rows.map((r) => h("pre.aln-row", { html: html(r.seq) })),
         h("pre.aln-row.aln-cons", { html: html(stats.consensus) })));
   }
@@ -238,10 +252,134 @@ export function alignmentView(main, route) {
         rows.map((r) => `>${r.name}\n${(r.seq.match(/.{1,70}/g) || []).join("\n")}\n`).join("")) }, "Save as FASTA") : null,
       rows.length ? h("button.btn", { type: "button", onclick: () => download(`${(record?.name || "alignment")}-consensus.fasta`.replace(/[^\w.() -]+/g, "_"),
         `>${record?.name || "consensus"}\n${stats.consensus}\n`) }, "Save the consensus") : null,
+      rows.length ? h("button.btn", { type: "button", onclick: (e) => menu(e.currentTarget, trimMenu()) }, "Trim…") : null,
+      rows.length ? h("button.btn", { type: "button", onclick: (e) => menu(e.currentTarget, [
+        { label: "The alignment as an SVG (for a figure)", run: () => saveFigure("svg") },
+        { label: "The alignment as a 300 dpi PNG", run: () => saveFigure("png") },
+      ]) }, "Figure…") : null,
       rows.length && !record ? h("button.btn.primary", { type: "button", onclick: keep }, "Keep it in the library") : null,
       rows.length ? h("button.btn", { type: "button", onclick: () => { rows = []; record = null; stats = null; fill(viewer, ""); render(); } }, "New alignment") : null);
     fill(sub, record ? `${plural(record.rows, "sequence")} · ${record.method || "kept"} · ${new Date(record.created).toLocaleDateString()}`
       : rows.length ? `${plural(rows.length, "sequence")} aligned` : "Align sequences from the library, or a Sanger read against its reference.");
+  }
+
+  // --- trimming ----------------------------------------------------------------------------
+  // Nothing is trimmed quietly: each one says how many columns went and the alignment can
+  // be put back with Undo trimming, which keeps the rows as they came out of the aligner.
+  let untrimmed = null;
+  let untrimmedRecord = null;
+  function trimMenu() {
+    const all = raggedEnds(rows, { fraction: 1 });
+    const half = raggedEnds(rows, { fraction: 0.5 });
+    const gappy = gappyColumns(rows, { maxGaps: 0.5 });
+    const cut = (e) => e.from + (stats.width - e.to);
+    return [
+      { label: `Trim to where every sequence reaches${cut(all) ? ` (${plural(cut(all), "column")})` : ""}`, disabled: !cut(all),
+        run: () => applyTrim(trimColumns(rows, { keep: all }), "the ends only some sequences reached") },
+      { label: `Trim to where half of them reach${cut(half) ? ` (${plural(cut(half), "column")})` : ""}`, disabled: !cut(half),
+        run: () => applyTrim(trimColumns(rows, { keep: half }), "the ends fewer than half reached") },
+      { label: gappy.length ? `Remove columns that are mostly gaps (${plural(gappy.length, "column")})` : "Remove columns that are mostly gaps",
+        disabled: !gappy.length, run: () => applyTrim(trimColumns(rows, { drop: gappy }), "columns that were mostly gaps") },
+      { label: "Keep only some columns…", run: keepRange },
+      "-",
+      { label: "Undo the trimming", disabled: !untrimmed,
+        run: () => { rows = untrimmed; record = untrimmedRecord; untrimmed = null; untrimmedRecord = null; recompute(); render(); } },
+    ];
+  }
+  async function applyTrim(cut, what) {
+    if (!cut.removed) return toast("Nothing to trim.");
+    const gone = emptyRows(cut.rows);
+    if (gone.length && !(await confirm({ title: "Trim the alignment",
+      text: `${plural(cut.removed, "column")} would go, and ${gone.length === 1 ? `${gone[0]} would be left with nothing in it` : `${plural(gone.length, "sequence")} would be left with nothing in them`}. Trim anyway?`,
+      action: "Trim", danger: true }))) return;
+    if (!untrimmed) { untrimmed = rows; untrimmedRecord = record; }
+    rows = cut.rows;
+    record = null;             // a trimmed alignment is not the one that was saved
+    recompute();
+    render();
+    toast(`${plural(cut.removed, "column")} trimmed — ${what}.`);
+  }
+  async function keepRange() {
+    const text = await ask({ title: "Keep only some columns", label: `Columns to keep, of ${stats.width} (for example 120-480)`, value: `1-${stats.width}`, action: "Keep" });
+    if (!text) return;
+    const m = /^\s*(\d+)\s*[-–:]\s*(\d+)\s*$/.exec(text);
+    if (!m) return toast("Write the range as two numbers, like 120-480.");
+    const from = Math.max(0, Number(m[1]) - 1);
+    const to = Math.min(stats.width, Number(m[2]));
+    if (to <= from) return toast("The second number has to be larger than the first.");
+    applyTrim(trimColumns(rows, { keep: { from, to } }), `everything outside ${m[1]}–${m[2]}`);
+  }
+
+  // --- the figure --------------------------------------------------------------------------
+  /**
+   * The alignment as a figure: the agreement across the top, then one band per sequence.
+   * Up to 150 columns it is drawn with letters; beyond that each column is a block, which
+   * is what a figure of a whole gene has to be if it is to fit on a page.
+   */
+  function alignmentSvg({ from = 0, to = stats.width } = {}) {
+    const SVGNS = "http://www.w3.org/2000/svg";
+    const el = (name, attrs = {}, ...kids) => {
+      const node = document.createElementNS(SVGNS, name);
+      for (const [k, v] of Object.entries(attrs)) if (v != null) node.setAttribute(k, v);
+      node.append(...kids.flat().filter(Boolean));
+      return node;
+    };
+    const width = to - from;
+    const letters = width <= 150;
+    const colW = letters ? 9 : Math.max(1, Math.min(4, Math.round(1200 / width) || 1));
+    const rowH = letters ? 15 : 12;
+    const nameW = 128;
+    const barH = 26;
+    const top = 30;
+    const W = nameW + width * colW + 16;
+    const H = top + barH + 8 + rows.length * rowH + 28;
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, xmlns: SVGNS, class: "aln-figure",
+      "aria-label": `An alignment of ${rows.length} sequences over ${width} columns` });
+    svg.append(el("rect", { x: 0, y: 0, width: W, height: H, fill: "#ffffff" }));
+    svg.append(el("text", { x: 8, y: 18, "font-size": 12, fill: "#333", "font-family": "sans-serif" },
+      `${rows.length} sequences · columns ${from + 1}–${to}${width < stats.width ? ` of ${stats.width}` : ""}`));
+    // agreement
+    for (let c = from; c < to; c++) {
+      const col = stats.cols[c];
+      if (!col?.total) continue;
+      const hgt = 2 + (barH - 4) * col.support;
+      svg.append(el("rect", { x: nameW + (c - from) * colW, y: top + barH - hgt, width: Math.max(0.6, colW - 0.4),
+        height: hgt, fill: col.identical ? "#2d6a4f" : "#95b8a6" }));
+    }
+    svg.append(el("text", { x: nameW - 6, y: top + barH, "text-anchor": "end", "font-size": 10, fill: "#666",
+      "font-family": "sans-serif" }, "agreement"));
+    // the rows
+    rows.forEach((r, i) => {
+      const y = top + barH + 8 + i * rowH;
+      svg.append(el("text", { x: nameW - 6, y: y + rowH - 4, "text-anchor": "end", "font-size": 10, fill: "#222",
+        "font-family": "sans-serif" }, r.name.length > 20 ? r.name.slice(0, 19) + "…" : r.name));
+      for (let c = from; c < to; c++) {
+        const ch = (r.seq[c] || "-").toUpperCase();
+        const x = nameW + (c - from) * colW;
+        const same = ch !== "-" && ch === stats.consensus[c]?.toUpperCase();
+        if (ch === "-") continue;
+        svg.append(el("rect", { x, y: y + 1, width: Math.max(0.6, colW - 0.4), height: rowH - 3,
+          fill: same ? "#dfe7ef" : "#e07a5f", "fill-opacity": same ? 0.9 : 0.85 }));
+        if (letters) svg.append(el("text", { x: x + colW / 2, y: y + rowH - 4, "text-anchor": "middle",
+          "font-size": 9.5, "font-family": "monospace", fill: same ? "#334" : "#2b1a14" }, ch));
+      }
+    });
+    // a ruler
+    const stepBy = letters ? 10 : Math.max(10, Math.round(width / 10 / 50) * 50 || 50);
+    for (let c = Math.ceil((from + 1) / stepBy) * stepBy; c <= to; c += stepBy) {
+      const x = nameW + (c - 1 - from) * colW;
+      svg.append(el("line", { x1: x, y1: H - 24, x2: x, y2: H - 19, stroke: "#999", "stroke-width": 1 }));
+      svg.append(el("text", { x, y: H - 8, "text-anchor": "middle", "font-size": 9, fill: "#666",
+        "font-family": "sans-serif" }, String(c)));
+    }
+    return svg;
+  }
+  async function saveFigure(kind) {
+    const base = (record?.name || "alignment").replace(/[^\w.() -]+/g, "_");
+    const svg = inLightTheme(() => alignmentSvg());
+    if (kind === "svg") return download(`${base}.svg`, inLightTheme(() => svgToString(svg)));
+    try { download(`${base}.png`, await svgToPng(svg, { scale: 3 })); }
+    catch (e) { toast(String(e.message || e)); }
   }
 
   async function keep() {

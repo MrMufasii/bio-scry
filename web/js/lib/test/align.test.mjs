@@ -1,7 +1,8 @@
 // node --test web/js/lib/test/align.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { align, alignmentStats, columns, consensusOf, identityMatrix, locate, DNA_SCORES } from "../align.js";
+import { align, alignmentStats, columns, consensusOf, identityMatrix, locate, DNA_SCORES,
+  coverage, raggedEnds, gappyColumns, trimColumns, emptyRows } from "../align.js";
 import { dna, mutate } from "./helpers.mjs";
 import { revcomp } from "../../browser/seqtools.js";
 
@@ -145,4 +146,51 @@ test("alignment columns, consensus and identity matrix", () => {
   assert.equal(m[0][1], 100);
   assert.equal(Math.round(m[0][2]), 88);
   assert.deepEqual(alignmentStats("AC-GT", "ACGGT"), { matches: 4, mismatches: 0, gaps: 1, identity: 1, columns: 5 });
+});
+
+test("the ragged ends of an alignment are found", () => {
+  const rows = [
+    { name: "a", seq: "--ACGTACGT--" },
+    { name: "b", seq: "---CGTACG---" },
+    { name: "c", seq: "ACGACGTACGTA" },
+  ];
+  const { from, to } = raggedEnds(rows);
+  assert.equal(from, 2);     // two rows of three reach column 2
+  assert.equal(to, 10);
+  assert.deepEqual([...coverage(rows)], [1, 1, 2, 3, 3, 3, 3, 3, 3, 2, 1, 1]);
+});
+
+test("columns that are mostly gap are listed", () => {
+  const rows = [
+    { name: "a", seq: "ACGTTTACGT" },
+    { name: "b", seq: "AC---TACGT" },
+    { name: "c", seq: "AC---TACGT" },
+    { name: "d", seq: "AC---TACGT" },
+  ];
+  assert.deepEqual(gappyColumns(rows, { maxGaps: 0.5 }), [2, 3, 4]);
+  assert.deepEqual(gappyColumns(rows, { maxGaps: 0.9 }), []);
+});
+
+test("trimming takes columns out and leaves the rows the same length", () => {
+  const rows = [
+    { name: "a", seq: "AAGGTTCC" },
+    { name: "b", seq: "AA--TTCC" },
+  ];
+  const cut = trimColumns(rows, { drop: [2, 3] });
+  assert.equal(cut.removed, 2);
+  assert.equal(cut.width, 6);
+  assert.deepEqual(cut.rows.map((r) => r.seq), ["AATTCC", "AATTCC"]);
+  const window = trimColumns(rows, { keep: { from: 4, to: 8 } });
+  assert.deepEqual(window.rows.map((r) => r.seq), ["TTCC", "TTCC"]);
+  assert.equal(window.removed, 4);
+  // both at once
+  const both = trimColumns(rows, { keep: { from: 0, to: 6 }, drop: [0, 1] });
+  assert.deepEqual(both.rows.map((r) => r.seq), ["GGTT", "--TT"]);
+});
+
+test("a row left with nothing in it is named", () => {
+  const rows = [{ name: "a", seq: "AC--" }, { name: "b", seq: "--GT" }];
+  const cut = trimColumns(rows, { keep: { from: 0, to: 2 } });
+  assert.deepEqual(emptyRows(cut.rows), ["b"]);
+  assert.deepEqual(emptyRows(rows), []);
 });
