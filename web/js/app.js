@@ -5,7 +5,7 @@ import { WORKFLOWS } from "./workflows/index.js";
 import { genomeBrowser } from "./browser/genome-browser.js";
 import * as datastore from "./engine/datastore.js";
 import { caps, missing, hooks, createStep, currentStep, queued, cancelQueued, moveUp, jobs, onLog, clearHistory,
-  onChange as onStepChange, showResults, defaultThreads } from "./core/runner.js";
+  onChange as onStepChange, showResults, defaultThreads, fileSize } from "./core/runner.js";
 import * as project from "./core/project.js";
 import * as toolruns from "./core/toolruns.js";
 import { $, h, fill, icon, MARK, clock, plural, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
@@ -18,6 +18,7 @@ import { compareView } from "./views/compare.js";
 import { toolView, browserView, dataView, aboutView, browserHost } from "./views/pages.js";
 import { reportView } from "./views/report.js";
 import { pipelineView } from "./views/pipeline.js";
+import * as archive from "./core/archive.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 const TOOL_GROUPS = [
@@ -465,6 +466,8 @@ const VIEW_RE = /\.(bam|bai|csi|vcf|gff3?|gbk|gbff|gb|bed|wig|bedgraph|bdg)(\.gz
 // --- adding files -----------------------------------------------------------------------
 async function addFiles(files, into = null) {
   if (!files.length) return;
+  const saved = files.find((f) => /\.bioscry$/i.test(f.name));
+  if (saved) return importProjectFile(saved);
   // alignments, variants and annotation are for the genome browser, not a sample
   const view = files.filter((f) => VIEW_RE.test(f.name));
   if (view.length) {
@@ -587,11 +590,48 @@ async function newProject() {
   const name = await ask({ title: "New project", label: "Name", value: "", action: "Create" });
   if (name) openProject(project.projects.create(name).id);
 }
+/** Save a project (the open one by default) as one .bioscry file. */
+async function saveProjectFile(p = projectNow) {
+  if (p.id === projectNow.id && busyNote()) return;
+  const note = toast(`Preparing ${p.name}…`, null, 600000);
+  try {
+    const { blob, samples, withoutReads } = await archive.exportProject(p);
+    note.remove();
+    if (!samples) return toast(`${p.name} has no samples to save.`);
+    download(p.name.replace(/[^\w.-]+/g, "_") + ".bioscry", blob);
+    toast(`Saved ${plural(samples, "sample")} (${fileSize(blob.size)})` + (withoutReads ? ". The read files were left out to stay under 4 GB: results are kept, reads can be added again." : "."));
+  } catch (err) {
+    note.remove();
+    toast(String(err.message || err));
+  }
+}
+/** Read a .bioscry file into a new project, then offer to open it. */
+async function importProjectFile(file) {
+  let info;
+  try { info = await archive.inspect(file); } catch (err) { return toast(String(err.message || err)); }
+  const when = info.exported ? new Date(info.exported).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+  if (!(await confirm({ title: `Import ${info.name}?`, action: "Import",
+    text: `${plural(info.samples, "sample")}, ${fileSize(info.bytes)}${when ? `, saved on ${when}` : ""}. It becomes a new project in this browser; the projects you have are not changed.` +
+      (info.omitted ? " The read files were not saved with it: results are there, reads can be added again." : "") }))) return;
+  const note = toast(`Importing ${info.name}…`, null, 600000);
+  try {
+    const p = await archive.importProject(file);
+    note.remove();
+    toast(`Imported ${p.name}`, { label: "Open it", run: () => openProject(p.id) }, 20000);
+  } catch (err) {
+    note.remove();
+    toast("The project could not be imported: " + String(err.message || err));
+  }
+}
+function chooseProjectFile() {
+  const input = h("input", { type: "file", accept: ".bioscry,.zip", onchange: () => { if (input.files[0]) importProjectFile(input.files[0]); } });
+  input.click();
+}
 function manageProjects() {
   const list = h("div.proj-list");
   const d = dialog({ title: "Projects", body: [
     h("p.dialog-lede", "A project keeps its own samples and results in this browser. Nothing leaves this computer."), list],
-  buttons: [{ label: "New project…", run: () => { newProject(); } }, { label: "Done", primary: true }] });
+  buttons: [{ label: "New project…", run: () => { newProject(); } }, { label: "Open a project file…", run: () => { chooseProjectFile(); } }, { label: "Done", primary: true }] });
   function render() {
     fill(list, project.projects.list().map((p) => h("div.proj", { class: p.id === projectNow.id ? "current" : "" },
       h("span.proj-name", p.name, p.id === projectNow.id ? h("small", " open now") : null),
@@ -603,6 +643,8 @@ function manageProjects() {
         if (p.id === projectNow.id) { projectNow.name = name; renderChrome(); }
         render();
       } }, "Rename"),
+      h("button.btn.quiet", { type: "button", title: "One .bioscry file with the samples, their results and settings: a backup, or to open on another computer",
+        onclick: () => saveProjectFile(p) }, "Save to file"),
       h("button.btn.quiet.danger", { type: "button", onclick: async () => {
         if (p.id === projectNow.id && busyNote()) return;
         if (!(await confirm({ title: `Delete ${p.name}?`, text: "Its samples and results are removed from this browser. This cannot be undone.", action: "Delete", danger: true }))) return;
@@ -669,6 +711,8 @@ const MENUS = {
     { label: "New project…", run: newProject },
     ...project.projects.list().filter((p) => p.id !== projectNow.id).slice(0, 8).map((p) => ({ label: `Open ${p.name}`, run: () => openProject(p.id) })),
     { label: "Projects…", run: manageProjects },
+    { label: "Save the project to a file…", disabled: !project.samples.length, run: () => saveProjectFile() },
+    { label: "Open a project file…", run: chooseProjectFile },
     "-",
     { label: currentSample() ? `Report for ${currentSample().name}` : selection().length > 1 ? `Report for ${selection().length} samples` : "Project report", disabled: !project.samples.length, run: () => openReport(targets()) },
     { label: "Export results (.zip)…", disabled: !project.samples.length, run: () => exportResults(targets(), currentSample()?.name) },

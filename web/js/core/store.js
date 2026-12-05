@@ -82,6 +82,48 @@ export async function getBlob(key) {
 export const dropBlobs = (prefix) => tx(["blobs"], "readwrite", (t) => {
   t.objectStore("blobs").delete(IDBKeyRange.bound(prefix, prefix + "￿"));
 });
+// --- a whole project, for saving to a file and reading one back (core/archive.js) ---------
+function openProjectDb(id) {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(dbName(id), 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("samples", { keyPath: "id" });
+      r.result.createObjectStore("blobs");
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+/** Everything stored for a project: its records, and each stored file's key and size. */
+export async function dumpProject(id) {
+  const d = await openProjectDb(id);
+  try {
+    const records = await req(d.transaction("samples").objectStore("samples").getAll());
+    const keys = await req(d.transaction("blobs").objectStore("blobs").getAllKeys());
+    const blobs = [];
+    for (const key of keys) {
+      const blob = await req(d.transaction("blobs").objectStore("blobs").get(key));
+      if (blob) blobs.push({ key, blob });
+    }
+    return { records, blobs, settings: ls.get("bioscry.settings." + id, {}) };
+  } finally { d.close(); }
+}
+/** Fill a (new) project's storage from records and [{ key, blob }]. */
+export async function loadProject(id, { records, blobs, settings }) {
+  const d = await openProjectDb(id);
+  try {
+    const put = (name, fn) => new Promise((resolve, reject) => {
+      const t = d.transaction([name], "readwrite");
+      t.oncomplete = () => resolve();
+      t.onerror = t.onabort = () => reject(t.error);
+      fn(t.objectStore(name));
+    });
+    await put("samples", (os) => { for (const r of records) os.put(r); });
+    for (const { key, blob } of blobs) await put("blobs", (os) => os.put(blob, key));
+    if (settings) ls.set("bioscry.settings." + id, settings);
+  } finally { d.close(); }
+}
+
 export const dropSample = (id) => tx(["samples", "blobs"], "readwrite", (t) => {
   t.objectStore("samples").delete(id);
   t.objectStore("blobs").delete(IDBKeyRange.bound(id + ":", id + ":￿"));

@@ -428,6 +428,19 @@ The window works like a desktop application:
   self-contained HTML page: key figures, read, assembly, quality, annotation, resistance
   and plasmid results with charts, then the methods, program versions, reference data and
   references; it saves as HTML or prints to PDF on A4.
+  The report also gives each input file's SHA-256 (worked out when the file is added),
+  the record of every run of a step with its settings, the variants called from a
+  sample's reads and, for a project, the core-genome tree with SNP distances.
+- Pipeline (Analyses) is a board of samples against steps: state and time per cell,
+  "Run N" in a column head runs that step for every sample ready for it. A sample's
+  overview draws its pipeline as linked steps and lists its runs.
+- Result pages carry charts drawn from the result files (`web/js/ui/charts.js`):
+  cumulative length and depth by contig length, completeness and contamination against
+  the usual limits, protein lengths, resistance by drug class, plasmids by size,
+  variants along the reference.
+- File > Save the project to a file writes one `.bioscry` file (an uncompressed .zip:
+  `project.json` and every stored file); Open a project file, or dropping one on the
+  window, makes a new project from it. Reads are left out if the file would pass 4 GB.
 - **Pipeline settings** (Run menu): which steps "Run pipeline" includes, per project.
   **Preferences**: appearance, processor threads, a notification when runs finish.
 
