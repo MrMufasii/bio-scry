@@ -1,6 +1,7 @@
 // Core-genome SNP phylogeny: Snippy for each sample against one reference,
 // snippy-core for the core alignment, snp-dists for pairwise SNP distances and
-// FastTree for a maximum-likelihood tree. Everything runs in this browser.
+// FastTree or IQ-TREE 2 for a maximum-likelihood tree. Everything runs in this
+// browser.
 import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
 import { tools as snippyTools } from "./snippy.js";
 import { parseNewick, midpointRoot, ladderize, drawTree } from "../lib/tree.js";
@@ -41,12 +42,65 @@ const tools = {
   "snp-sites": "vendor/phylo/snp-sites",
   "snp-dists": "vendor/phylo/snp-dists",
   FastTree: "vendor/phylo/FastTree",
+  iqtree2: "vendor/phylo/iqtree2",
   // snippy-core checks these exist; they are used only by --mask auto
   minimap2: { runner: "perl", path: "/opt/snippy/helpers/unavailable" },
   bedtools: { runner: "perl", path: "/opt/snippy/helpers/unavailable" },
 };
 
 const decoder = new TextDecoder();
+const text = (v) => (typeof v === "string" ? v : decoder.decode(v || new Uint8Array()));
+
+/** Sequences and distinct columns (site patterns) of a FASTA alignment. */
+export function alignmentShape(fasta) {
+  const seqs = fasta.split(">").slice(1).map((r) => r.slice(r.indexOf("\n") + 1).replace(/\s+/g, ""));
+  const sites = seqs[0]?.length || 0;
+  const patterns = new Set();
+  for (let i = 0; i < sites; i++) {
+    let col = "";
+    for (const q of seqs) col += q[i];
+    patterns.add(col);
+  }
+  return { sequences: seqs.length, sites, patterns: patterns.size };
+}
+
+/**
+ * IQ-TREE's arguments for the core SNP alignment (seed fixed, so a run can be
+ * repeated). `constSites` is snp-sites -C's "A,C,G,T" counts of the constant
+ * sites of the whole-genome alignment, or null.
+ * - SNP-only alignment: the constant sites are given back with -fconst (branch
+ *   lengths then are per genome site); without the counts, or when asked,
+ *   the +ASC ascertainment correction; or nothing.
+ * - Threads: IQ-TREE shares site patterns among its threads; below about 100
+ *   patterns a thread they cost time (it warns so itself). One thread also gives
+ *   the same numbers on every run.
+ * - Ultrafast bootstrap needs four sequences.
+ */
+export function iqtreeArgs(values, shape, constSites) {
+  const notes = [];
+  let model = values["iq-model"] === "MFP" ? "MFP" : "GTR+G";
+  let asc = values["iq-asc"] || "fconst";
+  if (asc === "fconst" && !constSites) {
+    asc = "asc";
+    notes.push("No constant-site counts: using the +ASC correction instead of -fconst.");
+  }
+  if (asc === "asc") model += "+ASC";
+  const dev = Number(new URLSearchParams(globalThis.location?.search || "").get("iqthreads"));
+  const threads = dev > 0 ? dev // (test runs)
+    : Math.max(1, Math.min(values.threads || 1, Math.floor(shape.patterns / 100)));
+  const args = ["-s", "/work/core.aln", "--prefix", "/work/iqtree", "-m", model, "-seed", "1", "-T", String(threads)];
+  if (asc === "fconst") args.push("-fconst", constSites);
+  if (values["iq-boot"]) {
+    if (shape.sequences >= 4) args.push("-B", "1000");
+    else notes.push("Ultrafast bootstrap needs four or more sequences: left out.");
+  }
+  return { args, notes };
+}
+
+function showTreeOptions(root) {
+  const box = $("#iq-options", root);
+  if (box) box.hidden = $("#tree-method", root).value !== "iqtree";
+}
 
 /** How many samples to map at once, each with `threads` threads: as many as
  * there are tool hosts (half the cores, at most 8). Much of a Snippy run is
@@ -61,7 +115,7 @@ export function sampleParallelism(threads) {
 export const phylo = {
   id: "phylo",
   name: "Core-genome tree",
-  sub: "Snippy · snp-dists · FastTree",
+  sub: "Snippy · snp-dists · FastTree or IQ-TREE 2",
   template: "tpl-phylo",
   busyLabel: "Building the tree…",
   againLabel: "Build the tree again",
@@ -72,7 +126,7 @@ export const phylo = {
     { id: "samples", label: "map each sample" },
     { id: "core", label: "core alignment" },
     { id: "dists", label: "SNP distances" },
-    { id: "tree", label: "tree (FastTree)" },
+    { id: "tree", label: "tree" },
   ],
   stageFromLine(line) {
     const m = /^>>> stage (\S+)/.exec(line);
@@ -80,6 +134,9 @@ export const phylo = {
   },
   outputs: [
     { name: "core.nwk", label: "Tree (Newick)", primary: true },
+    { name: "core.contree", label: "Bootstrap consensus tree (Newick)" },
+    { name: "core.iqtree", label: "IQ-TREE report" },
+    { name: "core.iqtree.log", label: "IQ-TREE log" },
     { name: "dists.tsv", label: "SNP distance matrix (TSV)" },
     { name: "core.aln", label: "Core SNP alignment (FASTA)" },
     { name: "core.full.aln", label: "Whole-genome alignment (FASTA)" },
@@ -90,8 +147,14 @@ export const phylo = {
     { name: "phylo.log", label: "Full log" },
   ],
 
+  setup(root) {
+    $("#tree-method", root).addEventListener("change", () => showTreeOptions(root));
+    showTreeOptions(root);
+  },
+
   /** The reference picker lists the dropped FASTA files. */
   onFiles(files, root) {
+    showTreeOptions(root); // (settings may have been put back without a change event)
     const pick = $("#ref-pick", root);
     const fastas = files.map((f) => f.name).filter((n) => FASTA_RE.test(n));
     const prev = pick.value;
@@ -194,6 +257,33 @@ export const phylo = {
     outputs["dists.tsv"] = new Blob([dists.stdout]);
 
     say(">>> stage tree");
+    if (values["tree-method"] === "iqtree") {
+      // the constant sites of the whole-genome alignment, for -fconst
+      let constSites = null;
+      if ((values["iq-asc"] || "fconst") === "fconst" && outputs["core.full.aln"]) {
+        const full = new Uint8Array(await outputs["core.full.aln"].arrayBuffer());
+        say("$ snp-sites -C core.full.aln");
+        const cs = await runTool("snp-sites", ["-C", "/work/core.full.aln"], null,
+          { files: [["/work/core.full.aln", full]], dirs: ["/work"] }, [], say, {}, { cwd: "/work" });
+        const counts = text(cs.stdout).trim();
+        if (cs.code === 0 && /^\d+,\d+,\d+,\d+$/.test(counts)) constSites = counts;
+        say(constSites ? `Constant sites (A,C,G,T): ${constSites}` : "snp-sites -C gave no counts.");
+      }
+      const { args, notes } = iqtreeArgs(values, alignmentShape(decoder.decode(aln)), constSites);
+      notes.forEach(say);
+      say("$ iqtree2 " + args.join(" ").replaceAll("/work/", ""));
+      const iq = await runTool("iqtree2", args, null, alnBundle, [], say, {}, { cwd: "/work", liveStdout: true });
+      const made = new Map(iq.changed || []);
+      const take = (file, as) => { const data = made.get("/work/" + file); if (data) outputs[as] = new Blob([data]); };
+      take("iqtree.iqtree", "core.iqtree");
+      take("iqtree.log", "core.iqtree.log");
+      if (iq.code === 0) {
+        take("iqtree.treefile", "core.nwk"); // (with bootstrap: the ML tree, support values as inner labels)
+        take("iqtree.contree", "core.contree");
+      }
+      outputs["phylo.log"] = new Blob([log.join("\n") + "\n"]);
+      return { code: iq.code, outputs };
+    }
     say(`$ FastTree -nt -gtr core.aln`);
     const ft = await runTool("FastTree", ["-nt", "-gtr", "/work/core.aln"], null, alnBundle, [], say,
       { OMP_NUM_THREADS: String(values.threads) }, { cwd: "/work" });
@@ -218,6 +308,21 @@ export const phylo = {
     }
     const tree = ladderize(midpointRoot(parseNewick(await outputs["core.nwk"].text())));
     drawTree(svg, tree, { highlight: "Reference" });
+    showTreeOptions(root);
+    const caption = $("#tree-caption", root);
+    if (caption) {
+      const report = outputs["core.iqtree"] ? await outputs["core.iqtree"].text() : null;
+      if (report) {
+        const model = /^Model of substitution: (\S+)/m.exec(report)?.[1];
+        const boot = /^Type of analysis:.*bootstrap/m.test(report) || !!outputs["core.contree"];
+        const runLog = outputs["core.iqtree.log"] ? await outputs["core.iqtree.log"].text() : "";
+        caption.textContent = `Maximum-likelihood tree of the core SNPs (IQ-TREE 2${model ? ", " + model : ""}), rooted at its midpoint.` +
+          (boot ? " Numbers on branches are ultrafast bootstrap support values (%, of 1000 replicates)." : "") +
+          (/^Command:.* -fconst /m.test(runLog) ? " Branch lengths are substitutions per site of the whole genome (constant sites added)." : "");
+      } else {
+        caption.textContent = "Maximum-likelihood tree of the core SNPs, rooted at its midpoint. Numbers on branches are FastTree's local support values (shown from 0.70).";
+      }
+    }
 
     const rows = (await outputs["dists.tsv"].text()).split("\n").filter(Boolean).map((l) => l.split("\t"));
     const names = rows.shift().slice(1);

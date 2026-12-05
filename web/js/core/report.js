@@ -39,7 +39,7 @@ const PROGRAMS = {
   plasmids: () => [["MOB-suite"], ["Mash"], ["BLAST+"]],
   variants: (v) => (LONG_READS.has(v.readtype) ? [["minimap2 (reference-guided assembly)", "minimap2"], ["BCFtools"], ["SAMtools"]]
     : [["Snippy"], ["BWA"], ["SAMtools"], ["freebayes"], ["BCFtools"]]),
-  phylo: () => [["Snippy"], ["BWA"], ["freebayes"], ["SNP-sites"], ["snp-dists"], ["FastTree"]],
+  phylo: (v) => [["Snippy"], ["BWA"], ["freebayes"], ["SNP-sites"], ["snp-dists"], v["tree-method"] === "iqtree" ? ["IQ-TREE 2"] : ["FastTree"]],
 };
 const LONG_READS = new Set(["ont", "hifi", "clr"]);
 const READ_LABEL = { illumina: "Illumina", ont: "Nanopore", hifi: "PacBio HiFi", clr: "PacBio CLR" };
@@ -395,7 +395,7 @@ function treeBlock(t) {
   return `<section class="compare"><h2>Core-genome tree</h2>
 <p class="cap up">${real.length} samples mapped to ${t.values["ref-pick"] ? `<code>${esc(t.values["ref-pick"])}</code>` : "the reference"}; the tree is built from the positions every sample covers.</p>
 <dl class="stats">${stat("Samples", String(real.length))}${stat("Core SNP sites", nf(t.coreSites))}${pair ? stat("Closest pair", `${nf(min)} SNPs`, esc(pair.join(" and "))) + stat("Most distant", `${nf(max)} SNPs`) : ""}</dl>
-<figure>${treeChart(t)}<figcaption>Maximum-likelihood tree of the core SNP alignment (FastTree, GTR), rooted at its midpoint.</figcaption></figure>
+<figure>${treeChart(t)}<figcaption>Maximum-likelihood tree of the core SNP alignment (${t.values["tree-method"] === "iqtree" ? `IQ-TREE 2, ${esc(t.values["iq-model"] === "MFP" ? "model chosen by ModelFinder" : "GTR+G")}` : "FastTree, GTR"}), rooted at its midpoint.</figcaption></figure>
 ${idx.length <= 24 ? `<h3>SNP distances</h3>${table(["", ...idx.map((i) => "#" + t.names[i])], idx.map((i) => [`<b>${esc(t.names[i])}</b>`, ...idx.map((j) => (i === j ? `<span class="nil">·</span>` : `<span class="heat" style="${heat(t.dist[i][j])}">${nf(t.dist[i][j])}</span>`))]), "wide dist")}
 <p class="cap">Core SNPs between each pair; darker cells are closer.</p>` : ""}
 ${al.length ? `<h3>Alignment to the reference</h3>${table(["Sample", "#Aligned", "#Unaligned", "#Variant sites", "#Low coverage"], al.map((r) => [esc(r.ID), nf(r.ALIGNED), nf(r.UNALIGNED), nf(r.VARIANT), nf(r.LOWCOV)]), "wide")}` : ""}</section>`;

@@ -8,7 +8,7 @@ import { caps, missing, hooks, createStep, currentStep, queued, cancelQueued, mo
   onChange as onStepChange, showResults, defaultThreads, fileSize } from "./core/runner.js";
 import * as project from "./core/project.js";
 import * as toolruns from "./core/toolruns.js";
-import { $, h, fill, icon, MARK, clock, plural, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
+import { $, h, fill, icon, MARK, clock, plural, bp, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
 import { menu, closeMenu, dialog, confirm, ask, palette } from "./ui/overlay.js";
 import { app } from "./ui/ctx.js";
 import { sampleState, sampleDot, sampleMenu, runPipelines, exportResults, stopSample, STATE_LABEL } from "./views/common.js";
@@ -17,6 +17,13 @@ import { sampleView } from "./views/sample.js";
 import { compareView } from "./views/compare.js";
 import { toolView, browserView, dataView, aboutView, browserHost } from "./views/pages.js";
 import { reportView } from "./views/report.js";
+import { libraryView } from "./views/library.js";
+import { seqEditView } from "./views/seqedit.js";
+import { cloningView } from "./views/cloning.js";
+import { alignmentView } from "./views/alignment.js";
+import { tracesView } from "./views/traces.js";
+import * as library from "./core/library.js";
+import { seqFileKind } from "./lib/seqio.js";
 import { pipelineView } from "./views/pipeline.js";
 import * as archive from "./core/archive.js";
 
@@ -25,7 +32,7 @@ const TOOL_GROUPS = [
   ["Reads", ["qc"]],
   ["Assembly", ["flye", "raven", "short-asm", "hybrid", "ref-asm", "polish"]],
   ["Genome", ["quality", "annotate", "amr", "plasmids"]],
-  ["Comparison", ["variants", "phylo"]],
+  ["Comparison", ["variants", "phylo", "pangenome"]],
 ];
 {
   const known = new Set(TOOL_GROUPS.flatMap((g) => g[1]));
@@ -34,9 +41,11 @@ const TOOL_GROUPS = [
 }
 const toolById = (id) => TOOLS.find((w) => w.id === id);
 const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
-  data: ["Databases & storage", "data"], about: ["Licences & references", "info"] };
+  data: ["Databases & storage", "data"], about: ["Licences & references", "info"],
+  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
-  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView };
+  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView,
+  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView };
 const projectNow = project.projects.current();
 
 // --- theme --------------------------------------------------------------------------
@@ -69,10 +78,15 @@ function parseRoute(hash = location.hash) {
   if (p[0] === "s" && project.samples.some((s) => s.id === p[1])) return { name: "sample", id: p[1], key: p[2] || "overview" };
   if (p[0] === "tool" && toolById(p[1])) return { name: "tool", id: p[1] };
   if (p[0] === "report") return { name: "report", id: project.samples.some((s) => s.id === p[1]) ? p[1] : null };
+  if (p[0] === "seq" && library.sequences.some((x) => x.id === p[1])) return { name: "seq", id: p[1] };
+  if (p[0] === "align") return { name: "align", id: library.alignments.some((a) => a.id === p[1]) ? p[1] : null };
+  if (p[0] === "traces" && library.traceSets.some((t) => t.id === p[1])) return { name: "traces", id: p[1] };
   if (PAGES[p[0]]) return { name: p[0] };
   return { name: "samples" };
 }
-const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id : r.name === "report" && r.id ? "report:" + r.id : r.name);
+const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id
+  : r.name === "report" && r.id ? "report:" + r.id : r.name === "seq" ? "seq:" + r.id
+  : r.name === "align" && r.id ? "align:" + r.id : r.name === "traces" ? "trc:" + r.id : r.name);
 
 function go(hash) {
   if (location.hash !== hash) location.hash = hash;
@@ -142,11 +156,16 @@ function tabTitle(t) {
   if (t.name === "sample") return project.samples.find((s) => s.id === t.route.id)?.name || "Sample";
   if (t.name === "tool") return toolById(t.route.id).name;
   if (t.name === "report" && t.route.id) return `${project.samples.find((s) => s.id === t.route.id)?.name || "Sample"}: report`;
+  if (t.name === "seq") return library.sequences.find((x) => x.id === t.route.id)?.name || "Sequence";
+  if (t.name === "align" && t.route.id) return library.alignments.find((a) => a.id === t.route.id)?.name || "Alignment";
+  if (t.name === "traces") return library.traceSets.find((x) => x.id === t.route.id)?.name || "Sanger traces";
   return PAGES[t.name][0];
 }
 function tabIcon(t) {
   if (t.name === "sample") { const s = project.samples.find((x) => x.id === t.route.id); return s ? sampleDot(s) : null; }
   if (t.name === "tool") return toolSteps[t.route.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : icon("tool");
+  if (t.name === "seq") return icon(library.sequences.find((x) => x.id === t.route.id)?.circular ? "plasmid" : "dna");
+  if (t.name === "traces") return icon("trace");
   return icon(t.name === "samples" ? "samples" : PAGES[t.name][1]);
 }
 
@@ -187,11 +206,16 @@ function schedule() {
     dirty = false;
     // a removed sample takes its tab with it
     for (const t of tabs.filter((x) => (x.name === "sample" || (x.name === "report" && x.route.id)) && !project.samples.some((s) => s.id === x.route.id))) closeTab(t);
+    // a sequence, alignment or trace set taken out of the library takes its tab with it
+    for (const t of tabs.filter((x) => (x.name === "seq" && !library.sequences.some((r) => r.id === x.route.id))
+      || (x.name === "align" && x.route.id && !library.alignments.some((r) => r.id === x.route.id))
+      || (x.name === "traces" && !library.traceSets.some((r) => r.id === x.route.id)))) closeTab(t);
     renderChrome();
     active?.view?.update?.();
   }, 80);
 }
 project.subscribe(schedule);
+library.subscribe(schedule);
 onStepChange(schedule);
 
 // --- navigator --------------------------------------------------------------------------
@@ -243,6 +267,16 @@ function renderNav() {
       leaf("#/compare", "Compare samples", { ic: icon("tree"), current: r.name === "compare" }),
       leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" }),
       leaf("#/report", "Project report", { ic: icon("report"), current: r.name === "report" && !r.id })]),
+    section("sequences", "Sequences", [h("span.count", String(library.sequences.length || "")),
+      h("button.icon-btn.mini", { type: "button", title: "Import sequences", "aria-label": "Import sequences",
+        onclick: (e) => { e.stopPropagation(); importSequences(); } }, icon("plus"))],
+    [leaf("#/library", "Library", { ic: icon("library"), current: r.name === "library" }),
+      ...library.sequences.slice(0, 40).map((x) => leaf(`#/seq/${x.id}`, x.name, { cls: ".tree-step", title: `${x.name} · ${bp(x.length)}`,
+        ic: icon(x.circular ? "plasmid" : x.type === "protein" ? "protein" : "dna"), current: r.name === "seq" && r.id === x.id })),
+      library.sequences.length > 40 ? h("p.tree-empty", `and ${library.sequences.length - 40} more in the library`) : null,
+      leaf("#/cloning", "Cloning", { ic: icon("clone"), current: r.name === "cloning" }),
+      leaf("#/align", "Alignment", { ic: icon("align"), current: r.name === "align" && !r.id }),
+      ...library.traceSets.map((x) => leaf(`#/traces/${x.id}`, x.name, { cls: ".tree-step", ic: icon("trace"), current: r.name === "traces" && r.id === x.id }))]),
     section("tools", "Tools", null, TOOL_GROUPS.map(([g, ids]) => {
       const list = ids.map(toolById).filter(Boolean);
       if (!list.length) return null;
@@ -250,7 +284,7 @@ function renderNav() {
         current: r.name === "tool" && r.id === w.id,
         sub: toolSteps[w.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : null }))];
     })),
-    section("library", "Library", null, [
+    section("resources", "Resources", null, [
       leaf("#/data", "Databases & storage", { ic: icon("data"), current: r.name === "data" }),
       leaf("#/about", "Licences & references", { ic: icon("info"), current: r.name === "about" })]));
 }
@@ -468,6 +502,15 @@ async function addFiles(files, into = null) {
   if (!files.length) return;
   const saved = files.find((f) => /\.bioscry$/i.test(f.name));
   if (saved) return importProjectFile(saved);
+  // a GenBank, SnapGene or .ab1 file is a sequence to work on, not reads to assemble
+  // (a .gb next to a BAM or a VCF is annotation for the genome browser, so it stays here)
+  const browserToo = files.some((f) => VIEW_RE.test(f.name) && !/\.(gbk?|gbff)(\.gz)?$/i.test(f.name));
+  const seqs = files.filter((f) => !into && ["genbank", "snapgene", "abif"].includes(seqFileKind(f.name)) && !(browserToo && VIEW_RE.test(f.name)));
+  if (seqs.length) {
+    files = files.filter((f) => !seqs.includes(f));
+    await openLibrary(seqs);
+    if (!files.length) return;
+  }
   // alignments, variants and annotation are for the genome browser, not a sample
   const view = files.filter((f) => VIEW_RE.test(f.name));
   if (view.length) {
@@ -483,6 +526,18 @@ async function addFiles(files, into = null) {
   toast(bits.join(". ") || "Nothing to add");
   if (!into && added.length === 1 && !updated.length && project.samples.length === 1) go(`#/s/${added[0].id}`);
   else if (!into && !view.length && active?.name !== "samples") go("#/");
+}
+/** Hand sequence or trace files to the library page, making it if it is not open yet. */
+async function openLibrary(files) {
+  go("#/library");
+  keepTab(active);
+  if (app.libraryAddFiles) await app.libraryAddFiles(files);
+}
+function importSequences() {
+  const input = h("input", { type: "file", multiple: true, accept: ".gb,.gbk,.gbff,.genbank,.ape,.dna,.ab1,.abi,.fa,.fasta,.fna,.faa,.seq,.txt", hidden: true });
+  input.onchange = () => { const list = Array.from(input.files); input.remove(); if (list.length) openLibrary(list); };
+  document.body.append(input);
+  input.click();
 }
 function chooseFiles(into = null) {
   const input = $("#add-files");
@@ -710,6 +765,7 @@ function setNav(open) {
 const MENUS = {
   File: () => [
     { label: "Add files…", key: "mod+O", run: () => chooseFiles(currentSample()) },
+    { label: "Import sequences…", run: importSequences },
     { label: "Load the example", run: loadExample },
     "-",
     { label: "New project…", run: newProject },
@@ -748,6 +804,10 @@ const MENUS = {
     ];
   },
   Tools: () => [
+    { label: "Sequence library", run: () => go("#/library") },
+    { label: "Cloning", run: () => go("#/cloning") },
+    { label: "Alignment", run: () => go("#/align") },
+    "-",
     { label: "Pipeline", run: () => go("#/pipeline") },
     { label: "Compare samples", run: () => go("#/compare") },
     { label: "Genome browser", run: () => go("#/browser") },
@@ -808,6 +868,10 @@ function openPalette() {
       if (name === "Tools") continue;
       for (const it of make()) if (it && it !== "-" && !it.disabled) items.push({ group: name, label: it.label.replace(/…$/, ""), key: it.key, run: it.run });
     }
+    for (const x of library.sequences) items.push({ group: "Sequences", label: x.name, hint: bp(x.length) + (x.circular ? " · circular" : ""), run: () => go(`#/seq/${x.id}`) });
+    for (const x of library.traceSets) items.push({ group: "Sequences", label: x.name, hint: "Sanger traces", run: () => go(`#/traces/${x.id}`) });
+    items.push({ group: "Go to", label: "Sequence library", run: () => go("#/library") }, { group: "Go to", label: "Cloning", run: () => go("#/cloning") },
+      { group: "Go to", label: "Alignment", run: () => go("#/align") });
     items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
       { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Pipeline board", run: () => go("#/pipeline") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
     for (const w of TOOLS) items.push({ group: "Tools", label: w.name, hint: w.sub, run: () => go(`#/tool/${w.id}`) });
@@ -889,7 +953,7 @@ $("#act-log-save").addEventListener("click", () => {
 
 // --- what the views use ------------------------------------------------------------------------
 Object.assign(app, { go, openReport, reportTools, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
-  openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
+  importSequences, openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
 
 // A tool's page: the samples' files as input.
 hooks.fromSample = (btn, wf, add) => {
@@ -912,7 +976,8 @@ hooks.fromSample = (btn, wf, add) => {
 };
 // A sample's files in a tool on its own page.
 let lastPoint = { x: 200, y: 200 };
-addEventListener("pointerdown", (e) => { lastPoint = { x: e.clientX, y: e.clientY }; }, true);
+addEventListener("pointerdown", (e) => { lastPoint = { x: e.clientX, y: e.clientY }; app.lastPoint = lastPoint; }, true);
+app.lastPoint = lastPoint;
 app.openInTool = (s) => {
   menu(lastPoint, project.toolsFor(s).map(({ id, files }) => ({
     label: toolById(id).name, title: files.map((f) => f.name).join(", "), run: () => globalThis.bioOpenWith(id, files),
@@ -950,7 +1015,7 @@ tabs.push({ id: "samples", name: "samples", route: { name: "samples" }, hash: "#
 const wanted = location.hash;
 show(true);
 refreshStorage();
-project.restore().then(() => {
+Promise.all([project.restore(), library.restore()]).then(() => {
   // the tabs that were open last time (their views are made when first shown)
   const saved = pref.get("tabs." + projectNow.id, null);
   for (const hash of saved?.open || []) {

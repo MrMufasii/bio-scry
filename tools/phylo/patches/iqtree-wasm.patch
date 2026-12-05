@@ -1,0 +1,114 @@
+IQ-TREE 2.4.0 on WebAssembly: there is no cpuid, xgetbv, MXCSR or x86 inline assembly.
+The instruction set is reported as for arm64 (level 6: the 128-bit SSE kernels), and
+the bit scans use compiler builtins. Nothing changes for native builds.
+(The vectorclass files have CRLF line ends; the patch keeps them.)
+diff -ru a/pll/hardware.c b/pll/hardware.c
+--- a/pll/hardware.c	2026-12-05 16:59:31
++++ b/pll/hardware.c	2026-12-05 16:59:31
+@@ -30,7 +30,7 @@
+ 	*ebx = regs[1];
+ 	*ecx = regs[2];
+ 	*edx = regs[3];
+-#elif !defined (__ARM_NEON)
++#elif !defined (__ARM_NEON) && !defined (__EMSCRIPTEN__)
+ 	*eax = op;
+   *ecx = count;
+   asm volatile("cpuid"
+@@ -109,7 +109,7 @@
+ 
+ static void pll_probe_hardware (pllHardwareInfo * hw)
+ {
+-#if defined ( __ARM_NEON )               // SSE4.2 for "sse2neon.h"
++#if defined ( __ARM_NEON ) || defined ( __EMSCRIPTEN__ )   // SSE4.2 for "sse2neon.h"; WebAssembly: the same
+   hw->vendor[12] = 0;
+   hw->has_mmx    = 1;
+   hw->has_sse    = 1;
+diff -ru a/pll/utils.c b/pll/utils.c
+--- a/pll/utils.c	2026-12-05 16:59:31
++++ b/pll/utils.c	2026-12-05 16:59:31
+@@ -3505,7 +3505,7 @@
+   
+ #if ! (defined(__ppc) || defined(__powerpc__) || defined(PPC))
+ #if (defined(__AVX) || defined(__SSE3))
+-#if !defined(__ARM_NEON) // flush zero always on in NEON
++#if !defined(__ARM_NEON) && !defined(__EMSCRIPTEN__) // flush zero always on in NEON; WebAssembly has no MXCSR
+   _mm_setcsr( _mm_getcsr() | _MM_FLUSH_ZERO_ON);
+ #endif
+ #endif
+diff -ru a/vectorclass/instrset_detect.cpp b/vectorclass/instrset_detect.cpp
+--- a/vectorclass/instrset_detect.cpp	2026-12-05 16:59:31
++++ b/vectorclass/instrset_detect.cpp	2026-12-05 16:59:31
+@@ -20,7 +20,9 @@
+ // input:  eax = functionnumber, ecx = 0
+ // output: eax = output[0], ebx = output[1], ecx = output[2], edx = output[3]
+ static inline void cpuid (int output[4], int functionnumber) {	
+-#if defined(__GNUC__) && !defined ( __ARM_NEON ) || defined(__clang__) && !defined ( __ARM_NEON )             // use inline assembly, Gnu/AT&T syntax
++#if defined(__EMSCRIPTEN__)                                // WebAssembly: no cpuid
++   output[0] = output[1] = output[2] = output[3] = 0;
++#elif defined(__GNUC__) && !defined ( __ARM_NEON ) || defined(__clang__) && !defined ( __ARM_NEON )             // use inline assembly, Gnu/AT&T syntax
+ 
+    int a, b, c, d;
+    __asm("cpuid" : "=a"(a),"=b"(b),"=c"(c),"=d"(d) : "a"(functionnumber),"c"(0) : );
+@@ -55,6 +57,10 @@
+ 
+     return _xgetbv(ctr);                                   // intrinsic function for XGETBV
+ 
++#elif defined(__EMSCRIPTEN__)
++
++   return 0;
++
+ #elif defined(__GNUC__) && !defined ( __ARM_NEON )                                   // use inline assembly, Gnu/AT&T syntax
+ 
+    uint32_t a, d;
+@@ -100,8 +106,8 @@
+     if (iset >= 0) {
+         return iset;                                       // called before
+     }
+-#if defined( __ARM_NEON )
+-    iset = 6;                                              // no SSE4.2 for sse2neon.h
++#if defined( __ARM_NEON ) || defined(__EMSCRIPTEN__)
++    iset = 6;                                              // no SSE4.2 for sse2neon.h; WebAssembly: 128-bit SIMD, as arm64
+ #else
+     iset = 0;                                              // default value
+     int abcd[4] = {0,0,0,0};                               // cpuid results
+diff -ru a/vectorclass/vectorf128.h b/vectorclass/vectorf128.h
+--- a/vectorclass/vectorf128.h	2026-12-05 16:59:31
++++ b/vectorclass/vectorf128.h	2026-12-05 16:59:31
+@@ -1201,7 +1201,7 @@
+ //        11: round towards zero (truncate)
+ // 15: Flush to Zero
+ 
+-#if !defined(__ARM_NEON)
++#if !defined(__ARM_NEON) && !defined(__EMSCRIPTEN__)   // WebAssembly has no MXCSR
+ // Function get_control_word:
+ // Read the MXCSR control word
+ static inline uint32_t get_control_word() {
+diff -ru a/vectorclass/vectori128.h b/vectorclass/vectori128.h
+--- a/vectorclass/vectori128.h	2026-12-05 16:59:31
++++ b/vectorclass/vectori128.h	2026-12-05 16:59:31
+@@ -5375,7 +5375,11 @@
+ 
+ 
+ // Define bit-scan-forward function. Gives index to lowest set bit
+-#if defined (__GNUC__) || defined(__clang__)
++#if defined(__EMSCRIPTEN__)   // WebAssembly: no x86 inline assembly
++static inline uint32_t bit_scan_forward (uint32_t a) {
++    return (uint32_t)__builtin_ctz(a);
++}
++#elif defined (__GNUC__) || defined(__clang__)
+ static inline uint32_t bit_scan_forward (uint32_t a) __attribute__ ((pure));
+ static inline uint32_t bit_scan_forward (uint32_t a) {	
+     uint32_t r;
+@@ -5391,7 +5395,11 @@
+ #endif
+ 
+ // Define bit-scan-reverse function. Gives index to highest set bit = floor(log2(a))
+-#if defined (__GNUC__) || defined(__clang__)
++#if defined(__EMSCRIPTEN__)
++static inline uint32_t bit_scan_reverse (uint32_t a) {
++    return 31u - (uint32_t)__builtin_clz(a);
++}
++#elif defined (__GNUC__) || defined(__clang__)
+ static inline uint32_t bit_scan_reverse (uint32_t a) __attribute__ ((pure));
+ static inline uint32_t bit_scan_reverse (uint32_t a) {	
+     uint32_t r;

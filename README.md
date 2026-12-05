@@ -26,7 +26,7 @@ over directly to WebAssembly.
 | **Snippy 4.6.0** (bwa 0.7.18, samtools/bcftools/htslib 1.25, freebayes 1.3.10, vt, seqtk; Perl 5.40.2) | ✅ runs in the web app | ✅ identical to native (all 292 variants) | planned |
 | **Read QC**: fastp 1.4.0, Filtlong 0.3.1 | ✅ runs in the web app | ✅ identical to native (cleaned reads, fastp report) | planned |
 | **Raven 1.8.3** (fast long-read assembly, Racon polishing) | ✅ runs in the web app | ✅ identical FASTA and GFA on real nanopore data | planned |
-| **Core-genome tree**: Snippy + snippy-core, snp-sites 2.5.1, snp-dists 1.2.0, FastTree 2.2.0 | ✅ runs in the web app | ✅ identical alignment, distances and tree | planned |
+| **Core-genome tree**: Snippy + snippy-core, snp-sites 2.5.1, snp-dists 1.2.0, FastTree 2.2.0 or IQ-TREE 2.4.0 (ModelFinder, ultrafast bootstrap) | ✅ runs in the web app | ✅ identical alignment, distances and tree; IQ-TREE: identical tree, report and log with one thread (`tools/phylo/test-node.sh`) | planned |
 | **Unicycler 0.5.1** (hybrid assembly; SPAdes, Racon 1.5.0, BLAST+) | ✅ runs in the web app | ✅ identical to native (`tools/unicycler/test-node.sh`) | planned |
 | **Reference-guided assembly**: minimap2 2.30 or bwa + samtools `consensus`; RagTag 2.1.0 scaffolding | ✅ runs in the web app, as a tool and as a sample's assembly method | ✅ identical to native, both modes (`tools/refasm/test-node.sh`) | planned |
 | **Polishing**: Polypolish 0.7.1, pypolca 0.5.0 | ✅ runs in the web app | compared with native by `tools/polish/test-node.sh` | planned |
@@ -35,7 +35,10 @@ over directly to WebAssembly.
 | **AMR and virulence**: AMRFinderPlus 4.2.7 with StxTyper, ABRicate 1.4.0 (CARD, ResFinder, PlasmidFinder, VFDB, ecoli_vf) | ✅ runs in the web app | compared with native by `tools/amr/test-node.sh` | planned |
 | **Plasmids**: MOB-suite 3.1.9 (mob_recon, mob_typer), Mash 2.3 | ✅ runs in the web app | compared with native by `tools/mobsuite/test-node.sh` | planned |
 | **Genome browser**: the app's own canvas browser (BAM, VCF, GFF3/GenBank, BED, wig read in JavaScript) with Primer3 2.6.1, in-silico PCR, motif and feature search, ORFs, restriction sites (REBASE), GC tracks, BLAST | ✅ in the web app | ✅ Primer3: 71 cases identical to native (`tools/primer3/test-node.sh`) | n/a |
-| Kleborate, dnaapler, IQ-TREE, Gubbins, Panaroo | planned | | |
+| **Multiple sequence alignment**: MAFFT 7.526 (`--auto`, FFT-NS-2, L-INS-i, G-INS-i, E-INS-i; `--adjustdirection`, `--add`, `--addfragments`, `--keeplength`) | ✅ callable on the page (`web/js/lib/mafft.js`, which starts MAFFT's programs as its `mafft` script would), with the Alignment page on top of it | ✅ identical alignments, and the same programs and arguments as the script (`tools/mafft/test-node.sh`, DNA and protein) | planned |
+| **Pan-genome**: Panaroo 1.8.1 (CD-HIT 4.8.1; edlib, intbitset, gffutils, NetworkX, SciPy), from the genomes' GFF3 annotations, without gene alignments | ✅ runs in the web app | ✅ same gene families, presence/absence matrix and counts as native; in the tables some cells list the same genes in another order (`tools/panaroo/test-node.sh`) | planned |
+| **Sequence workbench** (written for this app, no port): sequence library, editor with circular and linear maps, feature editing, restriction sites, cloning (restriction/ligation, Gibson, Golden Gate, PCR), alignment viewer, Sanger `.ab1` traces with Mott trimming and a check against a reference | ✅ in the web app | ✅ unit tests for the file formats, cloning, alignment and ABIF parsing (`node --test web/js/lib/test/*.test.mjs`); ABIF checked against Biopython's 310, 3100 and 3730 files | n/a |
+| Kleborate, dnaapler, Gubbins | planned | | |
 
 **Speed** (E. coli K-12, 8 threads, M-series Mac; browser = a normal Chrome tab, after the
 one-time downloads):
@@ -260,6 +263,71 @@ outputs are compared byte for byte (`tools/{qc,typing,raven,phylo}/test-node.sh`
   - FastTree and snp-dists are built with `-ffp-contract=off`. Native arm64 fused
     multiply-adds, which WebAssembly can't, and that changed branch lengths in the
     last digits.
+- **IQ-TREE 2.4.0** (December 2026; the second tree method of the core-genome tree) on
+  the same six genomes and on IQ-TREE's own example alignment (17 taxa, 1998 sites),
+  seed fixed: GTR+G with `-fconst`, GTR+G+ASC, and ModelFinder with 1000 ultrafast
+  bootstraps. What it took to compute alike on both sides:
+  - Its 128-bit SSE likelihood kernels on both: through sse2neon natively on arm64
+    (upstream's own arm64 build), as WebAssembly SIMD in the browser. No AVX or FMA
+    kernels, `-ffp-contract=off`, and Eigen's plain loops (`EIGEN_DONT_VECTORIZE`;
+    its NEON code calls fused multiply-add itself).
+  - One difference is left, and it is not in IQ-TREE: `exp`, `log` and `pow` of
+    macOS's C library and of musl (WebAssembly's) round some results differently in
+    the last bit. On the six genomes every run is identical all the same; on the
+    example alignment branch lengths differ from the sixth digit (same topology, same
+    model chosen, same log-likelihood to the three decimals printed). The native build
+    linked with musl's functions (`iqtree2-musl-libm`, made by the build script) gives
+    the WebAssembly build's trees, consensus trees, reports and logs byte for byte.
+  - With several threads IQ-TREE's last digits vary from run to run, natively too
+    (site patterns go to whichever thread is free and each thread's sum is added), so
+    the test asks for the same topology and a log-likelihood within 0.01 there. The app
+    gives it one thread per 100 site patterns, which is one thread for a small
+    alignment, and those runs can be repeated exactly.
+  - Emscripten's OpenMP runtime passes at most 32 shared variables to a parallel
+    region and IQ-TREE's kernels have more; `tools/phylo/shim/kmp-invoke-microtask.cpp`
+    replaces that one function.
+
+### Pan-genome: Panaroo (added December 2026)
+
+Panaroo 1.8.1 runs unchanged in Pyodide; CD-HIT 4.8.1 (`cd-hit`, `cd-hit-est`, OpenMP) is
+WebAssembly; edlib and intbitset are compiled for Pyodide with pyodide-build
+(`tools/panaroo/build.sh`). `tools/panaroo/test-node.sh` runs native Panaroo (CPython 3.14,
+the package versions Pyodide ships) and the Pyodide build under Node on the same GFF3 files
+(native Bakta, light database), both with `PYTHONHASHSEED=0` and `--remove-invalid-genes`
+(Bakta annotates pseudogenes and very short ORFs, which Panaroo otherwise refuses):
+
+| Genomes | Mode | Gene families (core / soft core / shell / cloud) | Native | Node | Browser |
+|---|---|---|---|---|---|
+| MG1655 + six genomes simulated from it (`test-data/phylo`) | strict | 4,308 (4,307 / 0 / 1 / 0) | 39 s (4 threads), 26 s (8) | 66 s (4) | 62 s (4), 42–44 s (8) |
+| MG1655 + O157:H7 Sakai | strict | 5,800 (3,760 / 0 / 2,040 / 0) | 72 s (4) | 89 s (4) | 109 s (4) |
+| all eight | sensitive, `-c 0.95` | 5,879 (3,781 / 0 / 523 / 1,575) | 69 s (4) | 123 s (4) | 67 s (8) |
+
+(Times on a machine that was running other builds; browser = headless Chrome driven by
+`tools/panaroo/test-browser.mjs`, including loading Pyodide, about 4 s.)
+
+- `gene_presence_absence.Rtab`, `summary_statistics.txt`, `pan_genome_reference.fa`,
+  `struct_presence_absence.Rtab`, CD-HIT's clusters and the gene counts are identical to
+  native in all three runs. The browser's files are byte for byte those of the Node run.
+- `gene_presence_absence.csv` (and the Roary one) and the two `.gml` graphs have the same
+  content, but where a genome has several genes in one family the IDs inside that cell can
+  come in another order (14, 28 and 62 lines of the CSV in the three runs). Panaroo keeps
+  them in a Python set of strings and writes them in the set's order, which follows the
+  string hash: 64-bit natively, 32-bit in Pyodide. Two native runs that differ only in
+  `PYTHONHASHSEED` differ in the same way (the test shows it), so does native Panaroo from
+  one run to the next when the seed is not set. The app sets the seed, so its output is
+  repeatable. `tools/panaroo/compare-outputs.py` sorts those lists and compares the rest
+  exactly.
+- CD-HIT's clusters did not depend on the thread count here (1, 4 and 8 threads, native
+  and WebAssembly).
+- joblib's process pools are replaced by running the calls in order in the one Python
+  (`tools/panaroo/panaroo_bridge.py`): they are a small part of a run (reading the GFF3
+  files 3 s, searching for missed genes 9 s of 62 s for seven genomes), most of the rest
+  is CD-HIT on its own threads, where the WebAssembly build takes 1.5 to 3 times as long
+  as native.
+- Not in this build: gene alignments (`-a core|pan`), GenBank input (Panaroo converts it
+  with `biocode`, which is replaced by a placeholder), Panaroo's other programs
+  (`panaroo-merge`, `panaroo-qc`, `panaroo-msa`, …). The core threshold only matters to
+  the alignment in Panaroo; the results page uses it to count the families at that share.
 
 ### Performance fixes found on real data
 
@@ -348,6 +416,7 @@ tools/qc/                     fastp, Filtlong, readstats (ours: read stats for t
 tools/raven/                  Raven + compat.h for Emscripten's libc++
 tools/phylo/                  snp-sites, snp-dists (ordered-output patch), FastTree
 tools/typing/                 Perl modules ABRicate needs (the mlst package it also builds is not shipped)
+tools/panaroo/                Panaroo (Python, in Pyodide) and CD-HIT; edlib and intbitset built for Pyodide
 tools/web/
   stage.sh                      copy builds, Pyodide and example data into web/vendor
   serve.mjs                     local server with the required isolation headers
@@ -381,8 +450,9 @@ TARGET=node tools/amrfinder/build.sh && tools/amrfinder/test-node.sh <proteins.f
 TARGET=web tools/amrfinder/build.sh
 TARGET=web tools/qc/build.sh          # fastp, Filtlong, readstats (TARGET=native|node to test)
 TARGET=web tools/raven/build.sh
-TARGET=web tools/phylo/build.sh       # snp-sites, snp-dists, FastTree
+TARGET=web tools/phylo/build.sh       # snp-sites, snp-dists, FastTree, IQ-TREE 2
 tools/typing/build.sh                 # Perl modules for ABRicate (mlst is built but not staged)
+TARGET=web tools/panaroo/build.sh     # Panaroo, CD-HIT, edlib and intbitset for Pyodide (TARGET=native|node to test)
 # each tools/<x>/test-node.sh compares the WebAssembly build with native
 npm run stage                         # copy into web/vendor
 npm run dev                           # http://localhost:8080
@@ -662,7 +732,12 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
    and `.gff3` agree).
    ✅ snippy-core alignment (in the core-genome tree workflow).
    Next: snpEff annotation (Java), minimap2 for long reads.
-8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. Next: IQ-TREE 2, Gubbins, Panaroo.
+8. Phylogeny: ✅ snp-sites, snp-dists, FastTree, with a tree viewer. ✅ IQ-TREE 2 (2.4.0) as
+   a second tree method: GTR+G or ModelFinder, ultrafast bootstrap, and the constant
+   sites of the whole-genome alignment given back with `-fconst` (or `+ASC`). ✅ Panaroo
+   (pan-genome from GFF3 annotations: gene presence/absence, core/shell/cloud counts, graph;
+   no gene alignments yet: `-a` needs MAFFT wired into Panaroo's driver). Next: Gubbins,
+   Panaroo's core-gene alignment.
 9. Viewers: ✅ tree viewer (midpoint-rooted phylogram, SNP distance heat map). ✅ genome
    browser (own canvas renderer and file readers) with its tool panel (primer design, in-silico PCR, search, ORFs, restriction
    sites, GC tracks, BLAST) and an assembly-graph view. Next: Open Vector Editor,

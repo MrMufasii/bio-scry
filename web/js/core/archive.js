@@ -32,7 +32,7 @@ export async function exportProject(p, { reads = true } = {}) {
   const entries = [{ path: "project.json", blob: new Blob([JSON.stringify(manifest, null, 1)], { type: "application/json" }) },
     ...kept.map((b, i) => ({ path: manifest.files[i].path, blob: b.blob }))];
   const blob = await zip(entries);
-  return { blob: new Blob([blob], { type: "application/x-bioscry" }), samples: records.filter((r) => !String(r.id).startsWith("tool:")).length, withoutReads };
+  return { blob: new Blob([blob], { type: "application/x-bioscry" }), samples: records.filter((r) => !store.isOther(r.id)).length, withoutReads };
 }
 
 /** The entries of an uncompressed .zip, as slices of the file (nothing is copied into memory). */
@@ -72,7 +72,7 @@ export async function inspect(file) {
   const manifest = JSON.parse(await json.text());
   if (manifest.format !== FORMAT) throw new Error("This is not a Bio-Scry project file.");
   if (manifest.version > 1) throw new Error("This project file was saved by a newer Bio-Scry. Reload the page to update, then try again.");
-  return { manifest, entries, name: manifest.name, exported: manifest.exported, samples: manifest.records.filter((r) => !String(r.id).startsWith("tool:")).length,
+  return { manifest, entries, name: manifest.name, exported: manifest.exported, samples: manifest.records.filter((r) => !store.isOther(r.id)).length,
     bytes: manifest.files.reduce((a, f) => a + f.size, 0), omitted: manifest.omitted?.length || 0 };
 }
 

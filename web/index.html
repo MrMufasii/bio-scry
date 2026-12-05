@@ -417,7 +417,7 @@
     <section class="wf-head">
       <p class="eyebrow">Core-genome tree</p>
       <h2>Build a SNP tree of your isolates</h2>
-      <p class="lede">Maps every sample to one reference with Snippy, builds the core SNP alignment (snippy-core), counts the SNPs between each pair (snp-dists) and draws a maximum-likelihood tree (FastTree). Everything runs in this browser; nothing is uploaded.</p>
+      <p class="lede">Maps every sample to one reference with Snippy, builds the core SNP alignment (snippy-core), counts the SNPs between each pair (snp-dists) and draws a maximum-likelihood tree (FastTree, or IQ-TREE 2 with model selection and bootstrap support). Everything runs in this browser; nothing is uploaded.</p>
       <p class="note">Samples can be assemblies (one FASTA per isolate) or reads (FASTQ; pairs are matched by name, e.g. <code>S1_R1.fastq.gz</code> and <code>S1_R2.fastq.gz</code>). Each file name becomes the sample's name in the tree.</p>
     </section>
 
@@ -440,6 +440,28 @@
       <div class="field">
         <label class="label" for="threads">Threads</label>
         <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <div class="field">
+        <label class="label" for="tree-method">Tree method</label>
+        <select id="tree-method">
+          <option value="fasttree" selected>FastTree (fast, approximate maximum likelihood, GTR)</option>
+          <option value="iqtree">IQ-TREE 2 (maximum likelihood; model choice, bootstrap support)</option>
+        </select>
+        <div id="iq-options" hidden>
+          <label class="label" for="iq-model">Substitution model</label>
+          <select id="iq-model">
+            <option value="GTR+G" selected>GTR+G (general time-reversible, gamma rates)</option>
+            <option value="MFP">Find the best-fitting model (ModelFinder, -m MFP)</option>
+          </select>
+          <label class="label" for="iq-asc">SNP-only alignment <small>(the core alignment holds variable sites only)</small></label>
+          <select id="iq-asc">
+            <option value="fconst" selected>Add the genome's constant sites (-fconst, counts from snp-sites -C)</option>
+            <option value="asc">Ascertainment bias correction (+ASC)</option>
+            <option value="none">No correction (branch lengths per SNP site, too long)</option>
+          </select>
+          <label class="check"><input type="checkbox" id="iq-boot"> Ultrafast bootstrap, 1000 replicates (<code>-B 1000</code>) <small>support values on the branches; needs four or more genomes, the reference included</small></label>
+        </div>
       </div>
 
       <details class="field advanced">
@@ -474,7 +496,7 @@
       <dl class="stats" id="stats"></dl>
       <figure class="tree-figure">
         <svg id="tree" role="img" aria-label="Phylogenetic tree"></svg>
-        <figcaption>Maximum-likelihood tree of the core SNPs, rooted at its midpoint. Numbers on branches are FastTree's local support values (shown from 0.70).</figcaption>
+        <figcaption id="tree-caption">Maximum-likelihood tree of the core SNPs, rooted at its midpoint. Numbers on branches are FastTree's local support values (shown from 0.70).</figcaption>
       </figure>
       <h4 class="sub-head">SNPs between each pair</h4>
       <div class="table-wrap"><table class="contigs dist-matrix" id="dist-table"></table></div>
@@ -1194,6 +1216,78 @@
       <div id="contig-section" hidden>
         <h4>Contigs</h4>
         <div class="table-wrap"><table class="contigs plasmids" id="contig-table"></table></div>
+      </div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
+
+  <template id="tpl-pangenome">
+    <section class="wf-head">
+      <p class="eyebrow">Pan-genome</p>
+      <h2>Compare the gene content of your genomes with Panaroo</h2>
+      <p class="lede">Groups the genes of several annotated genomes into gene families, corrects annotation errors by looking at each gene's neighbours (fragmented, mistranslated and missed genes), and reports which family is in which genome: the core genes all share and the accessory genes only some have. Panaroo 1.8.1 and CD-HIT run in this browser; nothing is uploaded.</p>
+      <p class="note">Give it the annotation of each genome as GFF3 with the sequence inside the file, which is what Bakta (<code>.gff3</code>) and Prokka (<code>.gff</code>) write. Each file name becomes the genome's name. Genes Panaroo cannot use (pseudogenes with internal stop codons, frameshifted or very short ones) are left out (<code>--remove-invalid-genes</code>). Gene alignments are not made yet.</p>
+    </section>
+
+    <form id="pangenome-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Annotated genomes</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".gff3,.gff" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop two or more GFF3 files</strong> or click to choose<br><small>GFF3 with embedded FASTA; one genome per file</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+      </div>
+
+      <div class="field">
+        <label class="label" for="mode">Clean-up mode</label>
+        <select id="mode">
+          <option value="strict">Strict: remove likely contamination and annotation errors (default)</option>
+          <option value="moderate">Moderate</option>
+          <option value="sensitive">Sensitive: keep every gene, rare plasmid genes too</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="label" for="threads">Threads</label>
+        <input id="threads" type="number" min="1" max="64">
+      </div>
+
+      <details class="field advanced">
+        <summary>Advanced</summary>
+        <label class="label" for="identity">Sequence identity threshold <small>(<code>-c</code>; proteins at least this similar start in one cluster)</small></label>
+        <input id="identity" type="number" min="0.5" max="1" step="0.01" value="0.98">
+        <label class="label" for="core">Core threshold <small>(<code>--core_threshold</code>; the share of genomes a core gene must be in. Panaroo uses it for the core-gene alignment, which is not made yet; the results page counts the gene families at this threshold. The classes in <code>summary_statistics.txt</code> are fixed at 99%, 95% and 15%.)</small></label>
+        <input id="core" type="number" min="0.01" max="1" step="0.01" value="0.95">
+      </details>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Build pan-genome</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap">
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Pan-genome</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <div id="gene-section" hidden>
+        <h4>Genes not in every genome</h4>
+        <div class="table-wrap"><table class="contigs plasmids" id="gene-table"></table></div>
       </div>
       <div class="downloads" id="downloads"></div>
     </section>

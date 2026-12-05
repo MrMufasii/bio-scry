@@ -56,6 +56,13 @@ const ICON = {
   more: '<circle cx="5" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/>',
   trash: '<path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6"/>',
   tree: '<path d="M4 4v12M4 6.5h6M4 13.5h6M10 4.5v4M10 11.5v4M10 6.5h6M10 13.5h6"/>',
+  library: '<path d="M4 3.5h3.5v13H4zM9 3.5h3.5v13H9zM14.2 4.2l2.3.6-3 12.1-2.2-.6z"/>',
+  plasmid: '<circle cx="10" cy="10" r="6.2"/><path d="M10 3.8v2.4M14.4 5.6l-1.7 1.7"/>',
+  dna: '<path d="M6.5 3c0 4 7 6 7 10s-7 2-7 4M13.5 3c0 4-7 6-7 10s7 2 7 4"/><path d="M7.3 6.5h5.4M6.6 10h6.8M7.3 13.5h5.4"/>',
+  protein: '<path d="M4.5 13.5c1.8-3.4 4-1.2 5.5-3.5s.6-4.6 2.4-6.1M5.5 16.3c1.8-3.4 4-1.2 5.5-3.5s.6-4.6 2.4-6.1"/><circle cx="15.2" cy="4.4" r="1.4"/><circle cx="4.8" cy="15.6" r="1.4"/>',
+  align: '<path d="M3 5h11M3 8.5h8M3 12h13M3 15.5h6"/>',
+  trace: '<path d="M2.5 14.5c1.2 0 1.6-7 2.8-7s1.6 7 2.8 7 1.6-9 2.8-9 1.6 9 2.8 9 1.6-5 2.8-5"/>',
+  clone: '<circle cx="7" cy="10" r="4.2"/><path d="M12 5.8A4.2 4.2 0 0 1 12 14.2"/><path d="M11.2 10h6M15 7.8l2.2 2.2-2.2 2.2"/>',
 };
 export const icon = (name) => h("span.icon", { html: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ""}</svg>` });
 

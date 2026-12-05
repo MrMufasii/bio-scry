@@ -127,7 +127,7 @@ export function ladderize(n) {
 
 /**
  * Draw a rectangular phylogram into an <svg>. Leaf labels at the tips, a scale bar
- * in substitutions per site, and support values (≥ 0.7 shown) on internal nodes.
+ * in substitutions per site, and support values (from 0.70, or 70 out of 100) on internal nodes.
  */
 export function drawTree(svg, tree, { highlight = null } = {}) {
   const NS = "http://www.w3.org/2000/svg";
@@ -169,7 +169,8 @@ export function drawTree(svg, tree, { highlight = null } = {}) {
     if (n.children.length) {
       const ys = n.children.map((c) => c._y);
       g.append(el("line", { x1: nx, y1: Math.min(...ys), x2: nx, y2: Math.max(...ys), class: "branch" }));
-      if (n !== tree && n.support != null && n.support >= 0.7) {
+      // FastTree writes 0–1, IQ-TREE 0–100: in both, show the well-supported ones
+      if (n !== tree && n.support != null && n.support >= (n.support <= 1 ? 0.7 : 70)) {
         g.append(el("text", { x: nx - 4, y: n._y - 4, "text-anchor": "end", class: "support" },
           n.support <= 1 ? n.support.toFixed(2) : String(n.support)));
       }

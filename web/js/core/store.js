@@ -60,11 +60,26 @@ async function tx(stores, mode, fn) {
 }
 const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 
+// Records that are not samples share the store, told apart by their id's prefix:
+// "tool:" (a tool's last run), "seq:" (a sequence in the library), "aln:" (an
+// alignment), "trc:" (a set of Sanger traces), "asm:" (a cloning plan).
+export const OTHER = ["tool:", "seq:", "aln:", "trc:", "asm:"];
+export const isOther = (id) => OTHER.some((p) => String(id).startsWith(p));
+/** The records whose id starts with `prefix` ("seq:", "aln:", ...). */
+export async function loadRecords(prefix) {
+  const d = await db();
+  return req(d.transaction("samples").objectStore("samples").getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")));
+}
+export const dropRecord = (id) => tx(["samples", "blobs"], "readwrite", (t) => {
+  t.objectStore("samples").delete(id);
+  t.objectStore("blobs").delete(IDBKeyRange.bound(id + "/", id + "/\uffff"));
+});
+
 /** Every stored sample record, oldest first. */
 export async function loadSamples() {
   const d = await db();
   const all = await req(d.transaction("samples").objectStore("samples").getAll());
-  return all.filter((r) => !String(r.id).startsWith("tool:")).sort((a, b) => Number(a.id) - Number(b.id));
+  return all.filter((r) => !isOther(r.id)).sort((a, b) => Number(a.id) - Number(b.id));
 }
 /** The last run of each tool on its own page (records with id "tool:<tool id>"). */
 export async function loadTools() {

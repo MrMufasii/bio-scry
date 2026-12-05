@@ -97,6 +97,11 @@ export async function exportResults(list, name = project.projects.current().name
       for (const [file, blob] of Object.entries(st?.outputs || {})) entries.push({ path: `Comparison/${dir}/${file}`, blob });
     }
   }
+  // the library goes with it: sequences as GenBank, alignments as FASTA, trace files as they came
+  try {
+    const library = await import("../core/library.js");
+    entries.push(...(await library.exportEntries()));
+  } catch (err) { console.warn("library not added:", err); }
   const note = toast(`Preparing ${plural(entries.length - 1, "file")}…`, null, 600000);
   try {
     download(name.replace(/[^\w.-]+/g, "_") + "-results.zip", await zip(entries));

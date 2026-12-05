@@ -32,7 +32,7 @@ PERL_WEB="$BUILD_ROOT/build-perl/web"
 
 [ -f "$BUILD_ROOT/dist-web/blast/blastp.wasm" ] || { echo "build first: TARGET=web tools/blast/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/amrfinder/amrfinder.wasm" ] || { echo "build first: TARGET=web tools/amrfinder/build.sh" >&2; exit 1; }
-[ -f "$BUILD_ROOT/dist-web/phylo/FastTree.wasm" ] || { echo "build first: TARGET=web tools/phylo/build.sh" >&2; exit 1; }
+[ -f "$BUILD_ROOT/dist-web/phylo/FastTree.wasm" ] && [ -f "$BUILD_ROOT/dist-web/phylo/iqtree2.wasm" ] || { echo "build first: TARGET=web tools/phylo/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/qc/fastp.wasm" ] || { echo "build first: TARGET=web tools/qc/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/typing/perl-extra.zip" ] || { echo "build first: tools/typing/build.sh" >&2; exit 1; }
 [ -f "$BUILD_ROOT/dist-web/raven/raven.wasm" ] || { echo "build first: TARGET=web tools/raven/build.sh" >&2; exit 1; }
@@ -184,8 +184,8 @@ with zipfile.ZipFile(os.path.join(out, "bioperl.zip"), "w") as z:
     add_tree(z, bioperl, "lib/")
 EOF
 
-# Phylogeny: snp-sites, snp-dists, FastTree (snippy-core is in snippy.zip)
-cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree}.{js,wasm} "$VENDOR/phylo/"
+# Phylogeny: snp-sites, snp-dists, FastTree, IQ-TREE 2 (snippy-core is in snippy.zip)
+cp "$BUILD_ROOT"/dist-web/phylo/{snp-sites,snp-dists,FastTree,iqtree2}.{js,wasm} "$VENDOR/phylo/"
 # Read QC: fastp, Filtlong, readstats, chopper, fracgather (species check), porechop
 cp "$BUILD_ROOT"/dist-web/qc/{fastp,filtlong,readstats,chopper,fracgather,porechop}.{js,wasm} "$VENDOR/qc/"
 # Species-check database mirror (GTDB R214 reps, from tools/qc/make-gtdb-db.py), if built:
@@ -254,7 +254,8 @@ cp "$P"/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-
 # file), served from this site: npm's pyodide has only the core. Downloaded once
 # from Pyodide's release CDN into the build cache and checked against the lock.
 python3 - "$P/pyodide-lock.json" "$BUILD_ROOT/pyodide-packages" "$VENDOR/pyodide" \
-    pyrodigal biopython matplotlib pandas numpy pyyaml requests <<'EOF'
+    pyrodigal biopython matplotlib pandas numpy pyyaml requests \
+    networkx scipy joblib tqdm simplejson <<'EOF'
 import hashlib, json, os, shutil, sys, urllib.request
 lock_path, cache, dest, *want = sys.argv[1:]
 lock = json.load(open(lock_path))
@@ -291,4 +292,26 @@ if [ -f "$BUILD_ROOT/dist-web/primer3/primer3_core.wasm" ]; then
     cp "$BUILD_ROOT"/dist-web/primer3/primer3_core.{js,wasm} "$BUILD_ROOT/dist-web/primer3/LICENSE" "$VENDOR/primer3/"
 else
     echo "skipping Primer3 (build: TARGET=web tools/primer3/build.sh)" >&2
+fi
+
+# Multiple sequence alignment: MAFFT 7.526's programs (web/js/lib/mafft.js starts them
+# as the `mafft` script would) (web/vendor/mafft)
+if [ -f "$BUILD_ROOT/dist-web/mafft/tbfast.wasm" ]; then
+    rm -rf "$VENDOR/mafft"; mkdir -p "$VENDOR/mafft"
+    cp "$BUILD_ROOT"/dist-web/mafft/{countlen,f2cl,makedirectionlist,setdirection,disttbfast,tbfast,dvtditr,dndpre,pairlocalalign,addsingle}.{js,wasm} \
+        "$BUILD_ROOT/dist-web/mafft/LICENSE" "$VENDOR/mafft/"
+else
+    echo "skipping MAFFT (build: TARGET=web tools/mafft/build.sh)" >&2
+fi
+
+# Pan-genome: Panaroo (Python, for Pyodide; networkx, scipy, joblib, tqdm and simplejson
+# are Pyodide's own, above), CD-HIT, and the edlib and intbitset wheels built for
+# Pyodide; wheels.json names the wheels of this build (web/vendor/panaroo)
+PAN="$BUILD_ROOT/dist-web/panaroo"
+if [ -f "$PAN/cd-hit.wasm" ] && [ -f "$PAN/panaroo-py.zip" ]; then
+    mkdir -p "$VENDOR/panaroo"
+    cp "$PAN"/{cd-hit,cd-hit-est}.{js,wasm} "$PAN/panaroo-py.zip" "$PAN"/{edlib,intbitset}-*.whl "$VENDOR/panaroo/"
+    (cd "$PAN" && python3 -c "import json,glob; print(json.dumps(sorted(glob.glob('*.whl'))))") > "$VENDOR/panaroo/wheels.json"
+else
+    echo "skipping Panaroo (build: TARGET=web tools/panaroo/build.sh)" >&2
 fi
