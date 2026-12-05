@@ -4,7 +4,7 @@ import { menu } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
 import { missing, cancelQueued, fileSize } from "../core/runner.js";
-import { dataChips, sampleMenu, viewGenome, runPipelines, stopSample } from "./common.js";
+import { dataChips, sampleMenu, viewGenome, runPipelines, stopSample, metaFields } from "./common.js";
 import { flow } from "./pipeline.js";
 
 export function sampleView(main, r) {
@@ -98,7 +98,7 @@ export function sampleView(main, r) {
         h("div.files", h("h3", "Files"), h("ul", files.map((x) => h("li", h("span.mono", x.name), h("span.size", fileSize(x.size)))),
           s.dropped.map((x) => h("li.gone", h("span.mono", x.name), h("span.size", "too large to keep: add it again to re-run its steps")))),
         h("button.link", { type: "button", onclick: () => app.chooseFiles(s) }, "Add files to this sample")),
-        h("div.files", h("h3", "Notes"), notes)),
+        h("div.files", h("h3", "Details"), metaFields(s), h("h3", "Notes"), notes)),
       h("div.files.runs", h("h3", "Runs", runs.length ? h("small", ` ${runs.length}`) : null),
         runs.length ? h("div.table-wrap", h("table.contigs.run-log",
           h("thead", h("tr", h("th", "When"), h("th", "Step"), h("th", "Program"), h("th.num", "Time"), h("th", "Result"))),
@@ -107,7 +107,7 @@ export function sampleView(main, r) {
             h("td.num", clock(r.seconds)), h("td", r.ok ? "done" : r.stopped ? "stopped" : "failed"))))))
           : h("p.muted", "Every run of a step is recorded here from now on, with its settings: the report lists them, so a result can be traced to the run and the files that made it."),
         files.length ? h("p.muted", sums === files.length ? `SHA-256 checksums of the ${plural(files.length, "file")} are in the report.` : `Working out checksums (${sums} of ${files.length})…`) : null));
-    if (content.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return; // typing notes
+    if (content.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) return; // typing notes or details
     fill(content, pane);
     if (todo.length && !s.pipeline) {
       project.pipelinePreview(s).then((list) => {

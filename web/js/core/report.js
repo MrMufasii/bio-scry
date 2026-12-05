@@ -120,6 +120,8 @@ async function collect(s) {
     files: [...s.short.map((f) => [f, "short reads"]), ...s.long.map((f) => [f, "long reads"]), ...(s.assembly ? [[s.assembly, "assembly"]] : []), ...(s.reference ? [[s.reference, "reference"]] : []),
       ...(s.dropped || []).map((f) => [f, ({ short: "short reads", long: "long reads" }[f.kind] || f.kind) + " (not kept in the browser)"])]
       .map(([f, kind]) => ({ name: f.name, size: f.size, kind, sum: project.checksumOf(s, f) })) };
+  d.meta = project.META_FIELDS.map((m) => [m.label, s.meta?.[m.id]]).filter((x) => x[1]);
+  d.group = s.meta?.group || "";
   // the runs behind the results shown, and every run recorded
   const current = new Set();
   for (const def of defs) { const st = done(def.key); if (st) { const h = [...(s.history || [])].reverse().find((r) => r.key === def.key && r.ok); if (h) current.add(h); } }
@@ -424,6 +426,7 @@ function sampleSections(d) {
     ...(sums ? [f.sum ? `<code class="sha">${f.sum.sha256}</code>${f.sum.of ? `<small> of ${esc(f.sum.of)}</small>` : ""}` : `<span class="nil">not yet worked out</span>`] : [])]), "files")}
 ${sums ? `<p class="cap">The checksum identifies the exact file: run <code>shasum -a 256</code> (macOS, Linux) or <code>certutil -hashfile &lt;file&gt; SHA256</code> (Windows) on your copy and compare.</p>` : ""}
 ${d.notes ? `<p class="notes"><b>Notes.</b> ${esc(d.notes)}</p>` : ""}`);
+  if (d.meta.length) sec.unshift(`<h3>Details</h3><dl class="meta">${d.meta.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`);
 
   if (d.qc.length) {
     sec.push(`<h3>Reads</h3>${table(["Reads", "#Reads in", "#Bases in", "#Reads kept", "#Bases kept", "Kept"], d.qc.map((r) => [r.kind, nf(r.before?.reads), bp(r.before?.bases), nf(r.after?.reads), bp(r.after?.bases),
@@ -524,9 +527,10 @@ ${[...data.values()].some(({ db }) => /NC|non-commercial|academic/i.test(db.lice
 function summarySection(all) {
   const classes = [...new Set(all.flatMap((d) => (d.amr ? d.amr.resistance.flatMap((r) => (r.Class || "").toLowerCase().split("/")) : [])).filter(Boolean))].sort();
   const maxLen = Math.max(1, ...all.map((d) => d.assembly?.total || 0));
+  const anyGroup = all.some((d) => d.group);
   return `<section><h2>Samples</h2>
-${table(["Sample", "Species", "#Assembly", "", "#Contigs", "#N50", "#Complete", "#Contam.", "#Genes", "#Resistance", "#Plasmids"], all.map((d, i) => [
-    `<a href="#s${i}">${esc(d.name)}</a>`, d.facts.species ? `<i>${esc(d.facts.species.name)}</i>` : "–", d.assembly ? bp(d.assembly.total) : "–", d.assembly ? meter((100 * d.assembly.total) / maxLen) : "",
+${table(["Sample", ...(anyGroup ? ["Group"] : []), "Species", "#Assembly", "", "#Contigs", "#N50", "#Complete", "#Contam.", "#Genes", "#Resistance", "#Plasmids"], all.map((d, i) => [
+    `<a href="#s${i}">${esc(d.name)}</a>`, ...(anyGroup ? [d.group ? (d.group.length <= 14 ? `<span class="nw">${esc(d.group)}</span>` : esc(d.group)) : "–"] : []), d.facts.species ? `<i>${esc(d.facts.species.name)}</i>` : "–", d.assembly ? bp(d.assembly.total) : "–", d.assembly ? meter((100 * d.assembly.total) / maxLen).replace('class="meter"', anyGroup ? 'class="meter" style="width:36px"' : 'class="meter"') : "",
     d.assembly ? nf(d.assembly.contigs) : "–", d.assembly ? bp(d.assembly.n50) : "–",
     d.quality && !Number.isNaN(d.quality.completeness) ? d.quality.completeness.toFixed(1) + " %" : "–", d.quality && !Number.isNaN(d.quality.contamination) ? d.quality.contamination.toFixed(2) + " %" : "–",
     d.annotation ? nf(d.annotation.CDSs) : "–", d.amr ? String(d.amr.resistance.length) : "–", d.plasmids ? String(d.plasmids.list.length) : "–"]), "wide")}
@@ -588,6 +592,7 @@ figure{margin:0}figure svg{display:block;width:100%;height:auto;margin-bottom:8p
 figcaption,.cap{font-size:8.5pt;color:var(--ink3);margin-top:4px}
 .plot img{display:block;width:100%;height:auto}
 .tl{font:500 10.5px "IBM Plex Sans",sans-serif;fill:var(--ink)}.sha{font-size:6.5pt;white-space:nowrap;color:var(--ink2)}table.files td:first-child{word-break:break-all}
+dl.meta{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 18px;margin:0}dl.meta dt{font-size:8.5pt;color:var(--ink3)}dl.meta dd{margin:0;font-weight:500}
 .cap.up{margin:0 0 8px}section.compare{break-before:page}section.compare>h2{margin-top:30px;padding-bottom:6px;border-bottom:1px solid var(--ink);font-size:16pt}
 .heat{display:block;margin:-3px -4px;padding:3px 4px;border-radius:2px}table.dist{width:auto}table.dist th,table.dist td{padding-right:10px}table.runs td{vertical-align:top}
 .tk{font:400 10px "IBM Plex Sans",sans-serif;fill:var(--ink3)}.ax{font:500 10.5px "IBM Plex Sans",sans-serif;fill:var(--ink2)}
@@ -598,7 +603,8 @@ figcaption,.cap{font-size:8.5pt;color:var(--ink3);margin-top:4px}
 sup{font-size:7pt;color:var(--ink3);margin-left:1px;line-height:0}
 .refs{margin:0;padding-left:18px;font-size:8.5pt;color:var(--ink2)}.refs li{margin-bottom:3px;break-inside:avoid}.refs a{color:var(--ink3)}
 footer{margin-top:26px;padding-top:8px;border-top:1px solid var(--line);font-size:8pt;color:var(--ink3);display:flex;justify-content:space-between;gap:16px}
-@media (max-width:700px){.page{margin:0;padding:18px 14px}.cols{grid-template-columns:minmax(0,1fr)}table.wide{display:block;overflow-x:auto}}
+.nw{white-space:nowrap}
+@media (max-width:700px){.page{margin:0;padding:18px 14px}.cols{grid-template-columns:minmax(0,1fr)}table.wide{display:block;overflow-x:auto}code.sha{white-space:normal;word-break:break-all}}
 @page{size:A4;margin:14mm 14mm 16mm}
 @media print{html{background:#fff}.page{margin:0;padding:0;max-width:none;box-shadow:none}section.sample:first-of-type.only{break-before:auto}}
 `;

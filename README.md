@@ -441,6 +441,10 @@ The window works like a desktop application:
 - File > Save the project to a file writes one `.bioscry` file (an uncompressed .zip:
   `project.json` and every stored file); Open a project file, or dropping one on the
   window, makes a new project from it. Reads are left out if the file would pass 4 GB.
+- A sample has details (group, strain or isolate, host, isolation source, collection
+  date, location) on its overview and in the samples table's side panel. "Set group"
+  works on a selection; the samples table can list rows under group headings. Details
+  go into `samples.tsv` and the report.
 - **Pipeline settings** (Run menu): which steps "Run pipeline" includes, per project.
   **Preferences**: appearance, processor threads, a notification when runs finish.
 

@@ -5,7 +5,7 @@ import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
 import { missing, fileSize } from "../core/runner.js";
 import { sampleState, STATE_LABEL, dataChips, dataText, pipelineDots, sampleMenu, viewGenome, renameSample, removeSamples,
-  runPipelines, exportResults } from "./common.js";
+  runPipelines, exportResults, metaFields, setGroup } from "./common.js";
 
 const selected = new Set(); // sample ids
 let cursor = null; // id the keyboard is on
@@ -15,7 +15,9 @@ app.selectedSamples = () => project.samples.filter((s) => selected.has(s.id));
 const num = (v) => (v == null || Number.isNaN(v) ? null : v);
 const COLS = [
   { id: "name", label: "Sample", get: (s) => s.name.toLowerCase(), cell: (s) => h("a.cell-name", { href: `#/s/${s.id}`, onclick: (e) => e.stopPropagation() }, s.name) },
+  { id: "group", label: "Group", get: (s) => s.meta?.group?.toLowerCase() || null, cell: (s) => s.meta?.group && h("span.tag.group", s.meta.group) },
   { id: "data", label: "Data", get: dataText, cell: (s) => h("span.tags", dataChips(s)) },
+  ...project.META_FIELDS.filter((m) => m.id !== "group").map((m) => ({ id: "meta-" + m.id, label: m.label, off: true, get: (s) => s.meta?.[m.id]?.toLowerCase() || null, cell: (s) => s.meta?.[m.id] })),
   { id: "species", label: "Species", get: (s) => s.facts.species?.name || null,
     cell: (s) => (s.facts.species ? h("span", { class: s.facts.species.mixed ? "warn" : "", title: s.facts.species.flags.join(", ") },
       h("i", s.facts.species.name), s.facts.species.mixed ? " · mixed?" : "") : null) },
@@ -45,6 +47,7 @@ export function samplesView(main) {
     update();
   } }));
   let filter = "";
+  let grouped = pref.get("grid.grouped", true); // rows under a heading per group, when groups are in use
   let rows = []; // samples as shown
   let inspectorFor = "";
 
@@ -116,6 +119,7 @@ export function samplesView(main) {
           h("button.btn", { type: "button", title: "Resistance and virulence genes side by side, and a core-genome tree, for these samples",
             onclick: () => { app.compareScope = list.map((s) => s.id); app.go("#/compare"); } }, "Compare"),
           h("button.btn", { type: "button", title: "One document for these samples: a summary table, then each sample", onclick: () => app.openReport(list) }, "Report"),
+          h("button.btn", { type: "button", title: "Put these samples in a group: they sit under one heading in the table", onclick: () => setGroup(list) }, "Set group"),
           h("button.btn", { type: "button", onclick: () => exportResults(list) }, "Export results"),
           h("button.btn", { type: "button", title: "The selected samples are one isolate: put their files together", disabled: list.some(project.isBusy),
             onclick: () => { project.mergeSamples(list[0], list.slice(1)); select([list[0].id]); } }, "Merge"),
@@ -155,6 +159,7 @@ export function samplesView(main) {
       h("h3", "Files"),
       h("ul.insp-files", files.map((x) => h("li", h("span.mono", { title: x.name }, x.name), h("small", fileSize(x.size)))),
         s.dropped.map((x) => h("li.gone", h("span.mono", x.name), h("small", "add again to re-run")))),
+      h("h3", "Details"), metaFields(s),
       h("h3", "Notes"), notes);
   }
 
@@ -166,13 +171,20 @@ export function samplesView(main) {
     if (cursor && !project.samples.some((s) => s.id === cursor)) cursor = anchor = null;
 
     const col = COLS.find((c) => c.id === sort.by);
-    rows = project.samples.filter((s) => !filter || `${s.name} ${s.facts.species?.name || ""} ${s.notes || ""} ${dataText(s)}`.toLowerCase().includes(filter));
+    rows = project.samples.filter((s) => !filter || `${s.name} ${s.facts.species?.name || ""} ${s.notes || ""} ${dataText(s)} ${Object.values(s.meta || {}).join(" ")}`.toLowerCase().includes(filter));
     if (col) {
       rows = rows.slice().sort((a, b) => {
         const x = col.get(a), y = col.get(b);
         if (x == null || y == null) return (x == null) - (y == null); // blanks last either way
         return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
       });
+    }
+    // under group headings: the groups in order, the samples without one last
+    const names = project.groups();
+    const byGroup = grouped && names.length > 0;
+    if (byGroup) {
+      const rank = (s) => (s.meta?.group ? names.indexOf(s.meta.group) : names.length);
+      rows = rows.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
     }
     const list = sel();
     const targets = list.length ? list : rows;
@@ -183,6 +195,7 @@ export function samplesView(main) {
         { label: "Report", run: () => app.openReport(targets) },
         { label: "Export results (.zip)", run: () => exportResults(targets) },
         "-",
+        { label: "Rows under group headings", checked: grouped, disabled: !names.length, run: () => { grouped = !grouped; pref.set("grid.grouped", grouped); update(); } },
         { label: "Columns…", run: () => menu(actions.firstElementChild, columnItems()) },
         { label: "Pipeline settings…", run: () => app.pipelineSettings() }]) }, icon("more")),
       h("button.btn", { type: "button", onclick: () => app.chooseFiles() }, icon("plus"), "Add files"),
@@ -191,6 +204,11 @@ export function samplesView(main) {
       icon("play"), list.length ? `Run pipeline (${list.length})` : rows.length > 1 ? "Run all pipelines" : "Run pipeline"));
 
     const all = rows.length > 0 && rows.every((s) => selected.has(s.id));
+    const groupRow = (g) => {
+      const members = rows.filter((s) => (s.meta?.group || "") === g);
+      return h("tr.group-row", { onclick: () => { cursor = anchor = members[0].id; select(members.map((s) => s.id)); }, title: "Select this group" },
+        h("td", { colSpan: cols().length + 1 }, h("span.group-name", g || "No group"), h("span.group-n", plural(members.length, "sample"))));
+    };
     fill(table,
       h("thead", { oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, columnItems()); } }, h("tr",
         h("th.chk", h("input", { type: "checkbox", checked: all, indeterminate: !all && list.length > 0, "aria-label": "Select all",
@@ -198,7 +216,7 @@ export function samplesView(main) {
         cols().map((c) => h("th" + (c.n ? ".num" : ""), { title: c.title || null, "aria-sort": sort.by === c.id ? (sort.dir > 0 ? "ascending" : "descending") : null,
           onclick: () => { sort = sort.by !== c.id ? { by: c.id, dir: 1 } : sort.dir > 0 ? { by: c.id, dir: -1 } : { by: null, dir: 1 }; pref.set("grid.sort", sort); update(); } },
         h("span", c.label), sort.by === c.id ? icon(sort.dir > 0 ? "up" : "down") : null)))),
-      h("tbody", rows.length ? rows.map((s) => h("tr", { class: (selected.has(s.id) ? "sel " : "") + (cursor === s.id ? "cursor" : ""),
+      h("tbody", rows.length ? rows.map((s, i) => [byGroup && (i === 0 || (rows[i - 1].meta?.group || "") !== (s.meta?.group || "")) ? groupRow(s.meta?.group || "") : null, h("tr", { class: (selected.has(s.id) ? "sel " : "") + (cursor === s.id ? "cursor" : ""),
         onclick: (e) => click(s, e), ondblclick: () => app.openSample(s),
         oncontextmenu: (e) => {
           e.preventDefault();
@@ -207,7 +225,7 @@ export function samplesView(main) {
         } },
       h("td.chk", { onclick: (e) => e.stopPropagation() }, h("input", { type: "checkbox", checked: selected.has(s.id), "aria-label": `Select ${s.name}`,
         onchange: (e) => { cursor = anchor = s.id; e.target.checked ? selected.add(s.id) : selected.delete(s.id); update(); } })),
-      cols().map((c) => h("td" + (c.n ? ".num" : ""), c.cell(s) || h("span.none", "–")))))
+      cols().map((c) => h("td" + (c.n ? ".num" : ""), c.cell(s) || h("span.none", "–"))))])
         : h("tr.none-row", h("td", { colSpan: cols().length + 1 }, "No sample matches the filter."))));
     renderInspector(list);
   }

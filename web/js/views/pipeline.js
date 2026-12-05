@@ -102,7 +102,7 @@ export function pipelineView(main) {
         return h("th", h("span", label), n ? h("button.link", { type: "button", title: `Run ${label} for the ${plural(n, "sample")} ready for it`, onclick: () => runColumn(keys, label) }, `Run ${n}`) : null);
       }), h("th.board-act"))),
       h("tbody", list.map((s) => h("tr",
-        h("th", h("a", { href: `#/s/${s.id}` }, sampleDot(s), h("span.board-name", s.name)), h("small", dataText(s))),
+        h("th", h("a", { href: `#/s/${s.id}` }, sampleDot(s), h("span.board-name", s.name)), h("small", [s.meta?.group, dataText(s)].filter(Boolean).join(" · "))),
         used.map(([, , keys]) => cell(s, keys)),
         h("td.board-act", s.pipeline || project.isBusy(s)
           ? h("button.btn.quiet", { type: "button", title: `Stop ${s.name}`, "aria-label": `Stop ${s.name}`, onclick: () => stopSample(s) }, icon("stop"))

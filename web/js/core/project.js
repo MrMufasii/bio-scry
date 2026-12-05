@@ -71,7 +71,7 @@ function recordRun(s, key, step) {
 
 function newSample(name) {
   const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
-    facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [] };
+    facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [], meta: {} };
   samples.push(s);
   return s;
 }
@@ -144,6 +144,29 @@ export async function setReference(s, file) {
 
 export function setNotes(s, text) { s.notes = text; saveMeta(s); changed(); }
 
+// --- details: what the sample is, and the group it belongs to ---------------------------
+/** The fields a sample can carry besides its notes. "group" also orders the samples table. */
+export const META_FIELDS = [
+  { id: "group", label: "Group", hint: "An outbreak, a ward, a batch, a study arm" },
+  { id: "strain", label: "Strain or isolate", hint: "The name the isolate goes by" },
+  { id: "host", label: "Host", hint: "Homo sapiens, Bos taurus…" },
+  { id: "source", label: "Isolation source", hint: "Blood, urine, soil, food…" },
+  { id: "collected", label: "Collection date", type: "date" },
+  { id: "location", label: "Location", hint: "Country, city or site" },
+];
+/** Set (or with an empty value, clear) details of one or several samples. */
+export function setMeta(list, patch) {
+  for (const s of [list].flat()) {
+    const meta = { ...(s.meta || {}) };
+    for (const [k, v] of Object.entries(patch)) { const t = String(v ?? "").trim(); if (t) meta[k] = t; else delete meta[k]; }
+    s.meta = meta;
+    saveMeta(s);
+  }
+  changed();
+}
+/** The groups in use, in alphabetical order. */
+export const groups = () => [...new Set(samples.map((s) => s.meta?.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
 // --- pipeline settings (per project) --------------------------------------------------
 /** Steps a pipeline run can leave out. */
 export const PIPELINE_STEPS = [
@@ -177,6 +200,7 @@ export function mergeSamples(into, others) {
     into.long.push(...o.long);
     into.assembly ||= o.assembly;
     Object.assign((into.checksums ||= {}), o.checksums);
+    into.meta = { ...(o.meta || {}), ...(into.meta || {}) };
     (into.history ||= []).push(...(o.history || []));
     samples.splice(samples.indexOf(o), 1);
     store.dropSample(o.id).catch(() => {});
@@ -536,7 +560,7 @@ function saveMeta(s) {
       values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= store.KEEP_MAX) };
   }
   store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps,
-    checksums: s.checksums || {}, history: s.history || [] })
+    checksums: s.checksums || {}, history: s.history || [], meta: s.meta || {} })
     .catch((err) => console.warn("workspace not saved:", err));
 }
 async function saveFiles(s) {
@@ -573,7 +597,7 @@ export async function restore() {
       nextId = Math.max(nextId, Number(rec.id) + 1);
       const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
         facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined,
-        notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [] };
+        notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [], meta: rec.meta || {} };
       for (const f of rec.files || []) {
         const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
         if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
@@ -671,11 +695,11 @@ export function toolsFor(s) {
 
 /** The samples table as TSV. */
 export function summaryTsv(list = samples) {
-  const head = ["Sample", "Species", "Assembly length", "Contigs", "N50", "Completeness", "Contamination",
+  const head = ["Sample", ...META_FIELDS.map((m) => m.label), "Species", "Assembly length", "Contigs", "N50", "Completeness", "Contamination",
     "AMR genes", "AMR classes", "CDS", "Notes"];
   const rows = list.map((s) => {
     const f = s.facts;
-    return [s.name, f.species?.name, f.assembly?.total, f.assembly?.contigs, f.assembly?.n50,
+    return [s.name, ...META_FIELDS.map((m) => s.meta?.[m.id]), f.species?.name, f.assembly?.total, f.assembly?.contigs, f.assembly?.n50,
       f.quality?.completeness, f.quality?.contamination,
       f.amr?.genes, f.amr?.classes.join(", "), f.annotation?.cds, (s.notes || "").replace(/\s+/g, " ")].map((x) => (x == null || Number.isNaN(x) ? "" : x));
   });
@@ -691,7 +715,7 @@ export function exportEntries(list = samples) {
       const st = peekStep(s, def.key);
       if (st?.state !== "done" || !st.outputs) continue;
       if (def.key === "amr") amr = true;
-      for (const [name, blob] of Object.entries(st.outputs)) out.push({ path: `${s.name}/${def.label}/${name}`, blob });
+      for (const [name, blob] of Object.entries(st.outputs)) out.push({ path: `${s.name}/${def.label.replace(" · ", " - ")}/${name}`, blob }); // plain folder names: some unzip tools choke on others
     }
   }
   if (amr) out.push({ path: "DATA-TERMS.txt", blob: new Blob([DATA_TERMS]) });

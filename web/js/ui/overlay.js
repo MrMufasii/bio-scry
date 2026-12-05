@@ -72,14 +72,14 @@ export function confirm({ title, text, action = "OK", danger = false }) {
 }
 
 /** Ask for one line of text. Resolves the text or null. */
-export function ask({ title, label, value = "", action = "OK" }) {
+export function ask({ title, label, value = "", action = "OK", allowEmpty = false }) {
   return new Promise((resolve) => {
     let out = null;
     const input = h("input", { type: "text", value, spellcheck: false });
     const d = dialog({ title, body: h("label.field", h("span.label", label), input), buttons: [
       { label: "Cancel" },
-      { label: action, primary: true, run: () => { out = input.value.trim() || null; } }] });
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { out = input.value.trim() || null; d.close(); } });
+      { label: action, primary: true, run: () => { out = input.value.trim() || (allowEmpty ? "" : null); } }] });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { out = input.value.trim() || (allowEmpty ? "" : null); d.close(); } });
     d.el.addEventListener("close", () => resolve(out));
     input.focus();
     input.select();

@@ -50,6 +50,26 @@ export async function renameSample(s) {
   if (name) project.renameSample(s, name);
 }
 
+/** Ask for a group name and give it to these samples (an empty name takes them out of their group). */
+export async function setGroup(list) {
+  const now = [...new Set(list.map((s) => s.meta?.group || ""))];
+  const known = project.groups();
+  const name = await ask({ title: list.length > 1 ? `Group for ${list.length} samples` : `Group for ${list[0].name}`,
+    label: known.length ? `Group (in use: ${known.slice(0, 6).join(", ")}${known.length > 6 ? "…" : ""}). Leave empty for none` : "Group, e.g. an outbreak, a ward or a batch", value: now.length === 1 ? now[0] : "", action: "Set", allowEmpty: true });
+  if (name == null) return;
+  project.setMeta(list, { group: name });
+}
+
+/** The fields for a sample's details, saved as they are changed. */
+export function metaFields(s) {
+  const listId = "groups-" + s.id;
+  return h("div.meta-fields", project.META_FIELDS.map((m) => h("label.meta-field",
+    h("span", m.label),
+    h("input", { type: m.type === "date" ? "date" : "text", value: s.meta?.[m.id] || "", placeholder: m.hint || "", spellcheck: false,
+      list: m.id === "group" ? listId : null, onchange: (e) => project.setMeta(s, { [m.id]: e.target.value }) }))),
+  h("datalist", { id: listId }, project.groups().map((g) => h("option", { value: g }))));
+}
+
 /** Remove samples, with Undo in the message. */
 export function removeSamples(list) {
   const busy = list.filter(project.isBusy);
@@ -101,6 +121,7 @@ export function sampleMenu(list) {
     "-",
     one && { label: "Add files…", run: () => app.chooseFiles(one) },
     one && { label: "Rename…", key: "F2", run: () => renameSample(one) },
+    { label: list.length > 1 ? `Set the group of ${list.length} samples…` : "Set group…", run: () => setGroup(list) },
     list.length > 1 && { label: "Merge into one sample", title: "The selected samples are one isolate: put their files together",
       disabled: list.some(project.isBusy), run: () => project.mergeSamples(list[0], list.slice(1)) },
     "-",

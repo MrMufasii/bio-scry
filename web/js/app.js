@@ -531,7 +531,11 @@ async function loadExample() {
     e.preventDefault();
     depth = 0;
     veil.hidden = true;
-    if (here(e)) addFiles(Array.from(e.dataTransfer.files), target());
+    const files = Array.from(e.dataTransfer.files);
+    // a saved project opens from any page; other files only where samples are listed
+    const saved = files.find((f) => /\.bioscry$/i.test(f.name));
+    if (saved && !e.target.closest?.("dialog")) importProjectFile(saved);
+    else if (here(e)) addFiles(files, target());
   });
 }
 
