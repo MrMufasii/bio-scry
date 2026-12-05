@@ -14,7 +14,7 @@
 import { CanvasG, SvgG, readTheme } from "./gfx.js";
 import { RulerTrack, SequenceTrack, FeatureTrack, SignalTrack, VariantTrack, AlignmentTrack, formatSpan, describeFeature } from "./tracks.js";
 
-const GUTTER = 128;
+const GUTTER = 128, GUTTER_NARROW = 92;   // the track names' column; the narrow one on a phone
 const MAX_PX_PER_BP = 18;
 const nf = (n) => Math.round(n).toLocaleString("en-GB");
 
@@ -44,6 +44,7 @@ export class GenomeView {
     this.start = 0;
     this.bpp = 1;
     this.w = 0;
+    this.gutter = GUTTER;
     this.sel = null;
     this._all = [];
     this._seq = new Map();
@@ -380,7 +381,9 @@ export class GenomeView {
     else this.start = Math.min(this.len - span, Math.max(0, this.start));
   }
   _resize() {
-    const w = this.lanes.clientWidth - GUTTER;
+    const gutter = this.lanes.clientWidth < 560 ? GUTTER_NARROW : GUTTER;
+    if (gutter !== this.gutter) { this.gutter = gutter; this.root.style.setProperty("--gv-gutter", gutter + "px"); }
+    const w = this.lanes.clientWidth - gutter;
     if (w <= 0 || w === this.w) return;
     const centre = this.start + (this.w * this.bpp) / 2;
     const first = !this.w;
@@ -490,19 +493,19 @@ export class GenomeView {
     const x1 = Math.max(0, (s.start - this.start) / this.bpp), x2 = Math.min(this.w, (s.end - this.start) / this.bpp);
     if (x2 <= 0 || x1 >= this.w) { this.selBox.hidden = true; return; }
     this.selBox.hidden = false;
-    this.selBox.style.left = GUTTER + x1 + "px";
+    this.selBox.style.left = this.gutter + x1 + "px";
     this.selBox.style.width = Math.max(1, x2 - x1) + "px";
   }
 
   /** Paint every track with its name, for a picture. Returns { width, height }. */
   _paint(g) {
     const t = this.theme, v = this._viewport();
-    const width = GUTTER + this.w;
+    const width = this.gutter + this.w;
     let y = 4;
     for (const tr of this._all) {
       const h = Math.round(tr.measure(v));
       if (tr.name) g.text(tr.name.length > 20 ? tr.name.slice(0, 19) + "…" : tr.name, 8, y + Math.min(h / 2, 14), t.ink2, t.font);
-      g.clip(GUTTER, y, this.w, h, () => tr.draw(g, v));
+      g.clip(this.gutter, y, this.w, h, () => tr.draw(g, v));
       y += h;
       g.rect(0, y, width, 1, t.line);
       y += 1;
@@ -516,25 +519,44 @@ export class GenomeView {
     const row = e.target.closest?.(".gv-track");
     const track = row ? this._all.find((t) => t.el === row) : null;
     const box = this.lanes.getBoundingClientRect();
-    const x = e.clientX - box.left - GUTTER;
+    const x = e.clientX - box.left - this.gutter;
     const y = track ? e.clientY - track.canvas.getBoundingClientRect().top : 0;
     return { track, x, y, inLane: x >= 0 && !!e.target.closest?.(".gv-lane") };
   }
 
   _down(e) {
     if (e.button !== 0) return;
+    // a second finger turns the drag into a pinch: the fingers' spread zooms, their midpoint moves
+    const first = this._drag;
+    if (e.pointerType === "touch" && first && first.mode === "pan" && !first.pts) {
+      e.preventDefault();
+      first.moved = true;
+      first.pts = new Map([[first.id, first.cx], [e.pointerId, e.clientX]]);
+      return;
+    }
     const at = this._at(e);
     if (!at.inLane || !at.track) return;
     e.preventDefault();
     this.root.focus({ preventScroll: true });
     cancelAnimationFrame(this._anim);
     const mode = e.shiftKey || at.track.kind === "ruler" ? "select" : "pan";
-    const d = this._drag = { mode, x0: at.x, cx0: e.clientX, start0: this.start, bp0: this.start + at.x * this.bpp, moved: false, at };
+    const d = this._drag = { mode, id: e.pointerId, cx: e.clientX, x0: at.x, cx0: e.clientX, start0: this.start, bp0: this.start + at.x * this.bpp, moved: false, at };
     const box = this.lanes.getBoundingClientRect();
     this.lanes.classList.add(mode === "pan" ? "panning" : "selecting");
     this.tip.hidden = true;
     const move = (ev) => {
-      const x = ev.clientX - box.left - GUTTER;
+      if (d.pts) {
+        if (!d.pts.has(ev.pointerId)) return;
+        const [a0, b0] = d.pts.values();
+        d.pts.set(ev.pointerId, ev.clientX);
+        const [a, b] = d.pts.values();
+        this.start -= ((a + b) / 2 - (a0 + b0) / 2) * this.bpp;
+        this.zoomBy(Math.max(24, Math.abs(a0 - b0)) / Math.max(24, Math.abs(a - b)), (a + b) / 2 - box.left - this.gutter);
+        return;
+      }
+      if (ev.pointerId !== d.id) return;
+      d.cx = ev.clientX;
+      const x = ev.clientX - box.left - this.gutter;
       if (Math.abs(ev.clientX - d.cx0) > 3) d.moved = true;
       if (!d.moved) return;
       if (mode === "pan") {
@@ -550,6 +572,7 @@ export class GenomeView {
       }
     };
     const up = (ev) => {
+      if (d.pts ? !d.pts.has(ev.pointerId) : ev.pointerId !== d.id) return;
       removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
       this.lanes.classList.remove("panning", "selecting");
       this._drag = null;
@@ -609,7 +632,7 @@ export class GenomeView {
     const at = this._at(e);
     if (!at.inLane || !this.ref) { this._unhover(); return; }
     this.cursor.hidden = false;
-    this.cursor.style.left = GUTTER + at.x + "px";
+    this.cursor.style.left = this.gutter + at.x + "px";
     const bp = Math.floor(this.start + at.x * this.bpp);
     if (bp >= 0 && bp < this.len) this.readout.textContent = nf(bp + 1); else this.readout.textContent = "";
     const hit = at.track?.hit(at.x, at.y, this._viewport());

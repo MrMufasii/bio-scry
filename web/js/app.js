@@ -105,6 +105,7 @@ function show(force = false) {
   } else {
     tab.route = route;
     tab.view.navigate?.(route);
+    if (active !== tab) tab.view.update?.();   // the project may have changed while this tab was behind another
   }
   active = tab;
   for (const t of tabs) if (t.el) t.el.hidden = t !== tab;
@@ -410,15 +411,15 @@ function renderStatus() {
   const q = queued().length;
   const [what, where] = cur ? jobLabel(cur) : [];
   fill($("#statusbar"),
-    h("span.sb-item", { title: caps.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}${c.ok ? "" : ": " + c.help}`).join("\n") },
+    h("span.sb-item.sb-where", { title: caps.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}${c.ok ? "" : ": " + c.help}`).join("\n") },
       h("span.dot", { "data-st": missing.length ? "failed" : "done" }),
-      missing.length ? "This browser can't run the tools" : "Runs on this computer. Nothing is uploaded."),
+      h("span", missing.length ? "This browser can't run the tools" : "Runs on this computer. Nothing is uploaded.")),
     cur ? h("button.sb-item.sb-run", { type: "button", title: "Show this run", onclick: () => { selectedJob = null; setActivity(true); go(routeOf(cur)); } },
       h("span.dot", { "data-st": "running" }), h("b", what), ` · ${where}`, cur.stage ? ` · ${cur.stage}` : "", h("span.mono", clock(cur.seconds)),
       q ? h("span.sb-more", `+${q} queued`) : null) : null,
     h("span.sb-space"),
-    project.samples.length ? h("span.sb-item", plural(project.samples.length, "sample")) : null,
-    h("button.sb-item", { type: "button", title: "Processor threads for new runs", onclick: preferences }, `${defaultThreads()} threads`),
+    project.samples.length ? h("span.sb-item.sb-opt", plural(project.samples.length, "sample")) : null,
+    h("button.sb-item.sb-opt", { type: "button", title: "Processor threads for new runs", onclick: preferences }, `${defaultThreads()} threads`),
     storageText ? h("a.sb-item", { href: "#/data", title: "Storage used by this browser for databases and results" }, storageText) : null);
   document.title = (cur ? `${what} ${clock(cur.seconds)} · ` : "") + (active && active.name !== "samples" ? tabTitle(active) + " · " : "") + "Bio-Scry";
 }
@@ -625,7 +626,16 @@ function stopAllRuns() {
   for (const q of queued()) cancelQueued(q.step);
   currentStep()?.stop();
 }
+// On a narrow window (a phone) the navigator is a drawer over the page, and the menus sit at its top.
+const narrow = matchMedia("(max-width: 900px)");
+function setDrawer(open) {
+  $("#app").classList.toggle("nav-open", open);
+  $("#nav-scrim").hidden = !open;
+  $("#nav-btn").setAttribute("aria-expanded", String(open));
+}
+const navShown = () => $("#app").classList.contains(narrow.matches ? "nav-open" : "nav-hidden") === narrow.matches;
 function setNav(open) {
+  if (narrow.matches) return setDrawer(open);
   pref.set("nav.hidden", !open);
   $("#app").classList.toggle("nav-hidden", !open);
 }
@@ -645,7 +655,7 @@ const MENUS = {
     { label: "Preferences…", key: "mod+,", run: preferences },
   ],
   View: () => [
-    { label: "Navigator", key: "mod+B", checked: !$("#app").classList.contains("nav-hidden"), run: () => setNav($("#app").classList.contains("nav-hidden")) },
+    { label: "Navigator", key: "mod+B", checked: navShown(), run: () => setNav(!navShown()) },
     { label: "Activity", key: "mod+J", checked: actOpen, run: () => setActivity(!actOpen) },
     "-",
     ...["system", "light", "dark"].map((t) => ({ label: `${t[0].toUpperCase() + t.slice(1)} appearance`, checked: themePref() === t, run: () => setTheme(t) })),
@@ -740,7 +750,7 @@ addEventListener("keydown", (e) => {
   if (mod && k === "k") { e.preventDefault(); if (!document.querySelector("dialog.palette")) openPalette(); return; }
   if (inDialog) return;
   if (mod && k === "j") { e.preventDefault(); setActivity(!actOpen); }
-  else if (mod && k === "b" && !typing) { e.preventDefault(); setNav($("#app").classList.contains("nav-hidden")); }
+  else if (mod && k === "b" && !typing) { e.preventDefault(); setNav(!navShown()); }
   else if (mod && k === "o") { e.preventDefault(); chooseFiles(currentSample()); }
   else if (mod && k === ",") { e.preventDefault(); preferences(); }
   else if (mod && e.key === "Enter") { e.preventDefault(); runPrimary(); }
@@ -757,6 +767,21 @@ addEventListener("keydown", (e) => {
 });
 
 // --- frame controls ---------------------------------------------------------------------------
+{
+  const place = () => {
+    if (narrow.matches) $("#nav").prepend($("#menubar"));
+    else { $(".titlebar .brand").after($("#menubar")); setDrawer(false); }
+  };
+  narrow.addEventListener("change", place);
+  place();
+  $("#nav-btn").append(icon("menu"));
+  $("#nav-btn").addEventListener("click", () => setDrawer(!$("#app").classList.contains("nav-open")));
+  $("#nav-scrim").addEventListener("click", () => setDrawer(false));
+  $("#nav").addEventListener("click", (e) => { if (e.target.closest("a.tree-item")) setDrawer(false); });
+  addEventListener("hashchange", () => setDrawer(false));
+  addEventListener("click", (e) => { if (e.target.closest?.(".menu-item")) setDrawer(false); }, true);
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#app").classList.contains("nav-open")) setDrawer(false); });
+}
 $("#brand-mark").innerHTML = MARK;
 $("#cmd").addEventListener("click", openPalette);
 $("#cmd kbd").textContent = keyLabel("mod+K");

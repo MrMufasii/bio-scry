@@ -49,6 +49,7 @@ const ICON = {
   sample: '<path d="M8 3h4M8.5 3v5L5 14.5A1.7 1.7 0 0 0 6.5 17h7a1.7 1.7 0 0 0 1.5-2.5L11.5 8V3M7 12h6"/>',
   panel: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 12h14"/>',
   side: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M8 4v12"/>',
+  menu: '<path d="M3.5 6h13M3.5 10h13M3.5 14h13"/>',
   download: '<path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12"/>',
   more: '<circle cx="5" cy="10" r="1.2" fill="currentColor"/><circle cx="10" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/>',
   trash: '<path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6"/>',

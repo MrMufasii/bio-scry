@@ -44,7 +44,10 @@ const UPDATE = {
   chromium: "Update it (Settings > About), then reload this page.",
   firefox: "Update it (Firefox > About Firefox), then reload this page.",
   safari: "Safari is updated with macOS (System Settings > General > Software Update). Chrome, Edge and Firefox work today.",
+  // every browser on an iPhone or iPad is Safari underneath, so another one there does not help
+  ios: "Safari is updated with iOS (Settings > General > Software Update); other browsers on an iPhone or iPad use the same engine. Chrome, Edge and Firefox on a computer work today.",
 };
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 export function checkCapabilities() {
   const hasWasm = typeof WebAssembly === "object";
@@ -57,7 +60,7 @@ export function checkCapabilities() {
       // An unknown browser is judged by what it can do (the checks below). So is Safari:
       // its version number says less than the probe (previews report an older one).
       ok: min == null || b.version >= min || (b.kind === "safari" && hasWasm && validate(MEMORY64_PROBE)),
-      help: min != null ? `This is ${b.name} ${b.version}; version ${min} or newer is needed. ${UPDATE[b.kind]}` : "",
+      help: min != null ? `This is ${b.name} ${b.version}; version ${min} or newer is needed. ${UPDATE[IOS && b.kind === "safari" ? "ios" : b.kind]}` : "",
     },
     {
       key: "isolation",
