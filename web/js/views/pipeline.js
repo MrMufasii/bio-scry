@@ -63,13 +63,14 @@ export function pipelineView(main) {
 
   function update() {
     const list = project.samples;
-    const states = list.map((s) => project.stepDefs(s).map((d) => project.statusOf(s, d.key)));
-    const complete = states.filter((sts) => sts.length && sts.every((x) => x === "done" || x === "skipped") && sts.includes("done")).length;
+    const states = list.map((s) => project.stepDefs(s).filter((d) => !project.isOff(d.key)).map((d) => project.statusOf(s, d.key))); // steps turned off do not count
+    const complete = states.filter((sts) => sts.length && sts.every((x) => x === "done")).length;
+    const partial = states.filter((sts) => sts.includes("skipped")).length;
     const seconds = list.reduce((a, s) => a + project.stepDefs(s).reduce((b, d) => { const st = project.peekStep(s, d.key); return b + (st?.state === "done" ? st.seconds || 0 : 0); }, 0), 0);
     const running = list.filter(project.isBusy).length;
     const todo = list.filter((s) => !s.pipeline && project.stepDefs(s).some((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)) && !project.isOff(d.key)));
     const off = project.PIPELINE_STEPS.filter((p) => project.settings.off.includes(p.id));
-    fill(sub, list.length ? [`${complete} of ${plural(list.length, "sample")} complete`, running ? ` · ${running} running or queued` : "", seconds ? ` · ${clock(seconds)} of computing so far` : "",
+    fill(sub, list.length ? [`${complete} of ${plural(list.length, "sample")} complete`, partial ? ` · ${partial} with skipped steps` : "", running ? ` · ${running} running or queued` : "", seconds ? ` · ${clock(seconds)} of computing so far` : "",
       off.length ? [` · turned off: ${off.map((p) => p.label).join(", ")}`] : "", "."] : "Each sample's steps, side by side.");
     fill(actions,
       h("button.btn", { type: "button", onclick: () => app.pipelineSettings() }, "Pipeline settings"),
