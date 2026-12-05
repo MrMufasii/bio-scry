@@ -15,6 +15,7 @@ import { proteinStats, hydropathy, AA_NAME, AMINO_ACIDS } from "../lib/protein.j
 import { findGuides, offTargets, guideOligos, NUCLEASES } from "../lib/crispr.js";
 import { CODON_TABLES, adaptiveness, cai, optimise, rareCodons, usageFrom } from "../lib/codon.js";
 import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
+import { primerPane } from "./primers.js";
 
 const FEATURE_TYPES = ["CDS", "gene", "promoter", "terminator", "RBS", "rep_origin", "primer_bind", "misc_feature",
   "regulatory", "protein_bind", "tRNA", "rRNA", "ncRNA", "mobile_element", "repeat_region", "oriT", "LTR", "source"];
@@ -512,7 +513,7 @@ export function seqEditView(main, route) {
   // --- the side panel --------------------------------------------------------------------
   const sidePanes = () => (rec?.type === "protein"
     ? { features: "Features", protein: "Protein", find: "Find", about: "About" }
-    : { features: "Features", enzymes: "Enzymes", guides: "Guides", protein: "Protein", find: "Find", about: "About" });
+    : { features: "Features", enzymes: "Enzymes", primers: "Primers", guides: "Guides", protein: "Protein", find: "Find", about: "About" });
   function renderSideTabs() {
     fill(sideTabs, Object.entries(sidePanes()).map(([k, label]) => h("button", { type: "button", role: "tab", "aria-selected": String(pane === k),
       onclick: () => { pane = k; pref.set("seq.pane", k); renderSide(); } }, label)));
@@ -524,6 +525,7 @@ export function seqEditView(main, route) {
     renderSideTabs();
     if (pane === "features") return renderFeaturePane();
     if (pane === "enzymes") return renderEnzymePane();
+    if (pane === "primers") return renderPrimerPane();
     if (pane === "guides") return renderGuidePane();
     if (pane === "protein") return renderProteinPane();
     if (pane === "find") return renderFindPane();
@@ -673,6 +675,25 @@ export function seqEditView(main, route) {
       rec.type !== "protein" ? h("label.field.se-mm", h("span.label", "Allow mismatches"), mismatches) : null,
       rec.type !== "protein" ? h("button.btn.quiet", { type: "button", onclick: orfs }, "List open reading frames") : null,
       out);
+  }
+
+  // --- the primer pane -------------------------------------------------------------------
+  // The pane keeps its own results, so it is made once and asked to redraw.
+  let primers = null;
+  function renderPrimerPane() {
+    primers ||= primerPane({
+      rec: () => rec,
+      // a selection across the origin starts where it starts, not at the smaller number
+      selection: () => ({ start: sel.end < sel.start ? sel.start : Math.min(sel.start, sel.end),
+        end: Math.max(sel.start, sel.end), length: selLength() }),
+      selectedSeq,
+      select: (a, b, o) => select(a, b, o),
+      scrollTo,
+      apply,
+      folder: () => row.folder,
+    });
+    fill(sidePane, primers.el);
+    primers.render();
   }
 
   // --- the protein pane ------------------------------------------------------------------
@@ -1031,6 +1052,7 @@ export function seqEditView(main, route) {
         } },
         "-",
         rec.type !== "protein" && { label: selLength() ? "Optimise the codons of the selection…" : "Optimise the codons…", run: optimiseDialog },
+        rec.type !== "protein" && { label: selLength() ? "Design primers around the selection" : "Design primers", run: () => { pane = "primers"; pref.set("seq.pane", "primers"); renderSide(); } },
         rec.type !== "protein" && { label: "Find CRISPR guides", run: () => { pane = "guides"; pref.set("seq.pane", "guides"); renderSide(); } },
         { label: "Measure the protein", run: () => { pane = "protein"; pref.set("seq.pane", "protein"); renderSide(); } },
         "-",
