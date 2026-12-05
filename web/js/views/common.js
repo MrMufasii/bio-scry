@@ -1,4 +1,5 @@
 // Pieces several views share: a sample's state, its chips, its menu.
+import { buildReport } from "../core/report.js";
 import { h, toast, download, plural, STATUS } from "../ui/dom.js";
 import { ask } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
@@ -69,6 +70,7 @@ export function runPipelines(list) {
 export async function exportResults(list, name = project.projects.current().name) {
   const entries = project.exportEntries(list);
   if (entries.length < 2) return toast("No results to export yet.");
+  try { entries.splice(1, 0, { path: "report.html", blob: new Blob([await buildReport(list)], { type: "text/html" }) }); } catch (err) { console.warn("report not added:", err); }
   const note = toast(`Preparing ${plural(entries.length - 1, "file")}…`, null, 600000);
   try {
     download(name.replace(/[^\w.-]+/g, "_") + "-results.zip", await zip(entries));
@@ -96,6 +98,7 @@ export function sampleMenu(list) {
     list.length > 1 && { label: "Merge into one sample", title: "The selected samples are one isolate: put their files together",
       disabled: list.some(project.isBusy), run: () => project.mergeSamples(list[0], list.slice(1)) },
     "-",
+    { label: list.length > 1 ? `Report for ${list.length} samples` : "Report", run: () => app.openReport(list) },
     { label: "Export results (.zip)", run: () => exportResults(list, one ? one.name : undefined) },
     "-",
     { label: list.length > 1 ? `Remove ${list.length} samples` : "Remove", danger: true, key: "delete", run: () => removeSamples(list) },

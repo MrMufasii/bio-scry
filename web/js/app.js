@@ -16,6 +16,7 @@ import { samplesView } from "./views/samples.js";
 import { sampleView } from "./views/sample.js";
 import { compareView } from "./views/compare.js";
 import { toolView, browserView, dataView, aboutView, browserHost } from "./views/pages.js";
+import { reportView } from "./views/report.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 const TOOL_GROUPS = [
@@ -30,10 +31,10 @@ const TOOL_GROUPS = [
   if (rest.length) TOOL_GROUPS.push(["Other", rest]);
 }
 const toolById = (id) => TOOLS.find((w) => w.id === id);
-const PAGES = { compare: ["Compare", "compare"], browser: ["Genome browser", "browser"],
+const PAGES = { compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
   data: ["Databases & storage", "data"], about: ["Licences & references", "info"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
-  data: dataView, about: aboutView };
+  data: dataView, about: aboutView, report: reportView };
 const projectNow = project.projects.current();
 
 // --- theme --------------------------------------------------------------------------
@@ -65,10 +66,11 @@ function parseRoute(hash = location.hash) {
   const p = (hash.replace(/^#\/?/, "") || "").split("/").map(decodeURIComponent);
   if (p[0] === "s" && project.samples.some((s) => s.id === p[1])) return { name: "sample", id: p[1], key: p[2] || "overview" };
   if (p[0] === "tool" && toolById(p[1])) return { name: "tool", id: p[1] };
+  if (p[0] === "report") return { name: "report", id: project.samples.some((s) => s.id === p[1]) ? p[1] : null };
   if (PAGES[p[0]]) return { name: p[0] };
   return { name: "samples" };
 }
-const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id : r.name);
+const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id : r.name === "report" && r.id ? "report:" + r.id : r.name);
 
 function go(hash) {
   if (location.hash !== hash) location.hash = hash;
@@ -137,6 +139,7 @@ function tabTitle(t) {
   if (t.name === "samples") return "Samples";
   if (t.name === "sample") return project.samples.find((s) => s.id === t.route.id)?.name || "Sample";
   if (t.name === "tool") return toolById(t.route.id).name;
+  if (t.name === "report" && t.route.id) return `${project.samples.find((s) => s.id === t.route.id)?.name || "Sample"}: report`;
   return PAGES[t.name][0];
 }
 function tabIcon(t) {
@@ -173,7 +176,7 @@ function schedule() {
   setTimeout(() => {
     dirty = false;
     // a removed sample takes its tab with it
-    for (const t of tabs.filter((x) => x.name === "sample" && !project.samples.some((s) => s.id === x.route.id))) closeTab(t);
+    for (const t of tabs.filter((x) => (x.name === "sample" || (x.name === "report" && x.route.id)) && !project.samples.some((s) => s.id === x.route.id))) closeTab(t);
     renderChrome();
     active?.view?.update?.();
   }, 80);
@@ -227,7 +230,8 @@ function renderNav() {
       samples.length ? samples : h("p.tree-empty", "Drop FASTQ or FASTA files on the window.")]),
     section("analyses", "Analyses", null, [
       leaf("#/compare", "Compare samples", { ic: icon("tree"), current: r.name === "compare" }),
-      leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" })]),
+      leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" }),
+      leaf("#/report", "Project report", { ic: icon("report"), current: r.name === "report" && !r.id })]),
     section("tools", "Tools", null, TOOL_GROUPS.map(([g, ids]) => {
       const list = ids.map(toolById).filter(Boolean);
       if (!list.length) return null;
@@ -634,6 +638,13 @@ function setDrawer(open) {
   $("#nav-btn").setAttribute("aria-expanded", String(open));
 }
 const navShown = () => $("#app").classList.contains(narrow.matches ? "nav-open" : "nav-hidden") === narrow.matches;
+/** The report of these samples: one sample's own, or the project report for several. */
+function openReport(list) {
+  if (list.length === 1) return go(`#/report/${list[0].id}`);
+  app.reportScope = list.length && list.length < project.samples.length ? list.map((s) => s.id) : null;
+  go("#/report");
+  active?.view?.update?.();
+}
 function setNav(open) {
   if (narrow.matches) return setDrawer(open);
   pref.set("nav.hidden", !open);
@@ -649,6 +660,7 @@ const MENUS = {
     ...project.projects.list().filter((p) => p.id !== projectNow.id).slice(0, 8).map((p) => ({ label: `Open ${p.name}`, run: () => openProject(p.id) })),
     { label: "Projects…", run: manageProjects },
     "-",
+    { label: currentSample() ? `Report for ${currentSample().name}` : selection().length > 1 ? `Report for ${selection().length} samples` : "Project report", disabled: !project.samples.length, run: () => openReport(targets()) },
     { label: "Export results (.zip)…", disabled: !project.samples.length, run: () => exportResults(targets(), currentSample()?.name) },
     { label: "Export the samples table (.tsv)", disabled: !project.samples.length, run: () => download(projectNow.name.replace(/[^\w.-]+/g, "_") + "-samples.tsv", project.summaryTsv()) },
     "-",
@@ -728,6 +740,7 @@ function openPalette() {
       const g = `${picked.length} selected samples`;
       items.push({ group: g, label: "Run pipeline", run: () => runPipelines(picked) },
         { group: g, label: "Compare", run: () => { app.compareScope = picked.map((x) => x.id); go("#/compare"); } },
+        { group: g, label: "Report", run: () => openReport(picked) },
         { group: g, label: "Export results (.zip)", run: () => exportResults(picked) });
     }
     for (const x of project.samples) items.push({ group: "Samples", label: x.name, hint: STATE_LABEL[sampleState(x)], keywords: x.facts.species?.name || "", run: () => go(`#/s/${x.id}`) });
@@ -736,7 +749,7 @@ function openPalette() {
       for (const it of make()) if (it && it !== "-" && !it.disabled) items.push({ group: name, label: it.label.replace(/…$/, ""), key: it.key, run: it.run });
     }
     items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
-      { group: "Go to", label: "Genome browser", run: () => go("#/browser") });
+      { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
     for (const w of TOOLS) items.push({ group: "Tools", label: w.name, hint: w.sub, run: () => go(`#/tool/${w.id}`) });
     return items;
   });
@@ -815,7 +828,7 @@ $("#act-log-save").addEventListener("click", () => {
 }
 
 // --- what the views use ------------------------------------------------------------------------
-Object.assign(app, { go, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
+Object.assign(app, { go, openReport, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
   openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
 
 // A tool's page: the samples' files as input.

@@ -423,7 +423,11 @@ The window works like a desktop application:
 - **Menu bar and command palette** (Ctrl/Cmd+K): every command, sample and tool by name.
   `?` lists the keyboard shortcuts.
 - **Projects** (File menu or the project name): each project has its own samples and
-  results. Export results gives one .zip (`<sample>/<step>/<file>` plus `samples.tsv`).
+  results. Export results gives one .zip (`<sample>/<step>/<file>` plus `samples.tsv`
+  and `report.html`). Report (a sample, a selection or the whole project) writes one
+  self-contained HTML page: key figures, read, assembly, quality, annotation, resistance
+  and plasmid results with charts, then the methods, program versions, reference data and
+  references; it saves as HTML or prints to PDF on A4.
 - **Pipeline settings** (Run menu): which steps "Run pipeline" includes, per project.
   **Preferences**: appearance, processor threads, a notification when runs finish.
 

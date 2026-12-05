@@ -117,6 +117,7 @@ export function sampleView(main, r) {
       h("button.btn.quiet", { type: "button", title: "More", "aria-label": "More actions", onclick: (e) => menu(e.currentTarget, sampleMenu([s]).slice(1)) }, icon("more")),
       project.currentAssembly(s) ? h("button.btn", { type: "button", title: "The assembly, with its annotation if there is one",
         onclick: () => viewGenome(s) }, icon("browser"), "View genome") : null,
+      h("button.btn", { type: "button", title: "This sample's results as one document, to save or print", onclick: () => app.openReport([s]) }, icon("report"), "Report"),
       h("button.btn", { type: "button", onclick: () => app.chooseFiles(s) }, icon("plus"), "Add files"),
       s.pipeline ? h("button.btn", { type: "button", onclick: () => stopSample(s) }, icon("stop"), "Stop pipeline")
         : h("button.btn.primary", { type: "button", disabled: missing.length > 0, onclick: () => project.runPipeline(s) }, icon("play"), "Run pipeline"));

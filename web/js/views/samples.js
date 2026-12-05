@@ -115,6 +115,7 @@ export function samplesView(main) {
           h("button.btn.primary", { type: "button", disabled: missing.length > 0 || list.every((s) => s.pipeline), onclick: () => runPipelines(list) }, icon("play"), "Run pipeline"),
           h("button.btn", { type: "button", title: "Resistance and virulence genes side by side, and a core-genome tree, for these samples",
             onclick: () => { app.compareScope = list.map((s) => s.id); app.go("#/compare"); } }, "Compare"),
+          h("button.btn", { type: "button", title: "One document for these samples: a summary table, then each sample", onclick: () => app.openReport(list) }, "Report"),
           h("button.btn", { type: "button", onclick: () => exportResults(list) }, "Export results"),
           h("button.btn", { type: "button", title: "The selected samples are one isolate: put their files together", disabled: list.some(project.isBusy),
             onclick: () => { project.mergeSamples(list[0], list.slice(1)); select([list[0].id]); } }, "Merge"),
@@ -179,6 +180,7 @@ export function samplesView(main) {
     fill(actions,
       h("button.btn.quiet", { type: "button", title: "More", onclick: (e) => menu(e.currentTarget, [
         { label: "Export the table (.tsv)", run: () => download("samples.tsv", project.summaryTsv(targets)) },
+        { label: "Report", run: () => app.openReport(targets) },
         { label: "Export results (.zip)", run: () => exportResults(targets) },
         "-",
         { label: "Columns…", run: () => menu(actions.firstElementChild, columnItems()) },
