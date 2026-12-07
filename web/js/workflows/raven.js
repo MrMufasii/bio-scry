@@ -1,6 +1,7 @@
 // Fast long-read assembly with Raven 1.8.3 (overlap-layout assembly with two
 // rounds of Racon polishing built in). Runs on the page as one WebAssembly tool.
 import { run as runTool } from "../engine/tools.js";
+import { blobOf } from "../lib/bytes.js";
 
 const READS_RE = /\.(fastq|fq|fasta|fa|fna)(\.gz)?$/i;
 
@@ -78,7 +79,7 @@ export const raven = {
     const res = await runTool("raven", args, null, { files: [], dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
     const outputs = {};
     if (res.code === 0) outputs["assembly.fasta"] = new Blob([res.stdout]);
-    for (const [path, data] of res.changed) if (path === "/work/assembly.gfa") outputs["assembly.gfa"] = new Blob([data]);
+    for (const [path, data] of res.changed) if (path === "/work/assembly.gfa") outputs["assembly.gfa"] = blobOf(data);
     outputs["raven.log"] = new Blob([log.join("\n") + "\n"]);
     return { code: res.code, outputs };
   },

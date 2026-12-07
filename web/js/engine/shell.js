@@ -17,6 +17,7 @@
 // when runPipe answers null, one after another, each given all of the output of
 // the one before.
 // Returns { code, stdout: Uint8Array, stderr: Uint8Array }.
+import { blobOf } from "../lib/bytes.js";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -158,7 +159,7 @@ function expandGlob(FS, cwd, word) {
 }
 
 async function gzipBytes(data, mode) {
-  const s = new Blob([data]).stream().pipeThrough(mode === "d" ? new DecompressionStream("gzip") : new CompressionStream("gzip"));
+  const s = blobOf(data).stream().pipeThrough(mode === "d" ? new DecompressionStream("gzip") : new CompressionStream("gzip"));
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 

@@ -107,7 +107,12 @@ close $fai;
 msg("=== step: map");
 my $rg = "\@RG\\tID:$name\\tSM:$name";
 if ($P->{mapper} eq "minimap2") {
-    run("minimap2 -ax $P->{preset} --secondary=no -t $cpus -R " . sq($rg) . " reference.fa " .
+    # -K 50M: reads are mapped in batches of 50 Mbp instead of minimap2's 500 Mbp.
+    # minimap2 holds two batches and their SAM text at once, so on a large run
+    # (710 Mbp of nanopore reads, -t 7) the 32-bit WebAssembly build peaked at
+    # 3.3 GB and stopped at its 4 GB ceiling ("[morecore] insufficient memory");
+    # with 50M it peaks at 1.5 GB, as fast, and the alignments are identical.
+    run("minimap2 -ax $P->{preset} --secondary=no -K 50M -t $cpus -R " . sq($rg) . " reference.fa " .
         join(" ", map { sq($_) } @long) . " | $sort -o $bam -");
 } else {
     run("bwa index -p tmp/ref reference.fa");

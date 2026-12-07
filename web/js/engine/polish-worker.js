@@ -15,6 +15,7 @@
 // Messages out: { type: "log", text } | { type: "stage", name } | { type: "tool", ... }
 //               | { type: "done", code, outputs: {name: Blob} } | { type: "error", message }
 import { INPUT_ROOT } from "./tools.js";
+import { blobOf } from "../lib/bytes.js";
 import { createPython, PageClient, ROOT } from "./pyenv.js";
 
 const PYODIDE_PACKAGES = ["biopython", "pyyaml"];
@@ -49,7 +50,7 @@ async function tool(name, args) {
 async function readInput(FS, path) {
   const data = FS.readFile(path);
   if (!/\.gz$/i.test(path)) return data;
-  const s = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const s = blobOf(data).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
@@ -127,7 +128,7 @@ pypolca_bridge.run(pypolca_args, tool_names)
     for (const [name, path] of [["polished.fasta", "/work/pypolca/pypolca_corrected.fasta"],
       ["pypolca.report", "/work/pypolca/pypolca.report"], ["pypolca.vcf", "/work/pypolca/pypolca.vcf"]]) {
       const data = read(path);
-      if (data) outputs[name] = new Blob([data]);
+      if (data) outputs[name] = blobOf(data);
     }
   } else {
     outputs["polished.fasta"] = outputs["polypolish.fasta"];

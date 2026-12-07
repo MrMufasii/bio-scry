@@ -1,5 +1,6 @@
 // Small DOM helpers shared by the frame and the views.
 import { formatBp } from "../lib/assembly.js";
+import { blobOf } from "../lib/bytes.js";
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -78,7 +79,7 @@ export const keyLabel = (k) => k.split("+").map((p) => ({ mod: isMac ? "⌘" : "
   .join(isMac ? "" : "+");
 
 export function download(name, data) {
-  const a = h("a", { href: URL.createObjectURL(data instanceof Blob ? data : new Blob([data])), download: name });
+  const a = h("a", { href: URL.createObjectURL(data instanceof Blob ? data : blobOf(data)), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }

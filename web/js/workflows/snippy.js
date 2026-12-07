@@ -20,6 +20,7 @@
 //   snps.annotated.vcf   snps.vcf with snpEff's ANN field in INFO
 //   reference.fa, reference.gff3   the reference as used (from a GenBank file)
 import { chartsHost, figure, split, alongGenome } from "../ui/charts.js";
+import { blobOf } from "../lib/bytes.js";
 import { run as runTool } from "../engine/tools.js";
 import { pairReads } from "./spades.js";
 import { guessPlatform } from "./refasm.js";
@@ -436,7 +437,7 @@ export const snippy = {
       if (!path.startsWith(OUT + "/") || !data) continue;
       const name = path.slice(OUT.length + 1);
       if (name.includes("/") || name === "ref.fa" || name === "ref.fa.fai") continue;
-      outputs[name] = new Blob([data]);
+      outputs[name] = blobOf(data);
     }
     if (!reference.given) outputs["reference.fa"] = reference.refFile;
     if (reference.gffText) outputs["reference.gff3"] = new Blob([reference.gffText]);

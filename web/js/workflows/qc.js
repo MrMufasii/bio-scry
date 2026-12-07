@@ -5,6 +5,7 @@
 // is fracgather (tools/qc): sourmash's sketch + gather against GTDB R214
 // representative genomes, kept in the browser's storage once downloaded.
 import { run as runTool, setDataFiles } from "../engine/tools.js";
+import { blobOf } from "../lib/bytes.js";
 import * as datastore from "../engine/datastore.js";
 import { parseReadstats, guessReadType } from "../lib/reads.js";
 import { formatBp } from "../lib/assembly.js";
@@ -29,7 +30,7 @@ const NS = "http://www.w3.org/2000/svg";
 const qcName = (path) => path.split("/").pop().replace(/\.(fastq|fq)(\.gz)?$/i, "") + ".qc.fastq.gz";
 
 async function gzip(bytes) {
-  const s = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  const s = blobOf(bytes).stream().pipeThrough(new CompressionStream("gzip"));
   return new Response(s).blob();
 }
 
@@ -204,7 +205,7 @@ export const qc = {
       say("$ fastp " + args.join(" "));
       res = await runTool("fastp", args, null, { files: [], dirs: ["/work/out"] }, files, say, {}, { cwd: "/work" });
       for (const [path, data] of res.changed) {
-        if (path.startsWith("/work/out/")) { outputs[path.slice(10)] = new Blob([data]); kept[path.slice(10)] = data; }
+        if (path.startsWith("/work/out/")) { outputs[path.slice(10)] = blobOf(data); kept[path.slice(10)] = data; }
       }
     } else if (values["long-filter"] === "chopper") {
       if (reads.length > 1) throw new Error("chopper takes one long-read file; add one file at a time.");

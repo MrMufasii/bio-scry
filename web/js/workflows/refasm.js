@@ -16,6 +16,7 @@
 //
 // Both drivers are the ones tools/refasm/test-node.sh compares with native runs.
 import { run as runTool, serveTools } from "../engine/tools.js";
+import { blobOf } from "../lib/bytes.js";
 import { pairReads } from "./spades.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -616,7 +617,7 @@ async function runConsensus(plan, files, say, env) {
     if (!path.startsWith(OUT + "/") || !data) continue;
     const name = path.slice(OUT.length + 1);
     if (name.includes("/") || name === "reference.fa.fai") continue; // (tmp/: the mapper's index)
-    outputs[name] = new Blob([data]);
+    outputs[name] = blobOf(data);
   }
   return { code: res.code, outputs };
 }

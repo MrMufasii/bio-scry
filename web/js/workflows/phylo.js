@@ -3,6 +3,7 @@
 // FastTree or IQ-TREE 2 for a maximum-likelihood tree. Everything runs in this
 // browser.
 import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
+import { blobOf } from "../lib/bytes.js";
 import { tools as snippyTools } from "./snippy.js";
 import { parseNewick, midpointRoot, ladderize, drawTree } from "../lib/tree.js";
 import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
@@ -253,7 +254,7 @@ export const phylo = {
       { files: coreFiles, dirs: ["/work"] }, files, say, env, { cwd: "/work", liveStdout: true });
     const keep = (res) => {
       for (const [path, data] of res.changed) {
-        if (/^\/work\/[^/]+$/.test(path)) outputs[path.slice(6)] = new Blob([data]);
+        if (/^\/work\/[^/]+$/.test(path)) outputs[path.slice(6)] = blobOf(data);
       }
     };
     keep(core);
@@ -290,7 +291,7 @@ export const phylo = {
       say("$ iqtree2 " + args.join(" ").replaceAll("/work/", ""));
       const iq = await runTool("iqtree2", args, null, alnBundle, [], say, {}, { cwd: "/work", liveStdout: true });
       const made = new Map(iq.changed || []);
-      const take = (file, as) => { const data = made.get("/work/" + file); if (data) outputs[as] = new Blob([data]); };
+      const take = (file, as) => { const data = made.get("/work/" + file); if (data) outputs[as] = blobOf(data); };
       take("iqtree.iqtree", "core.iqtree");
       take("iqtree.log", "core.iqtree.log");
       if (iq.code === 0) {
