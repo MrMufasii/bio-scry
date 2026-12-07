@@ -24,6 +24,7 @@ async function init(m) {
   client = new PageClient(pyodide.FS, () => {}); // helpers don't echo each tool call
   client.env = m.env || {};
   self.bioRunTool = (name, args, stdin) => client.runTool(name, args, stdin);
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
   self.bioRoot = ROOT; // for setup code that fetches files of the site
   await pyodide.runPythonAsync(`
 import sys
@@ -46,7 +47,11 @@ async function job(m) {
       FS.writeFile(path, new Uint8Array(0));
     }
   }
+  const t0 = performance.now();
   const out = await runJob.callPromising(m.module, m.func, m.ctx || null, m.callId, m.job);
+  // (for memory work: a Python's heap only grows, so this is the most it held)
+  self.postMessage({ type: "timing", text: `python helper job ${m.job} | run ${((performance.now() - t0) / 1000).toFixed(2)} s` +
+    ` | mem ${(pyodide._module.HEAP8.length / 2 ** 20).toFixed(0)} MB` });
   const bytes = out.toJs();
   out.destroy();
   return bytes;

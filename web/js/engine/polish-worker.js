@@ -116,6 +116,8 @@ async function runPolish({ files, args }) {
     { const p = pyodide.toPy(pyArgs); pyodide.globals.set("pypolca_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
     { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
     self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+    self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+    self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
     code = await pyodide.runPythonAsync(`
 import os, sys
 sys.path[:0] = ["/opt"]

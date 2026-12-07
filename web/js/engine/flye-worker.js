@@ -50,6 +50,8 @@ async function runFlye({ files, args, env, pythonWorkers }) {
 
   // Python -> JS bridges (awaited from Python via JSPI run_sync).
   self.bioRunTool = (name, toolArgs, stdin) => client.runTool(name, toolArgs, stdin);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
   self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
     client.parallelMap(module, func, ctx, njobs, shared, workers);
 

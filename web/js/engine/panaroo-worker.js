@@ -67,6 +67,8 @@ async function runPanaroo({ files, args }) {
   FS.mkdirTree(OUT_DIR);
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
 
   { const p = pyodide.toPy(args); pyodide.globals.set("panaroo_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   const code = await pyodide.runPythonAsync(`

@@ -1,7 +1,7 @@
 // Page side of parallel Python stages. The coordinator worker (e.g. Flye's
 // driver) asks for a "pmap": N jobs of one Python function. The page starts
-// helper workers (py-helper-worker.js) on first use, keeps them for the whole
-// run, gives each idle helper the next job, and returns results in job order.
+// helper workers (py-helper-worker.js) on first use, gives each idle helper the
+// next job, returns results in job order, and ends the helpers (see pmap).
 //
 // Helpers are started by the page, not by the coordinator, because nested
 // workers (a worker starting workers) are not reliable in every browser.
@@ -28,6 +28,7 @@ export function servePython(coordinator, { inputs, onLine, packages, setup }) {
         const m = e.data;
         if (m.type === "ready") resolve();
         else if (m.type === "log" && /failed to start/.test(m.text)) reject(new Error(m.text));
+        else if (m.type === "timing") console.debug("[timing] " + m.text);
         else if (m.type === "job-result") {
           const p = h.pending.get(m.jobId);
           h.pending.delete(m.jobId);
@@ -73,6 +74,13 @@ export function servePython(coordinator, { inputs, onLine, packages, setup }) {
       }
     }));
     onLine(`Parallel stage done: ${m.njobs} jobs on ${n} workers in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    // The helpers go when their stage is done, and the next stage starts new ones
+    // (a few seconds). A Python's memory only grows: each helper keeps the most
+    // it ever held (a region's alignments, parsed), and eight of them kept for the
+    // whole run held ~4 GB on a 480 Mb read set between stages, where nothing
+    // needs them. Results do not depend on which helper ran a job.
+    for (const h of pool) h.worker.terminate();
+    helpers.splice(0, helpers.length, ...helpers.filter((h) => !pool.includes(h)));
     return results;
   }
 

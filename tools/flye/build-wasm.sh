@@ -59,6 +59,11 @@ sed -i.orig 's/\[SAMTOOLS_BIN, "index", "-c", "-@", "4", out_file\]/[SAMTOOLS_BI
     flye/polishing/alignment.py && rm -f flye/polishing/alignment.py.orig
 grep -q '\[SAMTOOLS_BIN, "index", "-c", out_file\]' flye/polishing/alignment.py ||
     { echo "flye/polishing/alignment.py: index call not found" >&2; exit 1; }
+# Browser: stream minimap2 | samtools view | samtools sort, in smaller batches
+# (same output, a fraction of the memory; see the script).
+if [ "$TARGET" = web ] && ! grep -q "patch-web-alignment" flye/polishing/alignment.py; then
+    python3 "$HERE/patch-web-alignment.py" flye/polishing/alignment.py
+fi
 
 # --- 2. common flags -------------------------------------------------------------
 # -msimd128 + -msse4.1: Emscripten maps SSE intrinsics onto 128-bit WebAssembly SIMD.

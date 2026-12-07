@@ -39,6 +39,8 @@ async function runScaffold({ files, args }) {
   FS.mkdirTree(OUT);
   client = new PageClient(FS, log);
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
 
   const argv = ["--ref", args.ref, "--contigs", args.contigs, "--outdir", OUT, "--name", args.name,
     "--threads", String(args.threads || 1), "--min-unique", String(args.minUnique ?? 1000),

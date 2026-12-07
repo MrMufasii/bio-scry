@@ -13,7 +13,7 @@
 //             an accel build such as $BUILD_ROOT/dist-web/flye-accel).
 // --tools:    command names biobridge sends to native processes.
 // Process pools / multiprocessing run inline (biobridge), in this one Python.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
@@ -52,19 +52,72 @@ for (const root of ["/Users", "/private", "/opt/homebrew", "/home", "/var/folder
 FS.mkdirTree("/opt");
 FS.writeFile("/opt/biobridge.py", fs.readFileSync(path.join(REPO, "web/py/biobridge.py"), "utf8"));
 
+// (as the page does: both streams, and the order they were written in as runs
+// [fd, bytes, ...], from which biobridge rebuilds 2>&1 output; tools.js: WriteOrder)
+function addRun(order, fd, n) {
+  if (order.length && order[order.length - 2] === fd) order[order.length - 1] += n;
+  else order.push(fd, n);
+}
 globalThis.bioRunTool = (name, args, stdin, cwd) => new Promise((resolve, reject) => {
   const p = spawn(name, Array.from(args, String), { cwd: cwd || process.cwd(), stdio: ["pipe", "pipe", "pipe"] });
-  const o = [], e = [], c = [];
-  p.stdout.on("data", (d) => { o.push(d); c.push(d); });
-  p.stderr.on("data", (d) => { e.push(d); c.push(d); });
+  const o = [], e = [], order = [];
+  p.stdout.on("data", (d) => { o.push(d); addRun(order, 1, d.length); });
+  p.stderr.on("data", (d) => { e.push(d); addRun(order, 2, d.length); });
   p.on("error", reject);
   p.on("close", (code) => resolve({
     code: code ?? 1,
-    stdout: new Uint8Array(Buffer.concat(o)), stderr: new Uint8Array(Buffer.concat(e)),
-    combined: new Uint8Array(Buffer.concat(c)),
+    stdout: new Uint8Array(Buffer.concat(o)), stderr: new Uint8Array(Buffer.concat(e)), order,
   }));
   if (stdin) p.stdin.end(Buffer.from(stdin)); else p.stdin.end();
 });
+// Tools piped into each other (biobridge streams `a | b`): real processes joined
+// by real pipes, as the page joins tool instances (tools.js: runDriverPipeline).
+// PIPES=0 answers null, so biobridge falls back to running them one by one.
+globalThis.bioPipeCalls = 0;
+globalThis.bioRunPipeline = (stages) => {
+  if (process.env.PIPES === "0") return Promise.resolve(null);
+  globalThis.bioPipeCalls++;
+  const procs = Array.from(stages, (st) => spawn(st.name, Array.from(st.args, String),
+    { cwd: st.cwd || process.cwd(), stdio: ["pipe", "pipe", "pipe"] }));
+  return Promise.all(procs.map((p, i) => new Promise((resolve, reject) => {
+    const o = [], e = [], order = [];
+    const last = i === procs.length - 1;
+    if (last) p.stdout.on("data", (d) => { o.push(d); addRun(order, 1, d.length); });
+    else p.stdout.pipe(procs[i + 1].stdin);
+    p.stderr.on("data", (d) => { e.push(d); addRun(order, 2, d.length); });
+    p.on("error", reject);
+    p.on("close", (code) => resolve({
+      code: code ?? 1,
+      stdout: new Uint8Array(Buffer.concat(o)), stderr: new Uint8Array(Buffer.concat(e)), order,
+    }));
+    if (i === 0) { const st = stages[0]; if (st.stdin) p.stdin.end(Buffer.from(st.stdin)); else p.stdin.end(); }
+  })));
+};
+// A tool whose stdout Python reads as it is written (tools.js / pyenv.js:
+// runStreamed): here the process runs to its end first, then its output is read
+// through the same reader interface (read(dst) -> byte count, 0 at the end).
+// STREAM=0 leaves it out, so biobridge runs such tools whole as before.
+globalThis.bioStreamCalls = 0;
+if (process.env.STREAM !== "0") globalThis.bioRunStreamed = (name, args, stdin, cwd) => {
+  globalThis.bioStreamCalls++;
+  const r = spawnSync(name, Array.from(args, String), { cwd: cwd || process.cwd(),
+    input: stdin ? Buffer.from(stdin) : Buffer.alloc(0), maxBuffer: 1 << 30 });
+  const out = r.stdout;
+  let pos = 0, closed = false;
+  const reader = {
+    read(dst) {
+      if (closed) return 0;
+      const n = Math.min(dst.length, out.length - pos);
+      dst.set(out.subarray(pos, pos + n));
+      pos += n;
+      return n;
+    },
+    close() { closed = true; },
+  };
+  const stderr = new Uint8Array(r.stderr);
+  return { reader, done: Promise.resolve({ code: r.status ?? 1, stdout: new Uint8Array(0), stderr,
+    order: stderr.length ? [2, stderr.length] : [] }) };
+};
 globalThis.bioParallelMap = () => { throw new Error("no helper Pythons under Node"); };
 
 pyodide.globals.set("script", path.resolve(script));

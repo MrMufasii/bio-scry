@@ -1,7 +1,8 @@
 // Shared setup for workers that run Python drivers (the coordinator and helpers):
 // a Pyodide instance with biobridge and the driver's package, plus a client that
 // sends tool runs (and parallel stages) to the page and waits for the replies.
-import { FileSync, collectFiles, applyChanges, fileStamp } from "./tools.js";
+import { FileSync, collectFiles, applyChanges, fileStamp, driverBytes, staleFiles } from "./tools.js";
+import { PipeReader, createPipe } from "./pipe.js";
 import { loadPyodide } from "../../vendor/pyodide/pyodide.mjs";
 
 export const ROOT = new URL("../../", import.meta.url).href; // web/
@@ -24,6 +25,11 @@ export async function createPython(packages, log, env) {
   return pyodide;
 }
 
+/** Buffers of bundle files to transfer: copies only (large files are shared, see driverBytes). */
+function owned(files) {
+  return files.map(([, data]) => data.buffer).filter((b) => b instanceof ArrayBuffer);
+}
+
 /** Requests from a worker to the page, matched to replies by id. */
 export class PageClient {
   constructor(FS, log) {
@@ -40,9 +46,16 @@ export class PageClient {
   }
 
   request(type, payload, transfer = []) {
+    this.forgetStale();
     const id = this.nextId++;
     self.postMessage({ type, id, ...payload }, transfer);
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+
+  /** Tell the page to drop its copies of files this driver removed or changed (see staleFiles). */
+  forgetStale() {
+    const stale = staleFiles(this.FS, this.sync);
+    if (stale.length) self.postMessage({ type: "forget", files: stale });
   }
 
   /** Handle a reply message; returns true if it was one. */
@@ -59,13 +72,73 @@ export class PageClient {
     const argv = Array.from(args, String);
     this.log("$ " + name + " " + argv.join(" "));
     const bundle = collectFiles(this.FS, argv, this.sync, this.syncRoots);
-    const transfer = bundle.files.map(([, data]) => data.buffer);
+    const transfer = owned(bundle.files);
     const input = stdin ? new Uint8Array(stdin) : null;
     if (input) transfer.push(input.buffer);
     const opts = { ...this.toolOpts, cwd: cwd || undefined };
     const res = await this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer);
     applyChanges(this.FS, res.changed, this.sync);
-    return { code: res.code, stdout: res.stdout, stderr: res.stderr, combined: res.combined };
+    return { code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order };
+  }
+
+  /**
+   * Run a tool with its stdout coming through a pipe as it is written, for Python
+   * that reads it line by line (biobridge: Flye reads each region's alignments
+   * from `samtools view`). Python then holds what it keeps, as native Flye does,
+   * not the whole output again as one buffer and as a bytes copy of it (on a
+   * 480 Mb read set, seven parallel jobs held 3.5 GB that way). Returns at once:
+   * { reader } (a PipeReader: read() blocks this worker until the tool writes;
+   * 0 at the end) and { done }, the run's result once it has finished (stdout empty).
+   */
+  runStreamed(name, args, stdin, cwd) {
+    const argv = Array.from(args, String);
+    this.log("$ " + name + " " + argv.join(" "));
+    const bundle = collectFiles(this.FS, argv, this.sync, this.syncRoots);
+    const transfer = owned(bundle.files);
+    const input = stdin ? new Uint8Array(stdin) : null;
+    if (input) transfer.push(input.buffer);
+    const pipe = createPipe();
+    const opts = { ...this.toolOpts, cwd: cwd || undefined, pipeOut: pipe };
+    const done = this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer)
+      .then((res) => {
+        applyChanges(this.FS, res.changed, this.sync);
+        return { code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order };
+      });
+    done.catch(() => {}); // (biobridge waits on it after reading; not unhandled meanwhile)
+    return { reader: new PipeReader(pipe), done };
+  }
+
+  /**
+   * Run tools at the same time, each one's stdout into the next one's stdin
+   * through a pipe (biobridge: `minimap2 ... | samtools view ...`). Resolves to
+   * their results in order, or null when the page cannot stream (biobridge then
+   * runs them one after another). Files the page holds go as references; new ones
+   * are sent with the stages but not recorded as held (the stages run on other
+   * tool hosts, not the one later runs find them on).
+   * @param {{name: string, args: string[], stdin?: Uint8Array, cwd?: string}[]} stages
+   */
+  async runPipeline(stages) {
+    // (outputs the page keeps stay on the host that made them: not for pipe hosts)
+    if (this.toolOpts.keepOutputs) return null;
+    const sync = this.sync;
+    const lookOnly = {
+      sent: { get: (p) => sync.sent.get(p), set() {} },
+      external: { get: (p) => sync.external.get(p), delete() {} },
+    };
+    const transfer = [];
+    const msgs = Array.from(stages, (st) => {
+      const args = Array.from(st.args, String);
+      this.log("$ " + st.name + " " + args.join(" ") + (st === stages[stages.length - 1] ? "" : " |"));
+      const bundle = collectFiles(this.FS, args, lookOnly, this.syncRoots);
+      transfer.push(...owned(bundle.files));
+      const stdin = st.stdin ? new Uint8Array(st.stdin) : null;
+      if (stdin) transfer.push(stdin.buffer);
+      return { name: st.name, args, stdin, bundle, env: this.env, opts: { ...this.toolOpts, cwd: st.cwd || undefined } };
+    });
+    const results = await this.request("tool-pipe", { stages: msgs }, transfer);
+    if (!results) return null;
+    for (const res of results) applyChanges(this.FS, res.changed, this.sync);
+    return results.map((res) => ({ code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order }));
   }
 
   /** Make sure the page holds the current version of these files. */
@@ -80,8 +153,8 @@ export class PageClient {
       }
       const held = this.sync.sent.get(path);
       if (!held || held.st !== st) {
-        const data = this.FS.readFile(path);
-        self.postMessage({ type: "share", path, stamp: st, data }, [data.buffer]);
+        const data = driverBytes(this.FS, path);
+        self.postMessage({ type: "share", path, stamp: st, data }, data.buffer instanceof ArrayBuffer ? [data.buffer] : []);
         this.sync.sent.set(path, { st, key: st });
       }
       refs.push([path, this.sync.sent.get(path).key]);
