@@ -61,6 +61,8 @@ async function runBakta({ files, args, data, pythonWorkers, concurrentRna }) {
   FS.mkdirTree("/work/tmp");
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
   // Process pools (the sORF overlap filter) run in helper Pythons on the page.
   self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
     client.parallelMap(module, func, ctx, njobs, shared, workers);

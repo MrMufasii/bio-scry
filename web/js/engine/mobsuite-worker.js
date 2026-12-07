@@ -64,6 +64,8 @@ async function runMob({ files, args, data }) {
   FS.mkdirTree(OUT_DIR);
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
 
   // One MOB-suite run per entry of args.argv (mob_typer: one per plasmid file).
   pyodide.globals.set("mob_program", args.program);

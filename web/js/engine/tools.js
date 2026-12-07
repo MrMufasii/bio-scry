@@ -145,11 +145,55 @@ export function collectFiles(hostFS, args, sync, roots = []) {
     if (held && held.st === st) {
       refs.push([p, held.key]);
     } else {
-      files.push([p, hostFS.readFile(p), st]);
+      files.push([p, driverBytes(hostFS, p), st]);
       sync?.sent.set(p, { st, key: st });
     }
   }
   return { files, refs, dirs: [...dirs] };
+}
+
+// Driver files at least this large go to the page in shared memory: the driver
+// and the page then hold one copy between them, not one each (Flye's BAMs and
+// bubbles, 0.5 GB on a 480 Mb read set, were in both). Smaller ones are copied.
+const SHARE_DRIVER_FILE = 1 << 20;
+
+/**
+ * A driver file's bytes to send to the page: a copy, or for a large file a view
+ * of the shared memory its MEMFS node is moved to (once; see sharedView). The
+ * driver's later writes either grow the file, which gives the node a new array
+ * of its own, or replace it; either changes its stamp, so the page's copy is not
+ * used again (see FileSync, forgetFiles). Not transferable: send it as it is.
+ */
+export function driverBytes(FS, path) {
+  const size = FS.stat(path).size;
+  return size >= SHARE_DRIVER_FILE ? sharedView(FS, path) : FS.readFile(path);
+}
+
+/**
+ * Files the page holds for this driver that the driver has since removed or
+ * changed: [path, key] to give to forgetFiles, and no longer recorded as held.
+ * A deleted BAM otherwise stayed in the page's memory for the rest of the run.
+ */
+export function staleFiles(FS, sync) {
+  const stale = [];
+  for (const [path, held] of sync.sent) {
+    let st = null;
+    try { st = stamp(FS, path); } catch (_) { /* deleted */ }
+    if (st === held.st) continue;
+    sync.sent.delete(path);
+    stale.push([path, held.key]);
+  }
+  return stale;
+}
+
+/** Drop the page's copies of driver files the driver no longer has ([path, key],
+ * see staleFiles): each only if the copy held is that version. */
+export function forgetFiles(stale) {
+  if (!stale?.length) return;
+  if (ON_PAGE) { toolHost().postMessage({ type: "forget", files: stale }); return; }
+  for (const [path, key] of stale) {
+    if (fileCache.get(path)?.stamp === key) fileCache.delete(path);
+  }
 }
 
 /** Stamp ("mtime:size") of a file in an Emscripten FS, for FileSync. */
@@ -167,7 +211,9 @@ export function fileStamp(FS, path) {
 export function applyChanges(hostFS, changed, sync) {
   for (const [path, data, key] of changed) {
     mkdirTree(hostFS, dirname(path));
-    hostFS.writeFile(path, data || new Uint8Array(0));
+    // (the bytes came in a message: the driver's now, kept without a copy)
+    if (data?.length) hostFS.writeFile(path, data, { canOwn: true });
+    else hostFS.writeFile(path, new Uint8Array(0));
     if (!sync || !key) continue;
     const st = stamp(hostFS, path);
     if (data) {
@@ -326,7 +372,7 @@ function newHost(pipe = false) {
       runPipeline(m).then((results) => {
         const transfer = new Set();
         for (const r of results || []) {
-          for (const b of [r.stdout, r.stderr, r.combined, ...r.changed.map(([, d]) => d)]) {
+          for (const b of [r.stdout, r.stderr, ...r.changed.map(([, d]) => d)]) {
             if (b?.buffer instanceof ArrayBuffer) transfer.add(b.buffer);
           }
         }
@@ -407,14 +453,14 @@ function pickHost() {
  * or null when streaming is off or there are not enough hosts (the program then
  * runs the stages one after another).
  */
-function runPipeline(m) {
+function runPipeline(m, lineSink = null) {
   if (!streamPipes) return Promise.resolve(null);
   const free = hosts.filter((h) => h.pipe && h.busy === 0);
   let pipeHosts = hosts.filter((h) => h.pipe).length;
   while (free.length < m.stages.length && pipeHosts < PIPE_HOSTS) { free.push(newHost(true)); pipeHosts++; }
   if (free.length < m.stages.length) return Promise.resolve(null);
   // (hosts are taken synchronously below: runOnHost marks them busy)
-  const onLine = hostCalls.get(m.parentId)?.onLine || null;
+  const onLine = lineSink || hostCalls.get(m.parentId)?.onLine || null;
   const files = (m.inputs || []).map((id) => inputFiles.get(id)).filter(Boolean);
   const runs = m.stages.map((st, i) => runOnHost(st.name, st.args, st.stdin, st.bundle, files,
     onLine, st.env, st.opts, [], free[i]));
@@ -423,6 +469,38 @@ function runPipeline(m) {
     for (const st of m.stages) for (const sab of [st.opts.pipeIn, st.opts.pipeOut]) if (sab) breakPipe(sab);
     throw err;
   })));
+}
+
+/**
+ * A driver's pipeline (`minimap2 ... | samtools view ...` from Flye's Python):
+ * its stages at the same time, each on a pipe host, stdout to the next stage's
+ * stdin through a pipe, so the stream between them never sits in memory whole
+ * (for Flye: every read's alignment, several GB on a large read set). The stages'
+ * files must all be in their bundles (no refs: pipe hosts hold no driver files).
+ * Resolves to their results in order, or null when streaming is not available
+ * (the driver then runs them one after another).
+ */
+async function runDriverPipeline(stages, inputs, onLine) {
+  if (!streamPipes || stages.length < 2) return null;
+  // files the first host holds (refs): handed over in shared memory, not copied
+  for (const st of stages) {
+    if (!st.bundle?.refs?.length) continue;
+    const shared = await hostCall({ type: "export", refs: st.bundle.refs });
+    st.bundle = { ...st.bundle, files: [...st.bundle.files, ...shared], refs: [] };
+  }
+  const ids = (inputs || []).map((file) => {
+    if (!inputIds.has(file)) { inputIds.set(file, inputIds.size + 1); inputFiles.set(inputIds.size, file); }
+    return inputIds.get(file);
+  });
+  const pipes = stages.slice(1).map(() => createPipe());
+  return runPipeline({
+    inputs: ids,
+    parentId: null,
+    stages: stages.map((st, i) => ({
+      name: st.name, args: st.args, stdin: i === 0 ? st.stdin : null, bundle: st.bundle, env: st.env,
+      opts: { ...st.opts, pipeIn: pipes[i - 1] || null, pipeOut: pipes[i] || null },
+    })),
+  }, onLine);
 }
 
 function hostCall(msg, transfer = [], onLine = null, h = firstHost()) {
@@ -583,6 +661,24 @@ function fileView(FS, path) {
   return FS.readFile(path);
 }
 
+/** A file's bytes as an array of their own (to transfer): the MEMFS node's own
+ * array when the file fills most of it, else a copy. Never an array the file
+ * shares (copyOnWrite): that one belongs to the page's cache. */
+function ownedBytes(FS, path) {
+  try {
+    const node = FS.lookupPath(path, { follow: true }).node;
+    const c = node.contents;
+    const n = node.usedBytes;
+    if (c instanceof Uint8Array && !node.cowShared && c.buffer instanceof ArrayBuffer &&
+        c.byteOffset === 0 && c.buffer.byteLength - n <= (n >> 3)) {
+      node.contents = null; // (the instance is done with it)
+      node.usedBytes = 0;
+      return c.subarray(0, n);
+    }
+  } catch (_) { /* fall back */ }
+  return FS.readFile(path);
+}
+
 /** A file's bytes in shared memory, so that tool instances on other hosts get
  * them without a copy: the file is moved there once (its MEMFS node then holds
  * the shared array; a later write that grows it gives it an ordinary one again). */
@@ -644,6 +740,25 @@ export function shareFile(path, stamp, data) {
   fileCache.set(path, { stamp, data });
 }
 
+/**
+ * Files this host holds for a driver ([path, key] refs, see FileSync), as views
+ * of shared memory, so that tool instances on other hosts can use them without a
+ * copy. A file is moved to shared memory once (the cache then holds the shared
+ * array). Entries: [path, data, key].
+ */
+export function exportShared(refs) {
+  return refs.map(([path, key]) => {
+    const cached = fileCache.get(path);
+    if (!cached || cached.stamp !== key) throw new Error(`File not available on the page: ${path} (${key})`);
+    if (!(cached.data.buffer instanceof SharedArrayBuffer)) {
+      const shared = new Uint8Array(new SharedArrayBuffer(cached.data.length));
+      shared.set(cached.data);
+      cached.data = shared;
+    }
+    return [path, cached.data, key];
+  });
+}
+
 export function clearFileCache() {
   if (ON_PAGE) {
     dataMsg = null;
@@ -688,6 +803,112 @@ const inputCache = new WeakMap(); // File -> Promise<Uint8Array>
 function inputBytes(file) {
   if (!inputCache.has(file)) inputCache.set(file, file.arrayBuffer().then((b) => new Uint8Array(b)));
   return inputCache.get(file);
+}
+
+// Inputs and reference data files at least this large are read from their File
+// as the tool reads them, not copied into memory first: a 2 GB read set or a
+// 1.5 GB database otherwise takes that much memory for the whole run, which on
+// an ordinary 16 GB computer is the difference between running and swapping. A tool's file
+// reads are made on its host's thread (a worker), where FileReaderSync reads a
+// slice of a File (disk-backed: the user's file, or the browser's storage)
+// synchronously. Reads go through a small cache of aligned blocks, so sequential
+// reads cost one slice per block and scattered ones (an index, a database page)
+// re-read nothing they just read.
+export const LAZY_INPUT = 64 << 20;
+const LAZY_BLOCK = 1 << 20;
+const LAZY_BLOCKS = 16; // per file: 16 MB at most
+const canReadLazily = typeof FileReaderSync === "function";
+
+/** Place `file` at `path` as a read-only file whose bytes are read on demand. */
+function lazyFile(FS, path, file) {
+  const node = FS.mknod(path, 0o100444, 0); // a regular MEMFS file, read-only
+  node.contents = null;
+  node.usedBytes = file.size; // (MEMFS reports the size and seeks from this)
+  const reader = new FileReaderSync();
+  const slice = (start, end) => new Uint8Array(reader.readAsArrayBuffer(file.slice(start, end)));
+  const blocks = new Map(); // block start -> bytes, least recently used first
+  const block = (start) => {
+    let data = blocks.get(start);
+    if (data) blocks.delete(start);
+    else {
+      data = slice(start, Math.min(file.size, start + LAZY_BLOCK));
+      if (blocks.size >= LAZY_BLOCKS) blocks.delete(blocks.keys().next().value);
+    }
+    blocks.set(start, data);
+    return data;
+  };
+  const memfs = node.stream_ops;
+  node.stream_ops = {
+    ...memfs,
+    read(_stream, buffer, offset, length, position) {
+      position = Number(position);
+      const end = Math.min(file.size, position + Number(length));
+      if (end <= position) return 0;
+      const dst = new Uint8Array(buffer.buffer, buffer.byteOffset + Number(offset), end - position);
+      if (end - position >= 4 * LAZY_BLOCK) { dst.set(slice(position, end)); return end - position; }
+      for (let pos = position; pos < end;) {
+        const start = pos - (pos % LAZY_BLOCK);
+        const data = block(start);
+        const n = Math.min(end, start + data.length) - pos;
+        dst.set(data.subarray(pos - start, pos - start + n), pos - position);
+        pos += n;
+      }
+      return end - position;
+    },
+    write() { throw new FS.ErrnoError(2); }, // (read-only)
+    mmap(stream, ...rest) { // rare: give the file its bytes, then map them as MEMFS does
+      if (!node.contents) { node.contents = slice(0, file.size); blocks.clear(); }
+      return memfs.mmap(stream, ...rest);
+    },
+  };
+}
+
+/** A MEMFS file whose bytes are shared (canOwn): its first write gives it a copy of its own. */
+function copyOnWrite(FS, path) {
+  const node = FS.lookupPath(path, { follow: true }).node;
+  node.cowShared = true;
+  const ops = node.stream_ops;
+  node.stream_ops = {
+    ...ops,
+    write(stream, ...rest) {
+      if (node.cowShared) {
+        if (node.contents) node.contents = node.contents.slice(0, node.usedBytes);
+        node.cowShared = false;
+      }
+      return ops.write(stream, ...rest);
+    },
+  };
+}
+
+/** Place an input or data file: on demand when large (lazyFile), else in memory, shared. */
+async function placeFile(FS, path, file) {
+  if (canReadLazily && file.size >= LAZY_INPUT && !inputCache.has(file)) lazyFile(FS, path, file);
+  else FS.writeFile(path, await inputBytes(file), { canOwn: true });
+}
+
+/**
+ * The order a tool wrote its stdout and stderr in, as runs [fd, bytes, fd, bytes,
+ * ...]: enough to rebuild "2>&1" output from the two streams (biobridge does,
+ * when a driver asks for it) without keeping a third copy of the output, which
+ * for a tool printing hundreds of MB was hundreds of MB more.
+ */
+class WriteOrder {
+  constructor() {
+    this.runs = [];
+  }
+  add(fd, c) {
+    if (c === null) return;
+    this.addBytes(fd, 1);
+  }
+  addBytes(fd, n) {
+    const r = this.runs;
+    if (r.length && r[r.length - 2] === fd) r[r.length - 1] += n;
+    else r.push(fd, n);
+  }
+  /** A sink for fastStdio. */
+  sink(fd) {
+    return { pushBytes: (chunk) => this.addBytes(fd, chunk.length) };
+  }
 }
 
 // Growable byte buffer fed one byte at a time by Emscripten's stdout/stderr hooks.
@@ -736,6 +957,9 @@ class ByteSink {
     }
   }
   bytes() {
+    // (the buffer itself when the output fills most of it: a region's SAM text
+    // for Flye can be hundreds of MB, and seven of them at once)
+    if (this.len >= this.buf.length - (this.buf.length >> 2)) return this.buf.subarray(0, this.len);
     return this.buf.slice(0, this.len);
   }
 }
@@ -839,7 +1063,27 @@ async function runHere(name, args, stdin, bundle, inputs, onStderrLine, env, opt
     return await runInstance(name, args, stdin, bundle, inputs, onStderrLine, env, opts);
   } finally {
     live--;
+    // (after the result has gone; again as the tool's threads end, a moment later)
+    if (!live) for (const ms of [0, 500, 2000, 5000]) setTimeout(release, ms);
   }
+}
+
+// Chrome gives a finished tool's memory (its WebAssembly memory: GBs for
+// minimap2 on a large read set) back to the system only at this worker's next
+// full garbage collection, which an idle worker makes 15 to 30 s later, and
+// ending the worker frees it no sooner (measured). Native tools give theirs back
+// as they exit; here Flye's next stage started on top of the last one's memory
+// (minimap2 and samtools sort, 3.6 GB, under the consensus jobs). A large
+// ArrayBuffer makes V8 collect at once: its size counts against the limit on
+// memory outside the JavaScript heap, though it is never touched and so takes no
+// memory itself. Measured: 2.2 GB back within a second instead of 13 s. Only
+// when no tool runs here (see collectNow); Safari has its own way (collectSoon).
+// Repeated: memory the tool's threads still share is freed by a later one.
+let ballast = null;
+function release() {
+  if (live || SAFARI_HOST) return;
+  try { ballast = new ArrayBuffer(64 << 20); } catch { /* no address space: nothing to free then either */ }
+  ballast = null;
 }
 async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env, opts) {
   const def = defs.get(name);
@@ -851,8 +1095,9 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
   const tLoaded = performance.now();
   const preloaded = await Promise.all((def?.preload || []).map(loadPackage));
   const tPkg = performance.now();
-  let out, err, both, resolveExit, exited;
+  let out, err, order, resolveExit, exited;
   let si = 0;
+  let toolMemory = null; // its WebAssembly memory (for the timing line)
 
   // Programs that start other programs (Perl): commands go to the shell, whose
   // programs run here as further tool instances sharing this one's files.
@@ -871,7 +1116,7 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
   for (let attempt = 0; ; attempt++) {
     out = new ByteSink(opts.liveStdout ? onStderrLine : null);
     err = new ByteSink(onStderrLine);
-    both = new ByteSink(null); // stdout and stderr in the order written (for 2>&1)
+    order = new WriteOrder(); // which stream wrote how much, in order (for 2>&1)
     exited = new Promise((r) => { resolveExit = r; });
     try {
       mod = await instantiate();
@@ -897,6 +1142,7 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
     return Promise.race([failed, factory({
       ...spawnOpts,
       instantiateWasm(imports, done) {
+        for (const ns of Object.values(imports)) for (const v of Object.values(ns || {})) if (v instanceof WebAssembly.Memory) toolMemory = v;
         WebAssembly.instantiate(compiled, imports).then((inst) => done(inst, compiled), fail);
         return {};
       },
@@ -906,8 +1152,8 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
         : () => (stdin && si < stdin.length ? stdin[si++] : null),
       stdout: pipeOut
         ? (c) => { if (c !== null) pipeOut.write(Uint8Array.of(c & 255)); }
-        : (c) => { out.push(c); both.push(c); },
-      stderr: (c) => { err.push(c); both.push(c); },
+        : (c) => { out.push(c); order.add(1, c); },
+      stderr: (c) => { err.push(c); order.add(2, c); },
       onExit: (code) => resolveExit(code),
       // An uncaught exception in the tool's main thread (a pthread under
       // PROXY_TO_PTHREAD) is only reported here; without this the run would hang.
@@ -924,8 +1170,8 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
   const tInst = performance.now();
   const FS = mod.FS;
   if (pipeOut) pipeStdout(FS, pipeOut);
-  else fastStdio(FS, 1, [out, both]);
-  fastStdio(FS, 2, [err, both]);
+  else fastStdio(FS, 1, [out, order.sink(1)]);
+  fastStdio(FS, 2, [err, order.sink(2)]);
   if (pipeIn) pipeStdin(FS, pipeIn);
   else fastStdin(FS, () => {
     const rest = stdin ? stdin.length - si : 0;
@@ -937,19 +1183,19 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
   const tMounted = performance.now();
 
   if (inputs && inputs.length) {
-    // WORKERFS only works inside workers (it reads synchronously), and tools run
-    // on the main thread. So each input is read into memory once and handed to
-    // every tool instance by reference (canOwn: MEMFS keeps the array, no copy).
+    // Large inputs are read from the File as the tool reads them (lazyFile). Small
+    // ones are read into memory once and handed to every tool instance by
+    // reference (canOwn: MEMFS keeps the array, no copy).
     mkdirTree(FS, INPUT_ROOT);
     for (const file of inputs) {
-      FS.writeFile(INPUT_ROOT + "/" + file.name, await inputBytes(file), { canOwn: true });
+      await placeFile(FS, INPUT_ROOT + "/" + file.name, file);
     }
   }
   // Reference data the arguments name, read once per page session and shared.
   for (const [rel, file] of dataFilesFor(args)) {
     const path = DATA_ROOT + "/" + rel;
     mkdirTree(FS, dirname(path));
-    FS.writeFile(path, await inputBytes(file), { canOwn: true });
+    await placeFile(FS, path, file);
   }
 
   const tInputs = performance.now();
@@ -959,9 +1205,13 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
     placedBytes += data.length;
     mkdirTree(FS, dirname(path));
     // A child program shares its caller's files (views from childBundle). Files
-    // from the page or a driver are copied: the cached array must stay unmodified.
-    if (opts.child && data.length) FS.writeFile(path, data, { canOwn: true });
-    else FS.writeFile(path, data);
+    // from the page or a driver are shared too, copy-on-write: the cached array
+    // must stay unmodified, and most tools only read them (Flye's seven parallel
+    // "samtools view" jobs each copied the whole BAM: 7 x 1.5 GB on a large set).
+    if (data.length) {
+      FS.writeFile(path, data, { canOwn: true });
+      if (!opts.child) copyOnWrite(FS, path);
+    } else FS.writeFile(path, data);
     before.set(path, stamp(FS, path));
   };
   for (const d of bundle?.dirs || []) mkdirTree(FS, d);
@@ -1015,8 +1265,10 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
       seen.add(f);
       const was = before.get(f);
       if (was !== undefined && stamp(FS, f) === was) continue;
-      // a child's files go to its caller's filesystem (this one is discarded): no copy
-      const data = opts.child ? fileView(FS, f) : FS.readFile(f);
+      // This instance is discarded: its files are handed on without a copy (a
+      // child's to its caller's filesystem; others transferred to the driver),
+      // unless the array is much larger than the file (MEMFS grows it ahead).
+      const data = opts.child ? fileView(FS, f) : ownedBytes(FS, f);
       if (!opts.keepOutputs) {
         changed.push([f, data]);
         continue;
@@ -1032,9 +1284,11 @@ async function runInstance(name, args, stdin, bundle, inputs, onStderrLine, env,
     `run ${t(tReady, tDone)} s, outputs ${t(tDone, performance.now())} s` +
     ` [load ${t(t0, tLoaded)} pkg ${t(tLoaded, tPkg)} inst ${t(tPkg, tInst)} mount ${t(tInst, tMounted)}` +
     ` inputs ${t(tMounted, tInputs)} files ${t(tInputs, tReady)} (${(placedBytes / 1e6).toFixed(1)} MB)` +
-    `${opts.bundleTime ? " bundle " + opts.bundleTime : ""}]`;
+    `${opts.bundleTime ? " bundle " + opts.bundleTime : ""}]` +
+    ` mem ${((toolMemory?.buffer?.byteLength || 0) / 2 ** 20).toFixed(0)} MB`;
   reportTiming(timing);
-  return { code, stdout: out.bytes(), stderr: err.bytes(), combined: both.bytes(), changed };
+  return { code, stdout: out.bytes(), stderr: err.bytes(), order: order.runs, changed,
+    memBytes: toolMemory?.buffer?.byteLength || 0 };
 }
 
 // --- process host for programs that run other programs ---------------------------------
@@ -1161,6 +1415,18 @@ async function spawnHost(cmd, inPath, outPath, cwd, FS, runtime) {
 export function serveTools(worker, { inputs, onLine }) {
   worker.addEventListener("message", async (e) => {
     const m = e.data;
+    if (m?.type === "forget") { forgetFiles(m.files); return; } // (see staleFiles)
+    if (m?.type === "tool-pipe") { // a pipeline (runDriverPipeline); result null: not streamed
+      try {
+        const results = ON_PAGE ? await runDriverPipeline(m.stages, inputs, onLine) : null;
+        const transfer = (results || []).flatMap((r) => [r.stdout.buffer, r.stderr.buffer,
+          ...r.changed.filter(([, d]) => d && d.buffer instanceof ArrayBuffer).map(([, d]) => d.buffer)]);
+        worker.postMessage({ type: "tool-result", id: m.id, result: results }, transfer);
+      } catch (err) {
+        worker.postMessage({ type: "tool-result", id: m.id, error: String(err && err.stack || err) });
+      }
+      return;
+    }
     if (!m || m.type !== "tool") return;
     try {
       // the request's buffers are the page's now: hand them on without a copy
@@ -1169,10 +1435,12 @@ export function serveTools(worker, { inputs, onLine }) {
       const result = ON_PAGE
         ? await runOnHost(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts, [...owned])
         : await run(m.name, m.args, m.stdin, m.bundle, inputs, onLine, m.env, m.opts);
-      const transfer = [result.stdout.buffer, result.stderr.buffer, result.combined.buffer,
+      const transfer = [result.stdout.buffer, result.stderr.buffer,
         ...result.changed.filter(([, d]) => d).map(([, d]) => d.buffer)];
       worker.postMessage({ type: "tool-result", id: m.id, result }, transfer);
     } catch (err) {
+      // a streamed run (PageClient.runStreamed): its reader waits on the pipe, blocked
+      if (m.opts?.pipeOut) breakPipe(m.opts.pipeOut);
       worker.postMessage({ type: "tool-result", id: m.id, error: String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err) });
     }
   });

@@ -57,6 +57,8 @@ async function runSpades({ files, args, env }) {
   FS.mkdirTree("/work");
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
 
   { const p = pyodide.toPy([...args, "-o", OUT_DIR]); pyodide.globals.set("spades_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)

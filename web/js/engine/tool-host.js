@@ -21,6 +21,9 @@
 //   { type: "pipeline", id, results } | { type: "pipeline", id, error }   (see below)
 //   { type: "worker-error", id, message, filename, lineno }   (Threads outside Chromium)
 //   { type: "collect" }                Safari: give finished tools' memory back (tools.js: collectSoon)
+//   { type: "forget", files }          drop cached driver files ([path, key]) the driver no longer has
+//   { type: "export", id, refs }       driver files this host holds, in shared memory, for
+//       a driver's pipeline stages on other hosts (tools.js: runDriverPipeline)
 // Messages out:
 //   { type: "module", url }            asks the page for a compiled tool
 //   { type: "package", url }           asks the page for an unpacked package
@@ -112,6 +115,7 @@ self.onmessage = async (e) => {
     case "script": T.registerScript(m.name, m.runner, m.path); return;
     case "share": T.shareFile(m.path, m.stamp, m.data); return;
     case "clear": T.clearFileCache(); inputs.clear(); return;
+    case "forget": T.forgetFiles(m.files); return; // (a driver's files it no longer has)
     case "data": T.setDataFiles(m.files); return;
     case "input": inputs.set(m.id, m.file); return;
     case "module": answer("module", m, m.module); return;
@@ -128,6 +132,13 @@ self.onmessage = async (e) => {
       if (m.error) p?.reject(new Error(m.error)); else p?.resolve(m.results);
       return;
     }
+    case "export": // files a driver's pipeline stages name (tools.js: runDriverPipeline)
+      try {
+        self.postMessage({ type: "result", id: m.id, result: T.exportShared(m.refs) });
+      } catch (err) {
+        self.postMessage({ type: "result", id: m.id, error: String(err && err.stack || err) });
+      }
+      return;
     case "load":
       try {
         await T.load(m.name);
@@ -141,7 +152,7 @@ self.onmessage = async (e) => {
         const onLine = m.live ? (text) => self.postMessage({ type: "line", id: m.id, text }) : null;
         const result = await T.run(m.name, m.args, m.stdin, m.bundle, m.inputs.map((i) => inputs.get(i)),
           onLine, m.env, { ...m.opts, callId: m.id, inputIds: m.inputs });
-        const transfer = new Set([result.stdout.buffer, result.stderr.buffer, result.combined.buffer]);
+        const transfer = new Set([result.stdout.buffer, result.stderr.buffer]);
         for (const [, data] of result.changed) if (data?.buffer instanceof ArrayBuffer) transfer.add(data.buffer);
         self.postMessage({ type: "result", id: m.id, result }, [...transfer]);
       } catch (err) {
