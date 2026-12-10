@@ -60,6 +60,16 @@ def setup():
     biobridge.install()
     _shell_strings(subprocess)
     _joblib()
+    # faster versions of Panaroo's hot functions, same results (tools/panaroo/accel);
+    # PANAROO_FAST=0 runs Panaroo as it is, PANAROO_FAST=check runs both and compares
+    import os
+    mode = os.environ.get("PANAROO_FAST", "1")
+    if mode != "0":
+        try:
+            import panaroo_fast
+            panaroo_fast.install(check=(mode == "check"))
+        except ImportError:
+            pass
 
 
 def run(argv):
@@ -73,6 +83,8 @@ def run(argv):
         rc = e.code
         if isinstance(rc, str):
             print(rc, file=sys.stderr)
+    if "panaroo_fast" in sys.modules:
+        sys.modules["panaroo_fast"].report()
     if rc is None:
         return 0
     return rc if isinstance(rc, int) else 1

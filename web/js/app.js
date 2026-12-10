@@ -5,16 +5,21 @@ import { WORKFLOWS } from "./workflows/index.js";
 import { genomeBrowser } from "./browser/genome-browser.js";
 import * as datastore from "./engine/datastore.js";
 import { caps, missing, hooks, createStep, currentStep, queued, cancelQueued, moveUp, jobs, onLog, clearHistory,
-  onChange as onStepChange, showResults, defaultThreads, fileSize } from "./core/runner.js";
+  onChange as onStepChange, showResults, defaultThreads, fileSize, outputName } from "./core/runner.js";
+import { keepMax, setKeepMax } from "./core/store.js";
+import { BRAND } from "./core/brand.js";
+const PROJECT_FILE = new RegExp(`\\.(bioscry|${BRAND.ext})$`, "i");
 import * as project from "./core/project.js";
 import * as toolruns from "./core/toolruns.js";
 import { $, h, fill, icon, MARK, clock, plural, bp, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
 import { menu, closeMenu, dialog, confirm, ask, palette } from "./ui/overlay.js";
+import { workspace } from "./ui/workspace.js";
 import { app } from "./ui/ctx.js";
 import { sampleState, sampleDot, sampleMenu, runPipelines, exportResults, stopSample, STATE_LABEL } from "./views/common.js";
 import { samplesView } from "./views/samples.js";
 import { sampleView } from "./views/sample.js";
 import { compareView } from "./views/compare.js";
+import { variantsCompareView } from "./views/variants-compare.js";
 import { toolView, browserView, dataView, aboutView, browserHost } from "./views/pages.js";
 import { reportView } from "./views/report.js";
 import { libraryView } from "./views/library.js";
@@ -24,18 +29,22 @@ import { alignmentView } from "./views/alignment.js";
 import { tracesView } from "./views/traces.js";
 import { findView } from "./views/find.js";
 import { oligosView } from "./views/oligos.js";
+import { proteinView, proteinKnown, proteinTitle } from "./views/protein.js";
+import { startView, startGoal, goalItems, offerFiles } from "./views/start.js";
 import { isOligo } from "./lib/oligos.js";
 import * as library from "./core/library.js";
 import { seqFileKind } from "./lib/seqio.js";
 import { pipelineView } from "./views/pipeline.js";
-import * as archive from "./core/archive.js";
+import { genomeView, genomeKnown, genomeTitle, genomeOpener, keyOfStep, setPending as setGenomePlace } from "./views/genome.js";
+import { exportDialog, importDialog } from "./views/project-file.js";
+import * as undo from "./core/undo.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 const TOOL_GROUPS = [
   ["Reads", ["qc"]],
   ["Assembly", ["flye", "raven", "short-asm", "hybrid", "ref-asm", "polish"]],
   ["Genome", ["quality", "annotate", "amr", "plasmids"]],
-  ["Comparison", ["variants", "phylo", "pangenome"]],
+  ["Comparison", ["variants", "phylo", "pangenome", "wga"]],
 ];
 {
   const known = new Set(TOOL_GROUPS.flatMap((g) => g[1]));
@@ -43,13 +52,16 @@ const TOOL_GROUPS = [
   if (rest.length) TOOL_GROUPS.push(["Other", rest]);
 }
 const toolById = (id) => TOOLS.find((w) => w.id === id);
-const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
-  data: ["Databases & storage", "data"], about: ["Licences & references", "info"],
-  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"], oligos: ["Primers", "dna"] };
-const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, tool: toolView, browser: browserView,
-  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView,
-  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView, oligos: oligosView };
+const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], variants: ["Compare variants", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
+  data: ["Databases & storage", "data"], about: ["Licences & references", "info"], start: ["Start", "start"],
+  library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"], oligos: ["Primers", "dna"],
+  protein: ["Protein", "protein"] };
+const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, variants: variantsCompareView, tool: toolView, browser: browserView, genome: genomeView,
+  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView, start: startView,
+  library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView, oligos: oligosView,
+  protein: proteinView };
 const projectNow = project.projects.current();
+undo.forProject(projectNow.id);
 
 // --- theme --------------------------------------------------------------------------
 const themePref = () => pref.get("theme", null) || (() => { try { return localStorage.getItem("theme"); } catch { return null; } })() || "system";
@@ -65,9 +77,97 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme
 // the next thing opened takes its place, so looking around does not pile tabs up.
 // It stays once it is used: something typed, chosen or dropped in it, a double-click
 // on the tab, a drag, or "Keep open".
-const tabs = []; // { id, name, route, hash, el, view, preview, seen }
+const tabs = []; // { id, name, route, hash, el, view, preview, seen, pane }
 let active = null;
 let seenTick = 0;
+// Side by side (ui/workspace.js): the documents can be on two sides, each with its own
+// tabs and its own tab in front. `active` is the tab in front on the side worked in;
+// a view is moved between sides, never made twice.
+const front = [null, null]; // the tab in front on each side
+const ws = workspace({ onFocus: (p) => front[p] && go(front[p].hash), onResized: () => saveTabs(),
+  onNarrow: () => { placeViews(); renderTabs(); } });
+const sideOf = (t) => t.pane || 0;
+/** The tab last in front on a side. */
+const latestIn = (p) => tabs.filter((t) => sideOf(t) === p).reduce((a, b) => (!a || (b.seen || 0) > (a.seen || 0) ? b : a), null);
+function mount(tab) {
+  tab.el = h("div.view.view-" + tab.route.name, { role: "tabpanel" });
+  for (const ev of ["input", "change", "drop"]) tab.el.addEventListener(ev, () => keepTab(tab), true);
+  ws.bodies[ws.shown() ? sideOf(tab) : 0].append(tab.el);
+  tab.view = VIEWS[tab.route.name](tab.el, tab.route) || {};
+}
+/** Put each view on its tab's side and show the ones in front. */
+function placeViews() {
+  if (!ws.st.two) { for (const t of tabs) t.pane = 0; ws.st.focus = 0; front[0] = active; front[1] = null; }
+  for (const p of [0, 1]) if (!front[p] || !tabs.includes(front[p]) || sideOf(front[p]) !== p) front[p] = latestIn(p);
+  ws.apply();
+  const two = ws.shown();
+  for (const t of tabs) {
+    const on = t === active || (two && front[sideOf(t)] === t);
+    if (on && !t.el) mount(t); // (a tab restored on the other side, seen for the first time)
+    if (!t.el) continue;
+    const body = ws.bodies[two ? sideOf(t) : 0];
+    if (t.el.parentNode !== body) body.append(t.el);
+    const was = !t.el.hidden;
+    t.el.hidden = !on;
+    if (on && !was && t !== active) { t.view.update?.(); t.view.shown?.(); }
+  }
+}
+/** The left (top) side's tabs first, then the others, on one side again. */
+function unsplit() {
+  ws.st.two = false;
+  const order = tabs.slice().sort((a, b) => (a.id === "samples" ? -1 : b.id === "samples" ? 1 : sideOf(a) - sideOf(b)));
+  tabs.splice(0, tabs.length, ...order);
+  for (const t of tabs) t.pane = 0;
+  ws.st.focus = 0;
+}
+/** Move a tab to a side (next to `near`: { other, after }), splitting if need be. */
+function moveTab(t, to, near = null) {
+  const from = sideOf(t);
+  if (t.id !== "samples") {
+    tabs.splice(tabs.indexOf(t), 1);
+    if (near) tabs.splice(tabs.indexOf(near.other) + (near.after ? 1 : 0), 0, t);
+    else tabs.push(t);
+  }
+  t.pane = to;
+  t.preview = false;
+  t.seen = ++seenTick;
+  ws.st.two = true;
+  if (!tabs.some((x) => sideOf(x) === from)) unsplit();
+  else if (front[from] === t) front[from] = latestIn(from);
+  front[sideOf(t)] = t;
+  shownHash = null;
+  go(t.hash);
+}
+const aloneOnSide = (t) => !tabs.some((x) => x !== t && sideOf(x) === sideOf(t));
+/** Show a tab beside the others: on the right, or below. */
+function splitWith(t, down) {
+  if (!t) return;
+  if (ws.isNarrow()) return toast("Widen the window to see two sides.");
+  if (!ws.st.two && aloneOnSide(t)) return toast("Open another tab first.");
+  ws.st.down = down;
+  if (!ws.st.two || (sideOf(t) === 0 && !aloneOnSide(t))) return moveTab(t, 1);
+  placeViews(); saveTabs(); renderChrome();
+}
+function closeSplit() {
+  if (!ws.st.two) return;
+  unsplit();
+  placeViews(); saveTabs(); renderChrome();
+}
+function focusOther() {
+  const t = ws.shown() && front[1 - ws.st.focus];
+  if (t) go(t.hash);
+}
+/** The tabs on the side worked in (all of them when there is one side). */
+const sideTabs = () => (ws.shown() ? tabs.filter((t) => sideOf(t) === ws.st.focus) : tabs);
+/** Split, Move and Close split, for a tab's menu and the View menu. */
+function sideItems(t) {
+  const n = ws.isNarrow(), two = ws.st.two;
+  return [
+    { label: "Split right", key: two ? null : "alt+\\", disabled: !t || n || (!two && aloneOnSide(t)), run: () => splitWith(t, false) },
+    { label: "Split down", disabled: !t || n || (!two && aloneOnSide(t)), run: () => splitWith(t, true) },
+    { label: "Move to other side", key: two ? "alt+\\" : null, disabled: !t || n || !two, run: () => moveTab(t, 1 - sideOf(t)) },
+    { label: "Close split", disabled: !two, run: closeSplit }];
+}
 function keepTab(tab) {
   if (!tab?.preview) return;
   tab.preview = false;
@@ -84,12 +184,15 @@ function parseRoute(hash = location.hash) {
   if (p[0] === "seq" && library.sequences.some((x) => x.id === p[1])) return { name: "seq", id: p[1] };
   if (p[0] === "align") return { name: "align", id: library.alignments.some((a) => a.id === p[1]) ? p[1] : null };
   if (p[0] === "traces" && library.traceSets.some((t) => t.id === p[1])) return { name: "traces", id: p[1] };
+  if (p[0] === "genome" && genomeKnown(p[1])) return { name: "genome", id: p[1] };
+  if (p[0] === "protein") return { name: "protein", id: proteinKnown(p[1]) ? p[1] || "" : "" };
   if (PAGES[p[0]]) return { name: p[0] };
   return { name: "samples" };
 }
 const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id
   : r.name === "report" && r.id ? "report:" + r.id : r.name === "seq" ? "seq:" + r.id
-  : r.name === "align" && r.id ? "align:" + r.id : r.name === "traces" ? "trc:" + r.id : r.name);
+  : r.name === "align" && r.id ? "align:" + r.id : r.name === "traces" ? "trc:" + r.id : r.name === "genome" ? "g:" + r.id
+    : r.name === "protein" ? "prot:" + (r.id || "") : r.name);
 
 function go(hash) {
   if (location.hash !== hash) location.hash = hash;
@@ -104,23 +207,27 @@ function show(force = false) {
   const id = tabIdOf(route);
   let tab = tabs.find((t) => t.id === id);
   if (!tab) {
-    tab = { id, name: route.name, route, hash: location.hash || "#/", el: null, view: null, preview: true, seen: 0 };
-    const old = tabs.findIndex((t) => t.preview && !tabBusy(t));
+    // (a new tab opens on the side worked in; one open on the other side comes to front there)
+    const side = ws.st.two ? ws.st.focus : 0;
+    tab = { id, name: route.name, route, hash: location.hash || "#/", el: null, view: null, preview: true, seen: 0, pane: side };
+    const old = tabs.findIndex((t) => t.preview && !tabBusy(t) && sideOf(t) === side);
     if (old >= 0) {
       const [gone] = tabs.splice(old, 1, tab);
       gone.view?.closed?.();
       gone.el?.remove();
     } else tabs.push(tab);
   }
-  tab.hash = location.hash || "#/";
+  // already in sight, as it is (on the other side): only the focus moves there
+  // (the samples tab is always "#/": a link read before the samples are loaded is not its own)
+  const here = tab.id === "samples" ? "#/" : location.hash || "#/";
+  const inSight = !force && tab.el && !tab.el.hidden && tab.hash === here;
+  tab.hash = here;
   tab.seen = ++seenTick;
   if (!tab.el) {
-    const mine = tab;
-    tab.el = h("div.view.view-" + route.name, { role: "tabpanel" });
-    for (const ev of ["input", "change", "drop"]) tab.el.addEventListener(ev, () => keepTab(mine), true);
-    $("#panes").append(tab.el);
     tab.route = route;
-    tab.view = VIEWS[route.name](tab.el, route) || {};
+    mount(tab);
+  } else if (inSight) {
+    // nothing to redraw
   } else if (force && route.name === "samples") {
     tab.view.update?.();
   } else {
@@ -129,22 +236,40 @@ function show(force = false) {
     if (active !== tab) tab.view.update?.();   // the project may have changed while this tab was behind another
   }
   active = tab;
-  for (const t of tabs) if (t.el) t.el.hidden = t !== tab;
-  tab.view.shown?.();
+  front[sideOf(tab)] = tab;
+  ws.st.focus = ws.st.two ? sideOf(tab) : 0;
+  placeViews();
+  if (!inSight) tab.view.shown?.();
   saveTabs();
   renderChrome();
 }
 
+const closedTabs = []; // hashes of closed tabs, last closed last (Reopen closed tab)
 function closeTab(tab) {
   if (tab.id === "samples") return;
   const i = tabs.indexOf(tab);
   if (i < 0) return;
   tabs.splice(i, 1);
+  closedTabs.push(tab.hash);
+  if (closedTabs.length > 20) closedTabs.shift();
   tab.view?.closed?.();
   tab.el?.remove();
-  // back to the tab that was in front before this one
-  if (tab === active) go(tabs.reduce((a, b) => ((b.seen || 0) > (a.seen || 0) ? b : a)).hash);
-  else { saveTabs(); renderChrome(); }
+  // a side left without tabs goes; back to the tab that was in front before this one
+  if (ws.st.two && !tabs.some((t) => sideOf(t) === sideOf(tab))) unsplit();
+  if (tab === active) go(latestIn(ws.st.two ? sideOf(tab) : 0).hash);
+  else { placeViews(); saveTabs(); renderChrome(); }
+}
+/** Open the last closed tab again (skipping any whose sample or sequence is gone). */
+function reopenTab() {
+  while (closedTabs.length) {
+    const hash = closedTabs.pop();
+    const r = parseRoute(hash);
+    if (r.name === "samples" && hash.replace(/^#\/?/, "")) continue;
+    go(hash);
+    keepTab(active);
+    return;
+  }
+  toast("No closed tab to reopen.");
 }
 /** A tab whose tool is running is not replaced by the next thing opened. */
 function tabBusy(t) {
@@ -152,7 +277,11 @@ function tabBusy(t) {
   return st === "running" || st === "queued";
 }
 function saveTabs() {
-  pref.set("tabs." + projectNow.id, { open: tabs.filter((t) => !t.preview || t === active).map((t) => t.hash), active: active?.hash });
+  const open = tabs.filter((t) => !t.preview || t === active || (ws.st.two && front.includes(t)));
+  const { two, down, size } = ws.st;
+  pref.set("tabs." + projectNow.id, { open: open.map((t) => t.hash), active: active?.hash,
+    // side by side: the other side's tabs, the tab in front on each side, and the splitter
+    two, down, size, side: two ? open.filter((t) => sideOf(t) === 1).map((t) => t.hash) : [], front: front.map((t) => t?.hash || null) });
 }
 function tabTitle(t) {
   if (t.name === "samples") return "Samples";
@@ -162,6 +291,8 @@ function tabTitle(t) {
   if (t.name === "seq") return library.sequences.find((x) => x.id === t.route.id)?.name || "Sequence";
   if (t.name === "align" && t.route.id) return library.alignments.find((a) => a.id === t.route.id)?.name || "Alignment";
   if (t.name === "traces") return library.traceSets.find((x) => x.id === t.route.id)?.name || "Sanger traces";
+  if (t.name === "genome") return genomeTitle(t.route.id);
+  if (t.name === "protein") return proteinTitle(t.route.id);
   return PAGES[t.name][0];
 }
 function tabIcon(t) {
@@ -169,6 +300,7 @@ function tabIcon(t) {
   if (t.name === "tool") return toolSteps[t.route.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : icon("tool");
   if (t.name === "seq") return icon(library.sequences.find((x) => x.id === t.route.id)?.circular ? "plasmid" : "dna");
   if (t.name === "traces") return icon("trace");
+  if (t.name === "genome") return icon("browser");
   return icon(t.name === "samples" ? "samples" : PAGES[t.name][1]);
 }
 
@@ -213,12 +345,15 @@ function schedule() {
     for (const t of tabs.filter((x) => (x.name === "seq" && !library.sequences.some((r) => r.id === x.route.id))
       || (x.name === "align" && x.route.id && !library.alignments.some((r) => r.id === x.route.id))
       || (x.name === "traces" && !library.traceSets.some((r) => r.id === x.route.id)))) closeTab(t);
+    // a genome document goes with its sample
+    for (const t of tabs.filter((x) => x.name === "genome" && !genomeKnown(x.route.id))) closeTab(t);
     renderChrome();
-    active?.view?.update?.();
+    for (const t of new Set([active, ...(ws.shown() ? front : [])])) t?.view?.update?.();
   }, 80);
 }
 project.subscribe(schedule);
 library.subscribe(schedule);
+undo.subscribe(schedule);
 onStepChange(schedule);
 
 // --- navigator --------------------------------------------------------------------------
@@ -263,11 +398,13 @@ function renderNav() {
     section("samples", "Samples", [h("span.count", String(project.samples.length || "")),
       h("button.icon-btn.mini", { type: "button", title: "Add files", "aria-label": "Add files",
         onclick: (e) => { e.stopPropagation(); chooseFiles(); } }, icon("plus"))],
-    [leaf("#/", "All samples", { ic: icon("samples"), current: r.name === "samples" }),
+    [leaf("#/start", "Start", { ic: icon("start"), current: r.name === "start", title: "What do you want to do? Tasks, and recent work" }),
+      leaf("#/", "All samples", { ic: icon("samples"), current: r.name === "samples" }),
       samples.length ? samples : h("p.tree-empty", "Drop FASTQ or FASTA files on the window.")]),
     section("analyses", "Analyses", null, [
       leaf("#/pipeline", "Pipeline", { ic: icon("flow"), current: r.name === "pipeline" }),
       leaf("#/compare", "Compare samples", { ic: icon("tree"), current: r.name === "compare" }),
+      leaf("#/variants", "Compare variants", { ic: icon("compare"), current: r.name === "variants" }),
       leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" }),
       leaf("#/report", "Project report", { ic: icon("report"), current: r.name === "report" && !r.id })]),
     section("sequences", "Sequences", [h("span.count", String(library.sequences.length || "")),
@@ -284,6 +421,7 @@ function renderNav() {
       })(),
       leaf("#/oligos", "Primers", { ic: icon("dna"), current: r.name === "oligos" }),
       leaf("#/cloning", "Cloning", { ic: icon("clone"), current: r.name === "cloning" }),
+      leaf("#/protein", "Protein", { ic: icon("protein"), current: r.name === "protein", title: "Mass, pI, hydropathy, peptides, motifs and a structure file" }),
       leaf("#/align", "Alignment", { ic: icon("align"), current: r.name === "align" && !r.id }),
       ...library.traceSets.map((x) => leaf(`#/traces/${x.id}`, x.name, { cls: ".tree-step", ic: icon("trace"), current: r.name === "traces" && r.id === x.id }))]),
     section("tools", "Tools", null, TOOL_GROUPS.map(([g, ids]) => {
@@ -299,9 +437,17 @@ function renderNav() {
 }
 
 // --- tab strip ---------------------------------------------------------------------------
+// (one strip per side; on one side, or a narrow window, all the tabs are in the first)
 function renderTabs() {
-  const strip = $("#tabs");
-  fill(strip, tabs.map((t) => h("div.tab" + (t.preview ? ".preview" : ""), { role: "tab", "aria-selected": String(t === active), "data-tab": t.id,
+  const two = ws.shown();
+  for (const p of [0, 1]) {
+    const strip = ws.strips[p];
+    if (p === 1 && !two) { strip.replaceChildren(); continue; }
+    renderStrip(strip, two ? tabs.filter((t) => sideOf(t) === p) : tabs, two ? front[p] : active);
+  }
+}
+function renderStrip(strip, list, inFront) {
+  fill(strip, list.map((t) => h("div.tab" + (t.preview ? ".preview" : ""), { role: "tab", "aria-selected": String(t === inFront), "data-tab": t.id,
     title: tabTitle(t) + (t.preview ? " (double-click to keep it open)" : ""),
     onclick: () => { if (!tabDragged) go(t.hash); },
     ondblclick: () => keepTab(t),
@@ -314,7 +460,9 @@ function renderTabs() {
         { label: "Close", key: "alt+W", disabled: t.id === "samples", run: () => closeTab(t) },
         { label: "Close the others", disabled: tabs.length < 3 && (tabs.length < 2 || t.id !== "samples"),
           run: () => { for (const x of tabs.filter((y) => y !== t)) closeTab(x); go(t.hash); } },
-        { label: "Close all", disabled: tabs.length < 2, run: () => { for (const x of tabs.slice()) closeTab(x); } }]);
+        { label: "Close all", disabled: tabs.length < 2, run: () => { for (const x of tabs.slice()) closeTab(x); } },
+        "-", ...sideItems(t),
+        "-", { label: "Reopen closed tab", key: "alt+shift+T", disabled: !closedTabs.length, run: reopenTab }]);
     } },
   h("span.tab-icon", tabIcon(t)), h("span.tab-label", tabTitle(t)),
   t.id === "samples" ? null : h("button.tab-x", { type: "button", "aria-label": `Close ${tabTitle(t)}`, title: `Close (${keyLabel("alt+W")})`,
@@ -327,38 +475,53 @@ function renderTabs() {
   }
 }
 
-// Drag a tab along the strip to move it (Samples stays first).
+// Drag a tab along its strip to move it (Samples stays first), onto the other side,
+// or to the right or bottom edge of the documents to show it beside the others.
 let tabDragged = false;
 function dragTab(e, t) {
   if (e.button !== 0 || t.id === "samples") return;
-  const strip = $("#tabs");
-  const x0 = e.clientX;
+  const x0 = e.clientX, y0 = e.clientY;
   let target = null;
-  const mark = () => { for (const n of strip.querySelectorAll(".drop-before, .drop-after")) n.classList.remove("drop-before", "drop-after"); };
+  const mark = () => {
+    for (const n of document.querySelectorAll(".tab.drop-before, .tab.drop-after")) n.classList.remove("drop-before", "drop-after");
+    ws.markDrop(null);
+  };
   const move = (ev) => {
-    if (!tabDragged && Math.abs(ev.clientX - x0) < 6) return;
+    if (!tabDragged && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
     tabDragged = true;
     mark();
     target = null;
-    for (const n of strip.querySelectorAll(".tab")) {
-      const b = n.getBoundingClientRect();
-      if (ev.clientX < b.left || ev.clientX > b.right) continue;
-      const other = tabs.find((x) => x.id === n.dataset.tab);
-      if (!other || other === t) break;
-      const after = other.id === "samples" || ev.clientX > b.left + b.width / 2;
-      n.classList.add(after ? "drop-after" : "drop-before");
-      target = { other, after };
+    for (const strip of ws.strips) {
+      const sb = strip.getBoundingClientRect();
+      if (!sb.height || ev.clientY < sb.top || ev.clientY > sb.bottom) continue;
+      for (const n of strip.querySelectorAll(".tab")) {
+        const b = n.getBoundingClientRect();
+        if (ev.clientX < b.left || ev.clientX > b.right) continue;
+        const other = tabs.find((x) => x.id === n.dataset.tab);
+        if (!other || other === t) break;
+        const after = other.id === "samples" || ev.clientX > b.left + b.width / 2;
+        n.classList.add(after ? "drop-after" : "drop-before");
+        target = { other, after };
+      }
+      if (target) return;
     }
+    const at = ws.dropAt(ev.clientX, ev.clientY, ws.shown() ? sideOf(t) : 0, !aloneOnSide(t));
+    if (at) { ws.markDrop(at.rect); target = at; }
   };
-  const up = () => {
+  const up = (ev) => {
     removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
     mark();
-    if (tabDragged && target) {
-      tabs.splice(tabs.indexOf(t), 1);
-      tabs.splice(tabs.indexOf(target.other) + (target.after ? 1 : 0), 0, t);
-      t.preview = false;
-      saveTabs();
-      renderTabs();
+    if (tabDragged && target && ev.type === "pointerup") {
+      if (target.split) { ws.st.down = target.split === "down"; moveTab(t, 1); }
+      else if (target.side != null) moveTab(t, target.side);
+      else if (ws.shown() && sideOf(target.other) !== sideOf(t)) moveTab(t, sideOf(target.other), target);
+      else {
+        tabs.splice(tabs.indexOf(t), 1);
+        tabs.splice(tabs.indexOf(target.other) + (target.after ? 1 : 0), 0, t);
+        t.preview = false;
+        saveTabs();
+        renderTabs();
+      }
     }
     setTimeout(() => { tabDragged = false; }, 0);
   };
@@ -479,7 +642,7 @@ function renderStatus() {
     project.samples.length ? h("span.sb-item.sb-opt", plural(project.samples.length, "sample")) : null,
     h("button.sb-item.sb-opt", { type: "button", title: "Processor threads for new runs", onclick: preferences }, `${defaultThreads()} threads`),
     storageText ? h("a.sb-item", { href: "#/data", title: "Storage used by this browser for databases and results" }, storageText) : null);
-  document.title = (cur ? `${what} ${clock(cur.seconds)} · ` : "") + (active && active.name !== "samples" ? tabTitle(active) + " · " : "") + "Bio-Scry";
+  document.title = (cur ? `${what} ${clock(cur.seconds)} · ` : "") + (active && active.name !== "samples" ? tabTitle(active) + " · " : "") + BRAND.name;
 }
 const seenDone = new WeakSet();
 onStepChange((step) => {
@@ -494,7 +657,7 @@ onStepChange((step) => {
   if (!document.hidden || !pref.get("notify", false) || globalThis.Notification?.permission !== "granted") return;
   if (currentStep() || queued().length) return; // only when everything has finished
   const [what, where] = jobLabel(step);
-  new Notification(j.state === "done" ? "Bio-Scry: runs finished" : "Bio-Scry: a run failed", { body: `${what} · ${where}`, tag: "bioscry-run" });
+  new Notification(j.state === "done" ? `${BRAND.name}: runs finished` : `${BRAND.name}: a run failed`, { body: `${what} · ${where}`, tag: "bioscry-run" });
 });
 
 function renderChrome() {
@@ -509,7 +672,7 @@ const VIEW_RE = /\.(bam|bai|csi|vcf|gff3?|gbk|gbff|gb|bed|wig|bedgraph|bdg)(\.gz
 // --- adding files -----------------------------------------------------------------------
 async function addFiles(files, into = null) {
   if (!files.length) return;
-  const saved = files.find((f) => /\.bioscry$/i.test(f.name));
+  const saved = files.find((f) => PROJECT_FILE.test(f.name));
   if (saved) return importProjectFile(saved);
   // a GenBank, SnapGene or .ab1 file is a sequence to work on, not reads to assemble
   // (a .gb next to a BAM or a VCF is annotation for the genome browser, so it stays here)
@@ -580,26 +743,30 @@ async function loadExample() {
   const veil = $("#dropveil");
   let depth = 0;
   const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
-  const here = (e) => (active?.name === "samples" || active?.name === "sample") && !e.target.closest?.(".drop, dialog");
+  const here = (e) => ["samples", "sample", "start"].includes(active?.name) && !e.target.closest?.(".drop, dialog");
   const target = () => (active?.name === "sample" ? project.samples.find((s) => s.id === active.route.id) : null);
   addEventListener("dragenter", (e) => {
     if (!hasFiles(e) || !here(e)) return;
     depth++;
-    veil.firstElementChild.textContent = target() ? `Drop to add files to ${target().name}` : "Drop to add samples";
+    veil.firstElementChild.textContent = target() ? `Drop to add files to ${target().name}` : pref.get("drop.direct", false) ? "Drop to add samples" : "Drop to choose what to do with these files";
     veil.hidden = false;
   });
   addEventListener("dragleave", () => { if (depth && --depth === 0) veil.hidden = true; });
   addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
   addEventListener("drop", (e) => {
     if (!hasFiles(e)) return;
+    const claimed = e.defaultPrevented; // (a page's own drop area has taken them)
     e.preventDefault();
     depth = 0;
     veil.hidden = true;
     const files = Array.from(e.dataTransfer.files);
-    // a saved project opens from any page; other files only where samples are listed
-    const saved = files.find((f) => /\.bioscry$/i.test(f.name));
+    // a saved project opens from any page; files dropped on a sample go to it; other files
+    // that nothing else took: the tasks that fit them (views/start.js), or add them as before
+    const saved = files.find((f) => PROJECT_FILE.test(f.name));
     if (saved && !e.target.closest?.("dialog")) importProjectFile(saved);
-    else if (here(e)) addFiles(files, target());
+    else if (claimed || !files.length || e.target.closest?.(".drop, dialog")) return;
+    else if (target() && here(e)) addFiles(files, target());
+    else offerFiles(files, { direct: (list) => addFiles(list) });
   });
 }
 
@@ -622,10 +789,22 @@ function preferences() {
       }
       pref.set("notify", notify.checked);
     } });
+  // the size above which a file is not kept in the browser with the project
+  const capHint = h("p.hint");
+  const caps = [128, 256, 512, 1024, 2048, 4096, 8192];
+  const cap = h("select", { onchange: () => { setKeepMax(Number(cap.value) * (1 << 20)); showCap(); refreshStorage(); } },
+    caps.map((mb) => h("option", { value: String(mb) }, mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`)));
+  function showCap() {
+    const mb = Math.round(keepMax() / (1 << 20));
+    cap.value = String(caps.reduce((a, b) => (Math.abs(b - mb) < Math.abs(a - mb) ? b : a), caps[0]));
+    fill(capHint, `Reads and results larger than this are not kept in this browser, so they are not in a saved project file either. A sample can be set to keep its own files whatever their size. Storage used now: ${storageText || "unknown"}.`);
+  }
+  showCap();
   dialog({ title: "Preferences", body: h("div.form-rows",
     h("div.form-row", h("div", h("span.label", "Appearance"), h("p.hint", "System follows this computer's light or dark setting.")), theme),
     h("label.form-row", h("div", h("span.label", "Processor threads"), h("p.hint", `What new runs start with. This computer offers ${most}; fewer keeps it responsive for other work.`)), threads),
-    h("label.form-row", h("div", h("span.label", "Tell me when runs finish"), h("p.hint", "A notification when the queue is done and this window is in the background.")), notify)),
+    h("label.form-row", h("div", h("span.label", "Tell me when runs finish"), h("p.hint", "A notification when the queue is done and this window is in the background.")), notify),
+    h("label.form-row", h("div", h("span.label", "Largest file to keep"), capHint), cap)),
   buttons: [{ label: "Done", primary: true }] });
 }
 
@@ -637,8 +816,11 @@ function pipelineSettings() {
     h("p.dialog-lede", `What "Run pipeline" does for every sample in ${projectNow.name}. A step that is turned off can still be run by hand from its page; steps that need a missing file or database are skipped either way.`),
     h("div.check-rows", boxes)],
   buttons: [{ label: "Cancel" }, { label: "Save", primary: true, run: () => {
-    project.settings.off = boxes.map((b) => b.querySelector("input")).filter((i) => !i.checked).map((i) => i.value);
-    project.saveSettings();
+    const was = project.settings.off.slice();
+    const now = boxes.map((b) => b.querySelector("input")).filter((i) => !i.checked).map((i) => i.value);
+    const put = (off) => { project.settings.off = off.slice(); project.saveSettings(); };
+    put(now);
+    if (was.join() !== now.join()) undo.push({ label: "change pipeline settings", undo: () => put(was), redo: () => put(now) });
   } }] });
 }
 
@@ -649,6 +831,7 @@ function busyNote() {
 }
 function openProject(id) {
   if (id === projectNow.id || busyNote()) return;
+  undo.clear();
   project.projects.open(id);
   location.hash = "#/";
   location.reload();
@@ -661,38 +844,15 @@ async function newProject() {
 /** Save a project (the open one by default) as one .bioscry file. */
 async function saveProjectFile(p = projectNow) {
   if (p.id === projectNow.id && busyNote()) return;
-  const note = toast(`Preparing ${p.name}…`, null, 600000);
-  try {
-    const { blob, samples, withoutReads } = await archive.exportProject(p);
-    note.remove();
-    if (!samples) return toast(`${p.name} has no samples to save.`);
-    download(p.name.replace(/[^\w.-]+/g, "_") + ".bioscry", blob);
-    toast(`Saved ${plural(samples, "sample")} (${fileSize(blob.size)})` + (withoutReads ? ". The read files were left out to stay under 4 GB: results are kept, reads can be added again." : "."));
-  } catch (err) {
-    note.remove();
-    toast(String(err.message || err));
-  }
+  await exportDialog(p);
 }
 /** Read a .bioscry file into a new project, then offer to open it. */
 async function importProjectFile(file) {
-  let info;
-  try { info = await archive.inspect(file); } catch (err) { return toast(String(err.message || err)); }
-  const when = info.exported ? new Date(info.exported).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
-  if (!(await confirm({ title: `Import ${info.name}?`, action: "Import",
-    text: `${plural(info.samples, "sample")}, ${fileSize(info.bytes)}${when ? `, saved on ${when}` : ""}. It becomes a new project in this browser; the projects you have are not changed.` +
-      (info.omitted ? " The read files were not saved with it: results are there, reads can be added again." : "") }))) return;
-  const note = toast(`Importing ${info.name}…`, null, 600000);
-  try {
-    const p = await archive.importProject(file);
-    note.remove();
-    toast(`Imported ${p.name}`, { label: "Open it", run: () => openProject(p.id) }, 20000);
-  } catch (err) {
-    note.remove();
-    toast("The project could not be imported: " + String(err.message || err));
-  }
+  await importDialog(file, { open: openProject, current: projectNow, busy: busyNote,
+    reload: () => { location.hash = "#/"; location.reload(); } });
 }
 function chooseProjectFile() {
-  const input = h("input", { type: "file", accept: ".bioscry,.zip", onchange: () => { if (input.files[0]) importProjectFile(input.files[0]); } });
+  const input = h("input", { type: "file", accept: `.${BRAND.ext},.bioscry,.zip`, onchange: () => { if (input.files[0]) importProjectFile(input.files[0]); } });
   input.click();
 }
 function manageProjects() {
@@ -711,7 +871,7 @@ function manageProjects() {
         if (p.id === projectNow.id) { projectNow.name = name; renderChrome(); }
         render();
       } }, "Rename"),
-      h("button.btn.quiet", { type: "button", title: "One .bioscry file with the samples, their results and settings: a backup, or to open on another computer",
+      h("button.btn.quiet", { type: "button", title: `One .${BRAND.ext} file with the samples, their results and settings: a backup, or to open on another computer`,
         onclick: () => saveProjectFile(p) }, "Save to file"),
       h("button.btn.quiet.danger", { type: "button", onclick: async () => {
         if (p.id === projectNow.id && busyNote()) return;
@@ -723,10 +883,23 @@ function manageProjects() {
   render();
 }
 
+// --- undo and redo (core/undo.js); the sequence editor keeps its own ---------------------------
+const REDO_KEY = isMac ? "mod+shift+Z" : "mod+Y";
+async function undoOrRedo(which) {
+  try {
+    const label = await (which === "undo" ? undo.undo() : undo.redo());
+    toast(label ? `${which === "undo" ? "Undid" : "Redid"}: ${label}` : `Nothing to ${which}`);
+  } catch (err) { toast(String(err.message || err)); }
+}
+/** A view with its own undo (the sequence editor) takes Ctrl+Z itself. */
+const ownUndo = () => active?.name === "seq" || !!active?.view?.ownUndo;
+
 const SHORTCUTS = [
   ["General", [["mod+K", "Search and commands"], ["mod+O", "Add files"], ["mod+enter", "Run (the step, or the pipeline)"], ["mod+,", "Preferences"], ["?", "This list"]]],
+  ["Edit", [["mod+Z", "Undo"], [REDO_KEY, "Redo"]]],
   ["Window", [["mod+B", "Show or hide the navigator"], ["mod+J", "Show or hide activity"], ["[", "Previous tab"], ["]", "Next tab"],
-    ["alt+1", "Go to tab 1 (to 9)"], ["alt+W", "Close the tab"]]],
+    ["alt+1", "Go to tab 1 (to 9)"], ["alt+W", "Close the tab"], ["alt+shift+T", "Reopen the closed tab"],
+    ["alt+\\", "Split right, or move the tab to the other side"], ["alt+O", "Go to the other side"]]],
   ["Samples table", [["/", "Filter"], ["↑ ↓", "Move"], ["shift+↑ ↓", "Extend the selection"], ["mod+A", "Select all"], ["enter", "Open"],
     ["F2", "Rename"], ["delete", "Remove"]]],
 ];
@@ -773,6 +946,8 @@ function setNav(open) {
 
 const MENUS = {
   File: () => [
+    { label: "Start…", run: () => go("#/start") },
+    "-",
     { label: "Add files…", key: "mod+O", run: () => chooseFiles(currentSample()) },
     { label: "Import sequences…", run: importSequences },
     { label: "Load the example", run: loadExample },
@@ -789,6 +964,11 @@ const MENUS = {
     "-",
     { label: "Preferences…", key: "mod+,", run: preferences },
   ],
+  Edit: () => [
+    { label: undo.canUndo() ? `Undo ${undo.undoLabel()}` : "Undo", key: "mod+Z", disabled: !undo.canUndo(), run: () => undoOrRedo("undo") },
+    { label: undo.canRedo() ? `Redo ${undo.redoLabel()}` : "Redo", key: REDO_KEY, disabled: !undo.canRedo(), run: () => undoOrRedo("redo") },
+    ownUndo() && { label: "The sequence editor has its own undo", disabled: true, run() {} },
+  ],
   View: () => [
     { label: "Navigator", key: "mod+B", checked: navShown(), run: () => setNav(!navShown()) },
     { label: "Activity", key: "mod+J", checked: actOpen, run: () => setActivity(!actOpen) },
@@ -796,7 +976,11 @@ const MENUS = {
     ...["system", "light", "dark"].map((t) => ({ label: `${t[0].toUpperCase() + t.slice(1)} appearance`, checked: themePref() === t, run: () => setTheme(t) })),
     "-",
     { label: "Close tab", key: "alt+W", disabled: active?.id === "samples", run: () => closeTab(active) },
+    { label: "Reopen closed tab", key: "alt+shift+T", disabled: !closedTabs.length, run: reopenTab },
     { label: "Close the other tabs", disabled: tabs.length < 2, run: () => { for (const x of tabs.filter((y) => y !== active)) closeTab(x); } },
+    "-",
+    ...sideItems(active),
+    { label: "Go to the other side", key: "alt+O", disabled: !ws.shown(), run: focusOther },
   ],
   Run: () => {
     const t = targets();
@@ -814,15 +998,19 @@ const MENUS = {
   },
   Tools: () => [
     { label: "Sequence library", run: () => go("#/library") },
+    { label: "Protein", run: () => go("#/protein") },
     { label: "Cloning", run: () => go("#/cloning") },
     { label: "Alignment", run: () => go("#/align") },
     "-",
     { label: "Pipeline", run: () => go("#/pipeline") },
     { label: "Compare samples", run: () => go("#/compare") },
+    { label: "Compare variants", run: () => go("#/variants") },
     { label: "Genome browser", run: () => go("#/browser") },
     ...TOOL_GROUPS.flatMap(([, ids]) => ["-", ...ids.map(toolById).filter(Boolean).map((w) => ({ label: w.name, run: () => go(`#/tool/${w.id}`) }))]),
   ],
   Help: () => [
+    { label: "What do you want to do? (Start)", run: () => go("#/start") },
+    "-",
     { label: "Keyboard shortcuts", key: "?", run: shortcutsHelp },
     { label: "Search and commands…", key: "mod+K", run: openPalette },
     "-",
@@ -877,13 +1065,19 @@ function openPalette() {
       if (name === "Tools") continue;
       for (const it of make()) if (it && it !== "-" && !it.disabled) items.push({ group: name, label: it.label.replace(/…$/, ""), key: it.key, run: it.run });
     }
-    for (const x of library.sequences) items.push({ group: "Sequences", label: x.name, hint: bp(x.length) + (x.circular ? " · circular" : ""), run: () => go(`#/seq/${x.id}`) });
+    for (const x of library.sequences) {
+      items.push({ group: "Sequences", label: x.name, hint: bp(x.length) + (x.circular ? " · circular" : ""), run: () => go(`#/seq/${x.id}`) });
+      if (x.type === "protein") items.push({ group: "Sequences", label: `${x.name}: protein document`, hint: "mass, pI, hydropathy, peptides", run: () => go(`#/protein/${x.id}`) });
+    }
     for (const x of library.traceSets) items.push({ group: "Sequences", label: x.name, hint: "Sanger traces", run: () => go(`#/traces/${x.id}`) });
     items.push({ group: "Go to", label: "Sequence library", run: () => go("#/library") }, { group: "Go to", label: "Cloning", run: () => go("#/cloning") },
-      { group: "Go to", label: "Alignment", run: () => go("#/align") });
+      { group: "Go to", label: "Alignment", run: () => go("#/align") },
+      { group: "Go to", label: "Protein document", keywords: "protean mass pI hydropathy peptide digest motif helical wheel PDB structure antigenic", run: () => go("#/protein") });
     items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
+      { group: "Go to", label: "Compare variants", keywords: "VCF SNP matrix distances", run: () => go("#/variants") },
       { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Pipeline board", run: () => go("#/pipeline") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
     for (const w of TOOLS) items.push({ group: "Tools", label: w.name, hint: w.sub, run: () => go(`#/tool/${w.id}`) });
+    items.push(...goalItems()); // (the Start page's tasks, each with its set-up)
     return items;
   });
 }
@@ -895,19 +1089,30 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (mod && k === "k") { e.preventDefault(); if (!document.querySelector("dialog.palette")) openPalette(); return; }
   if (inDialog) return;
+  // undo and redo: not while typing (the field's own undo) or in a view with its own
+  if (mod && !e.altKey && (k === "z" || (k === "y" && !isMac)) && !typing && !e.defaultPrevented && !ownUndo()) {
+    e.preventDefault();
+    undoOrRedo(k === "y" || e.shiftKey ? "redo" : "undo");
+    return;
+  }
+  if (e.altKey && e.shiftKey && !mod && e.code === "KeyT" && !typing) { e.preventDefault(); reopenTab(); return; }
   if (mod && k === "j") { e.preventDefault(); setActivity(!actOpen); }
   else if (mod && k === "b" && !typing) { e.preventDefault(); setNav(!navShown()); }
   else if (mod && k === "o") { e.preventDefault(); chooseFiles(currentSample()); }
   else if (mod && k === ",") { e.preventDefault(); preferences(); }
   else if (mod && e.key === "Enter") { e.preventDefault(); runPrimary(); }
   else if (e.altKey && e.code === "KeyW") { e.preventDefault(); if (active) closeTab(active); }
-  else if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = tabs[Number(e.code.slice(5)) - 1]; if (t) go(t.hash); }
+  else if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = sideTabs()[Number(e.code.slice(5)) - 1]; if (t) go(t.hash); }
+  // side by side: Alt+\ splits (or moves the tab across), Alt+O goes to the other side
+  else if (e.altKey && !mod && !e.shiftKey && e.code === "Backslash") { e.preventDefault(); if (ws.st.two) { if (active && !ws.isNarrow()) moveTab(active, 1 - sideOf(active)); } else splitWith(active, false); }
+  else if (e.altKey && !mod && !e.shiftKey && e.code === "KeyO") { e.preventDefault(); focusOther(); }
   else if (!typing && !mod && !e.altKey) {
     if (e.key === "?") { e.preventDefault(); shortcutsHelp(); }
     else if (e.key === "[" || e.key === "]") {
       e.preventDefault();
-      const i = tabs.indexOf(active) + (e.key === "]" ? 1 : -1);
-      go(tabs[(i + tabs.length) % tabs.length].hash);
+      const list = sideTabs();
+      const i = list.indexOf(active) + (e.key === "]" ? 1 : -1);
+      go(list[(i + list.length) % list.length].hash);
     } else active?.view?.key?.(e);
   } else if (!typing) active?.view?.key?.(e);
 });
@@ -963,11 +1168,15 @@ $("#act-log-save").addEventListener("click", () => {
 // --- what the views use ------------------------------------------------------------------------
 Object.assign(app, { go, openReport, reportTools, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
   importSequences, openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
+app.pages = Object.keys(PAGES); // (the Start page offers only the pages this copy has)
+app.refreshStorage = () => refreshStorage(); // (a view that stores more files asks the status bar to catch up)
+app.startGoal = startGoal;
 
 // A tool's page: the samples' files as input.
 hooks.fromSample = (btn, wf, add) => {
   const src = project.sourcesFor(wf.id);
-  if (!src.length) {
+  const fromTools = toolResultsFor(wf);
+  if (!src.length && !fromTools.length) {
     return menu(btn, [{ label: project.samples.length ? "No sample has files this tool takes" : "No samples in this project yet", disabled: true, run() {} }]);
   }
   const items = [];
@@ -978,14 +1187,93 @@ hooks.fromSample = (btn, wf, add) => {
     items.push({ label: `${x.sample.name}: ${x.label}`, run: () => add(x.files) });
   }
   const all = src.filter((x) => x.kind === "assembly");
-  if (all.length > 1 && (wf.id === "amr" || wf.id === "phylo")) {
+  if (all.length > 1 && (wf.id === "amr" || wf.id === "phylo" || wf.id === "wga")) {
     items.unshift({ label: `Every sample's assembly (${all.length})`, run: () => add(all.flatMap((x) => x.files)) }, "-");
   }
   const annotated = src.filter((x) => x.kind === "gff3");
   if (annotated.length > 1 && wf.id === "pangenome") {
     items.unshift({ label: `Every annotated genome (${annotated.length})`, run: () => add(annotated.flatMap((x) => x.files)) }, "-");
   }
+  // (and what the other tools' own pages last made)
+  if (fromTools.length && items.length) items.push("-");
+  for (const x of fromTools) items.push({ label: `${x.tool} result: ${x.label}`, title: x.file.name, run: () => add([x.file]) });
   menu(btn, items);
+};
+
+// --- a finished run's files as the next tool's input ---------------------------------------------
+// What a result file is, by its name: the kinds core/project.js sorts a sample's files into.
+const RESULT_KINDS = [
+  [/\.(fasta|fna|fa|fas|fsa)$/i, ["assembly"]], [/\.gff3?$/i, ["gff3"]], [/\.(gbff|gbk|gb)$/i, ["genbank"]],
+  [/\.(fastq|fq)(\.gz)?$/i, ["short", "long"]],
+];
+/** The files of a run another tool can take: [{ kinds, label, name, file }], named after the run's input. */
+function resultFiles(wf, outputs, inputs = [], source = "") {
+  const from = inputs[0]?.name || source;
+  const stem = from ? project.stemOf(from) : "";
+  const out = [];
+  for (const spec of wf.listOutputs ? wf.listOutputs(outputs) : wf.outputs) {
+    const name = outputName(spec, outputs);
+    const blob = name && outputs[name];
+    const hit = blob && RESULT_KINDS.find(([re]) => re.test(name));
+    if (!hit) continue;
+    // "assembly.fasta" says nothing in the next tool or as a sample: "<input>.assembly.fasta"
+    const given = !stem || name.includes(stem) ? name : `${stem}.${name}`;
+    out.push({ kinds: hit[1], label: spec.label, name, file: new File([blob], given, { lastModified: 0 }) });
+  }
+  return out;
+}
+/** The other tool pages' last results this tool takes: [{ tool, label, file }]. */
+function toolResultsFor(wf) {
+  const kinds = project.takes(wf.id);
+  const out = [];
+  for (const [id, step] of Object.entries(toolSteps)) {
+    if (id === wf.id || step.state !== "done" || !step.ok || !step.outputs) continue;
+    for (const r of resultFiles(step.wf, step.outputs, step.inputs || [], step.root.dataset.source)) {
+      if (r.kinds.some((k) => kinds.includes(k))) out.push({ tool: step.wf.name, label: r.label, file: r.file });
+    }
+  }
+  return out;
+}
+hooks.resultActions = (wf, downloads, outputs, inputs, { ok, ownPage }) => {
+  downloads.parentNode.querySelector(":scope > .keep-note")?.remove();
+  const big = Object.entries(outputs).filter(([, b]) => b.size > keepMax()).map(([n]) => n);
+  if (big.length) {
+    downloads.after(h("p.hint.keep-note", `${big.join(", ")} ${big.length === 1 ? "is" : "are"} over ${fileSize(keepMax())}, too large to keep in this browser. `
+      + `Download ${big.length === 1 ? "it" : "them"} before closing this page.`));
+  }
+  if (!ok || !ownPage) return; // (a sample's steps already pass their files on)
+  const stepRoot = downloads.closest(".step");
+  if (inputs[0] && stepRoot) stepRoot.dataset.source = inputs[0].name;
+  const files = resultFiles(wf, outputs, inputs, stepRoot?.dataset.source);
+  if (!files.length) return;
+  const many = files.length > 1;
+  const use = h("button.browse", { type: "button", title: "Open another tool with this result as its input" }, "Use in…");
+  use.addEventListener("click", () => {
+    const items = [];
+    for (const r of files) {
+      const tools = project.toolsTaking(r.kinds).filter((id) => id !== wf.id && toolById(id));
+      if (!tools.length) continue;
+      if (items.length) items.push("-");
+      for (const id of tools) {
+        items.push({ label: many ? `${toolById(id).name}: ${r.label}` : toolById(id).name, title: r.file.name,
+          run: () => globalThis.bioOpenWith(id, [r.file]) });
+      }
+    }
+    menu(use, items.length ? items : [{ label: "No other tool takes these files", disabled: true, run() {} }]);
+  });
+  downloads.prepend(use);
+  const keep = files.filter((r) => !r.kinds.includes("gff3") && !r.kinds.includes("genbank"));
+  if (!keep.length) return;
+  const save = h("button.browse", { type: "button", title: "Add this result to the project as a sample, so its steps carry on from it" }, "Save as sample");
+  const saveOne = async (r) => {
+    const { added, updated } = await project.addFiles([r.file]);
+    const s = added[0] || updated[0];
+    if (!s) return toast("This file can't be saved as a sample.");
+    toast(added.length ? `Saved as sample ${s.name}.` : `Added to sample ${s.name}.`);
+  };
+  save.addEventListener("click", () => (keep.length === 1 ? saveOne(keep[0])
+    : menu(save, keep.map((r) => ({ label: r.label, title: r.file.name, run: () => saveOne(r) })))));
+  use.after(save);
 };
 // A sample's files in a tool on its own page.
 let lastPoint = { x: 200, y: 200 };
@@ -997,8 +1285,17 @@ app.openInTool = (s) => {
   })));
 };
 
+// A genome of its own (a sample's, a tool run's) opens as a document, in its own tab.
+hooks.openGenome = (key, region = null) => {
+  setGenomePlace(key, region);
+  go("#/genome/" + encodeURIComponent(key).replace(/%3A/gi, ":"));
+  keepTab(active);
+};
+hooks.genomeOpener = genomeOpener;
 let browserFiles = null; // the set of files last handed to the browser
-hooks.openBrowser = (files, region = null) => {
+hooks.openBrowser = (files, region = null, step = null) => {
+  const key = keyOfStep(step);
+  if (key && genomeKnown(key)) return hooks.openGenome(key, region);
   genomeBrowser.mount(browserHost);
   go("#/browser");
   keepTab(active);
@@ -1024,19 +1321,30 @@ addEventListener("beforeunload", (e) => {
 });
 
 // --- start ---------------------------------------------------------------------------------------
-tabs.push({ id: "samples", name: "samples", route: { name: "samples" }, hash: "#/", el: null, view: null, preview: false, seen: 0 });
+tabs.push({ id: "samples", name: "samples", route: { name: "samples" }, hash: "#/", el: null, view: null, preview: false, seen: 0, pane: 0 });
 const wanted = location.hash;
+// (read before the first page is shown, which saves the tabs as they are then)
+const savedTabs = pref.get("tabs." + projectNow.id, null);
 show(true);
 refreshStorage();
 Promise.all([project.restore(), library.restore()]).then(() => {
-  // the tabs that were open last time (their views are made when first shown)
-  const saved = pref.get("tabs." + projectNow.id, null);
+  // the tabs that were open last time (their views are made when first shown), on their sides
+  const saved = savedTabs;
+  const side = new Set(saved?.side || []);
   for (const hash of saved?.open || []) {
     const r = parseRoute(hash);
     const id = tabIdOf(r);
-    if (r.name !== "samples" && !tabs.some((t) => t.id === id)) tabs.push({ id, name: r.name, route: r, hash, el: null, view: null, preview: false, seen: 0 });
+    if (r.name !== "samples" && !tabs.some((t) => t.id === id)) tabs.push({ id, name: r.name, route: r, hash, el: null, view: null, preview: false, seen: 0, pane: side.has(hash) ? 1 : 0 });
+    else if (hash === "#/" && side.has(hash)) tabs[0].pane = 1;
   }
-  const target = wanted && wanted !== "#/" ? wanted : saved?.active || "#/";
+  Object.assign(ws.st, { two: !!saved?.two && tabs.some((t) => sideOf(t) === 1) && tabs.some((t) => sideOf(t) === 0),
+    down: !!saved?.down, size: Math.max(0.15, Math.min(0.85, Number(saved?.size) || 0.5)) });
+  if (!ws.st.two) for (const t of tabs) t.pane = 0;
+  (saved?.front || []).forEach((hh, p) => { const t = tabs.find((x) => x.hash === hh && sideOf(x) === p); if (t) { front[p] = t; t.seen = ++seenTick; } });
+  const asked = wanted && wanted !== "#/" ? wanted : saved?.active || "#/";
+  // a project with nothing in it opens on the Start page: what do you want to do?
+  const empty = !project.samples.length && !library.sequences.length && !library.traceSets.length;
+  const target = asked === "#/" && empty ? "#/start" : asked;
   if (target !== location.hash) location.hash = target;
   shownHash = null;
   show(true);

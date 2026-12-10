@@ -2,7 +2,7 @@
 // stage for a coordinator, e.g. one 1 Mb region of Flye's consensus.
 // Started and fed by the page (see pool.js); its tool runs go to the page too.
 //
-// Messages in:  { type: "init", packages, setup, env }
+// Messages in:  { type: "init", packages, setup, env, packs? }
 //               { type: "job", callId, jobId, module, func, ctx?, externals?, job }
 //               { type: "tool-result", ... } (replies to its tool runs)
 // Messages out: { type: "ready" } | { type: "log", text }
@@ -15,12 +15,13 @@ let pyodide = null;
 let client = null;
 let runJob = null;
 
+const now = () => ((performance.timeOrigin + performance.now()) / 1000).toFixed(2);
 const log = (text) => self.postMessage({ type: "log", text });
 
 async function init(m) {
   // A coordinator that fixes its hash seed (Unicycler) wants its helpers to match.
   const seed = m.env && m.env.PYTHONHASHSEED;
-  pyodide = await createPython(m.packages, log, seed ? { PYTHONHASHSEED: seed } : undefined);
+  pyodide = await createPython(m.packages, log, seed ? { PYTHONHASHSEED: seed } : undefined, m.packs);
   client = new PageClient(pyodide.FS, () => {}); // helpers don't echo each tool call
   client.env = m.env || {};
   self.bioRunTool = (name, args, stdin) => client.runTool(name, args, stdin);
@@ -33,6 +34,7 @@ import biobridge
 biobridge.install()
 ` + (m.setup || ""));
   runJob = pyodide.pyimport("biobridge").run_job;
+  self.postMessage({ type: "timing", text: `python helper ready | mem ${(pyodide._module.HEAP8.length / 2 ** 20).toFixed(0)} MB at ${now()}..${now()}` });
 }
 
 async function job(m) {
@@ -51,9 +53,10 @@ async function job(m) {
   const out = await runJob.callPromising(m.module, m.func, m.ctx || null, m.callId, m.job);
   // (for memory work: a Python's heap only grows, so this is the most it held)
   self.postMessage({ type: "timing", text: `python helper job ${m.job} | run ${((performance.now() - t0) / 1000).toFixed(2)} s` +
-    ` | mem ${(pyodide._module.HEAP8.length / 2 ** 20).toFixed(0)} MB` });
+    ` | mem ${(pyodide._module.HEAP8.length / 2 ** 20).toFixed(0)} MB at ${now()}..${now()}` });
   const bytes = out.toJs();
   out.destroy();
+  self.postMessage({ type: "timing", text: `python helper job ${m.job} result ${(bytes.length / 2 ** 20).toFixed(1)} MB at ${now()}..${now()}` });
   return bytes;
 }
 

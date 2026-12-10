@@ -433,6 +433,11 @@ export function seqEditView(main, route) {
   });
   addEventListener("pointerup", () => { dragFrom = null; });
   seqHost.addEventListener("scroll", () => renderRows(), { passive: true });
+  // a taller window or side shows more rows (and a hidden tab has none until it is shown)
+  if (globalThis.ResizeObserver) {
+    let lastH = 0;
+    new ResizeObserver(() => { const hh = seqHost.clientHeight; if (hh && hh !== lastH) { lastH = hh; renderRows(); } }).observe(seqHost);
+  }
   seqHost.addEventListener("dblclick", (e) => {
     const at = posFromEvent(e);
     if (at == null) return;
@@ -1158,6 +1163,21 @@ export function seqEditView(main, route) {
   }
 
   // --- the map as a figure ---------------------------------------------------------------
+  async function mapFigure() {
+    const svg = mapHost.querySelector("svg");
+    if (!svg) return toast("There is no map to save.");
+    const { saveFigure } = await import("../ui/figure.js");
+    const vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+    const drawnW = vb[2] || svg.getBoundingClientRect().width || 600;
+    saveFigure({
+      key: "map",
+      name: `${safeName()}-map`,
+      title: rec.name || "",
+      render: () => mapHost.querySelector("svg"),
+      // a linear map runs left to right, so a scale bar means something there
+      scale: rec.circular ? null : { perPx: rec.seq.length / drawnW, unit: "bp" },
+    });
+  }
   async function exportMap(kind) {
     const svg = mapHost.querySelector("svg");
     if (!svg) return toast("There is no map to save.");
@@ -1237,6 +1257,7 @@ export function seqEditView(main, route) {
         selLength() && { label: "The selection as FASTA", run: () => download(`${safeName()}-selection.fasta`, `>${rec.name} ${sel.start + 1}-${sel.end}\n${selectedSeq()}\n`) },
         rec.type !== "protein" && { label: "The translation of the selection", disabled: !selLength(), run: () => download(`${safeName()}-protein.fasta`, `>${rec.name} translated\n${translate(selectedSeq(), { table: 11 })}\n`) },
         "-",
+        { label: "Save figure…", run: mapFigure },
         { label: "The map as an SVG (for a figure)", run: () => exportMap("svg") },
         { label: "The map as a PNG (300 dpi)", run: () => exportMap("png") },
       ]) }, "Save as"),

@@ -28,7 +28,7 @@ TARGET="${TARGET:-node}"
 JOBS="${JOBS:-8}"
 FLYE_COMMIT="886b8c1"
 SRC="$BUILD_ROOT/wasm-$TARGET/flye"
-OUT="$BUILD_ROOT/dist-$TARGET/flye"
+OUT="${OUT:-$BUILD_ROOT/dist-$TARGET/flye}"
 
 say() { printf '\033[36m[flye-wasm]\033[0m %s\n' "$*"; }
 die() { printf '\033[31m[flye-wasm] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -52,6 +52,16 @@ if [ ! -e "$SRC/.ported" ]; then
     touch "$SRC/.ported"
 fi
 cd "$SRC"
+# WebAssembly speed and clean exit (patches/flye-web-speed.patch: what and why is
+# in its comments). Applied on top of the ported tree, and re-applied when the
+# patch file changes: the tree keeps the copy it was patched with.
+SPEED="$HERE/patches/flye-web-speed.patch"
+if ! cmp -s "$SPEED" .web-speed.patch; then
+    [ -f .web-speed.patch ] && patch -R -p1 -s < .web-speed.patch
+    say "applying flye-web-speed.patch"
+    patch -p1 -s < "$SPEED"
+    cp "$SPEED" .web-speed.patch
+fi
 # WebAssembly only: index alignments single-threaded. Flye's samtools 1.9 thread
 # pool is slower than one thread here and erratic (2-60 s instead of 1 s for a
 # 124 MB BAM in the browser); the index is the same.
@@ -75,7 +85,7 @@ fi
 EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 # Low-memory mode is a runtime switch: FLYE_HASH_KMER_COUNTER=1 in the tool's
 # environment (patches/flye-low-memory-kmer-counter.patch). Default = upstream.
-OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
+OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH ${EXTRA_CFLAGS:-}"
 # -sMALLOC=mimalloc: Emscripten's default dlmalloc guards the heap with one global
 # lock; with 8 threads allocating small strings/vectors (Flye's polisher) that made
 # the multithreaded run 7x slower than single-threaded. mimalloc has per-thread heaps.
@@ -88,7 +98,8 @@ OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH"
 . "$HERE/../common/stdio-lib.sh" "$BUILD_ROOT/wasm-shim"
 LINK="-O3 $STDIO_LINK -pthread -sUSE_ZLIB=1 -sMEMORY64=1 $EH -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB \
       -sINITIAL_MEMORY=256MB -sSTACK_SIZE=8MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB \
-      -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
+      -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0 ${EXTRA_LINK:-}"
+# (EXTRA_LINK=--profiling-funcs keeps function names, for node --cpu-prof)
 if [ "$TARGET" = node ]; then
     LINK="$LINK -sENVIRONMENT=node -sNODERAWFS=1"
 else

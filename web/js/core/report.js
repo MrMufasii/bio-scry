@@ -6,7 +6,9 @@ import * as project from "./project.js";
 import { CREDITS, DATABASES } from "./credits.js";
 import { parseBaktaSummary } from "../workflows/bakta.js";
 import { nx, formatBp } from "../lib/assembly.js";
+import { BRAND } from "./brand.js";
 import { parseNewick, midpointRoot, ladderize, leaves } from "../lib/tree.js";
+import { counts as curationCounts } from "../browser/curation.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const nf = (n, d = 0) => (n == null || Number.isNaN(Number(n)) ? "–" : Number(n).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -41,6 +43,14 @@ const PROGRAMS = {
     : [["Snippy"], ["BWA"], ["SAMtools"], ["freebayes"], ["BCFtools"]]),
   phylo: (v) => [["Snippy"], ["BWA"], ["freebayes"], ["SNP-sites"], ["snp-dists"], v["tree-method"] === "iqtree" ? ["IQ-TREE 2"] : ["FastTree"]],
 };
+/** The programs a step used, with their versions: [{ name, version }] (for a saved project). */
+export function programsFor(wfId, values) {
+  try {
+    return (PROGRAMS[wfId]?.(values || {}) || []).filter(Boolean)
+      .map(([name, label]) => { const c = credit(name); return c ? { name: label || name, version: version(c) } : null; })
+      .filter(Boolean);
+  } catch { return []; }
+}
 const LONG_READS = new Set(["ont", "hifi", "clr"]);
 const READ_LABEL = { illumina: "Illumina", ont: "Nanopore", hifi: "PacBio HiFi", clr: "PacBio CLR" };
 const SPECIES = [["sourmash (method re-implemented as fracgather)", "sourmash gather method", true]];
@@ -63,7 +73,7 @@ const dbVersion = (d) => {
 const SETTINGS = {
   qc: (v) => (v["qc-type"] === "short" ? [["minimum length", v["min-len"]], v["cut-right"] && ["sliding-window trimming", "on"]]
     : [["minimum length", v["min-len-long"]], v["keep-percent"] && ["keep best", v["keep-percent"] + " % of bases"], v["target-bases"] && ["target bases", v["target-bases"]], ["adapter trimming", v.porechop ? "on" : "off"]]),
-  flye: (v) => [["read type", String(v["read-type"] || "").replace(/^--/, "")], v["genome-size"] && ["genome size", v["genome-size"]], ["polishing iterations", v.iterations], v.meta && ["metagenome mode", "on"]],
+  flye: (v) => [["read type", String(v["read-type"] || "").replace(/^--/, "")], v["genome-size"] && ["genome size", v["genome-size"]], ["polishing iterations", v.iterations], v.meta && ["metagenome mode", "on"], v["asm-coverage"] && v["genome-size"] && !v.meta && ["coverage limit", v["asm-coverage"] + "x"]],
   raven: (v) => [v.polish != null && ["polishing rounds", v.polish]],
   "short-asm": (v) => [["mode", String(v.mode || "").replace(/^--/, "")], v.kmers && ["k-mer sizes", v.kmers]],
   hybrid: (v) => [["mode", v["uni-mode"]], v["uni-no-rotate"] && ["rotation to dnaA", "off"]],
@@ -460,6 +470,13 @@ ${d.qc.some((r) => r.before?.q30 != null) ? `<p class="cap">${d.qc.filter((r) =>
       .filter((r) => r[1] != null && r[1] !== "").map(([k, v]) => [k, nf(v)]);
     sec.push(`<h3>Annotation</h3><div class="cols"><div>${table(["Feature", "#Count"], rows, "kv")}</div>
 ${d.plot ? `<figure class="plot"><img src="${d.plot}" alt="Genome plot"><figcaption>Genome plot: genes on both strands, GC content and GC skew.</figcaption></figure>` : ""}</div>`);
+    // corrections made by hand in the genome document (browser/curation.js)
+    const fix = d.s?.curation ? curationCounts(d.s.curation) : null;
+    if (fix?.total) {
+      const named = [...Object.values(d.s.curation.features || {}).filter((e) => !e.deleted && e.set?.gene).map((e) => e.set.gene),
+        ...(d.s.curation.added || []).map((x) => x.gene).filter(Boolean)];
+      sec.push(`<p class="genes"><b>Corrected by hand.</b> ${fix.edited} edited, ${fix.added} added and ${fix.deleted} removed feature${fix.edited + fix.added + fix.deleted === 1 ? "" : "s"}${fix.contigs ? `, ${fix.contigs} sequence change${fix.contigs === 1 ? "" : "s"}` : ""}${fix.reviewed ? `, ${fix.reviewed} reviewed` : ""}. The counts above are the annotation's own.${named.length ? ` Named by hand: ${named.slice(0, 60).map((g) => `<i>${esc(g)}</i>`).join(", ")}${named.length > 60 ? " and more" : ""}.` : ""}</p>`);
+    }
   }
 
   if (d.amr) {
@@ -517,7 +534,7 @@ function methodsSection(all) {
   const many = all.filter((d) => !d.virtual).length > 1;
   const nReal = all.filter((d) => !d.virtual).length;
   return `<section class="methods"><h2>Methods</h2>
-<p>Every analysis ran in the web browser on the user's computer with Bio-Scry, which runs the programs below compiled to WebAssembly. No data left the computer.</p>
+<p>Every analysis ran in the web browser on the user's computer with ${esc(BRAND.name)}, which runs the programs below compiled to WebAssembly. No data left the computer.</p>
 ${table(["Step", "Programs", "Settings", ...(many ? ["Samples"] : [])], [...rows.values()].map((r) => [esc(r.label), r.progs, r.set || "defaults", ...(many ? [r.samples.length === nReal && !r.samples.includes("comparison") ? "all" : esc(r.samples.join(", "))] : [])]), "wide")}
 ${data.size ? `<h3>Reference data</h3>${table(["Database", "Version", "Terms"], [...data.values()].map(({ db, n }) => [`${esc(db.name)}<sup>${n.join(",")}</sup>`, esc(dbVersion(db)), esc(db.licence || "")]), "wide")}
 ${[...data.values()].some(({ db }) => /NC|non-commercial|academic/i.test(db.licence || "")) ? `<p class="cap">Some of these databases are free for academic and other non-commercial use only; commercial users need the provider's licence.</p>` : ""}` : ""}
@@ -638,7 +655,7 @@ ${one ? keyFigures(one) + sampleSections(one) : summarySection(real)}
 ${tree ? treeBlock(tree) : ""}${loose ? `<section class="compare">${variantsBlock(loose, "h2")}</section>` : ""}
 ${one ? "" : real.map((d, i) => `<section class="sample" id="s${i}"><h2>${esc(d.name)}</h2>${keyFigures(d)}${sampleSections(d)}</section>`).join("\n")}
 ${methodsSection(all)}
-<footer><span>Made with Bio-Scry (bioscry.app) on ${date}. For research use; not validated for clinical decisions.</span><span>${esc(title)}</span></footer>`;
+<footer><span>Made with ${esc(BRAND.name)}${BRAND.site ? ` (${esc(BRAND.site)})` : ""} on ${date}. For research use; not validated for clinical decisions.</span><span>${esc(title)}</span></footer>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · ${one ? "sample" : "project"} report</title>

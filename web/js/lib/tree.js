@@ -53,17 +53,13 @@ export function leaves(n, out = []) {
   return out;
 }
 
-/**
- * Re-root at the midpoint of the longest leaf-to-leaf path (the usual choice for
- * an unrooted tree when there is no outgroup). Returns a new tree.
- */
-export function midpointRoot(tree) {
-  // undirected graph of the tree
+/** The tree as an undirected graph: nodes (each with `ref`, its node in the tree) and edges [to, length, support]. */
+function graphOf(tree) {
   let id = 0;
   const nodes = [];
   const adj = new Map();
   (function add(n, parent) {
-    const me = { id: id++, name: n.name, support: n.support };
+    const me = { id: id++, name: n.name, support: n.support, ref: n };
     nodes.push(me);
     adj.set(me.id, []);
     if (parent) {
@@ -72,6 +68,40 @@ export function midpointRoot(tree) {
     }
     for (const c of n.children) add(c, me);
   })(tree, null);
+  return { nodes, adj };
+}
+
+/** A new tree rooted on the edge u-v, `toU` along it from u. */
+function rootOnEdge({ nodes, adj }, u, v, toU) {
+  const [, edgeLen, support] = adj.get(v).find(([w]) => w === u);
+  function build(x, from, length, sup) {
+    const n = { name: nodes[x].name, length, support: sup, children: [] };
+    for (const [w, len, s] of adj.get(x)) {
+      if (w === from) continue;
+      n.children.push(build(w, x, len, s));
+    }
+    // a former internal node keeps its support on the edge above it
+    if (n.children.length === 0) n.support = null;
+    // a former root with one child left: join its two edges into one
+    if (n.children.length === 1 && x !== u && x !== v) {
+      const only = n.children[0];
+      only.length += n.length;
+      return only;
+    }
+    return n;
+  }
+  const a = build(u, v, toU, support);
+  const b = build(v, u, Math.max(0, edgeLen - toU), support);
+  return { name: "", length: 0, support: null, children: [a, b] };
+}
+
+/**
+ * Re-root at the midpoint of the longest leaf-to-leaf path (the usual choice for
+ * an unrooted tree when there is no outgroup). Returns a new tree.
+ */
+export function midpointRoot(tree) {
+  const g = graphOf(tree);
+  const { nodes, adj } = g;
   if (nodes.length < 3) return tree;
   const isLeaf = (v) => adj.get(v).length === 1;
   function farthest(src) {
@@ -99,29 +129,55 @@ export function midpointRoot(tree) {
   let v = b;
   while (dist.get(prev.get(v)) > half) v = prev.get(v);
   const u = prev.get(v); // dist(u) <= half < dist(v)
-  const edgeLen = dist.get(v) - dist.get(u);
-  const support = adj.get(v).find(([w]) => w === u)[2];
-  const toU = half - dist.get(u);
-  function build(x, from, length, sup) {
-    const n = { name: nodes[x].name, length, support: sup, children: [] };
-    for (const [w, len, s] of adj.get(x)) {
-      if (w === from) continue;
-      n.children.push(build(w, x, len, s));
-    }
-    // a former internal node keeps its support on the edge above it
-    if (n.children.length === 0) n.support = null;
-    return n;
-  }
-  return {
-    name: "", length: 0, support: null,
-    children: [build(u, v, toU, support), build(v, u, edgeLen - toU, support)],
-  };
+  return rootOnEdge(g, u, v, half - dist.get(u));
 }
 
-/** Sort children so the larger clade comes last (a "ladderised" tree reads better). */
-export function ladderize(n) {
-  for (const c of n.children) ladderize(c);
-  n.children.sort((x, y) => leaves(x).length - leaves(y).length);
+/**
+ * Re-root on the branch above `node` (a node of `tree`), halfway along it: the
+ * clade under `node` becomes one side of the root. Returns a new tree.
+ */
+export function rerootAbove(tree, node) {
+  if (node === tree) return tree;
+  const g = graphOf(tree);
+  const me = g.nodes.find((n) => n.ref === node);
+  if (!me) return tree;
+  const [up, len] = g.adj.get(me.id)[0]; // (the first edge of a non-root node is to its parent)
+  return rootOnEdge(g, me.id, up, len / 2);
+}
+
+/** The node whose tips are exactly `names` (or, unrooted, the rest of the tips), or null. */
+export function cladeOf(tree, names) {
+  const want = new Set(names);
+  const all = leaves(tree).length;
+  let found = null;
+  (function walk(n) {
+    if (found) return [];
+    const tips = n.children.length ? n.children.flatMap(walk) : [n.name];
+    if (!found && n !== tree && tips.length === want.size && tips.every((t) => want.has(t))) found = { node: n, flip: false };
+    if (!found && n !== tree && tips.length === all - want.size && tips.every((t) => !want.has(t))) found = { node: n, flip: true };
+    return tips;
+  })(tree);
+  return found;
+}
+
+/** The tree as Newick text (branch lengths, support values as inner labels). */
+export function toNewick(tree) {
+  const label = (s) => (/[\s,():;'\[\]]/.test(s) ? `'${s.replace(/'/g, "''")}'` : s);
+  const num = (x) => String(Number(x.toPrecision(8)));
+  function out(n, root) {
+    let s = n.children.length ? `(${n.children.map((c) => out(c, false)).join(",")})` : "";
+    if (n.children.length) { if (n.support != null) s += num(n.support); else if (n.name) s += label(n.name); }
+    else s += label(n.name);
+    if (!root) s += ":" + num(n.length || 0);
+    return s;
+  }
+  return out(tree, true) + ";\n";
+}
+
+/** Sort children so the larger clade comes last (a "ladderised" tree reads better); dir -1: first. */
+export function ladderize(n, dir = 1) {
+  for (const c of n.children) ladderize(c, dir);
+  n.children.sort((x, y) => dir * (leaves(x).length - leaves(y).length));
   return n;
 }
 

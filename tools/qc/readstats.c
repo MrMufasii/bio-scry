@@ -19,6 +19,37 @@ static int cmp_u64(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
+/*
+ * The FASTQ loop works on whole lines (or the part of one that is in the buffer),
+ * in functions of their own: per byte inside main() it ran 5 times slower in
+ * WebAssembly than natively (V8 keeps a function that is entered once in its
+ * unoptimised version to the end: docs/native-parity-audit.md, cause 11), and the
+ * counting loops below are ones the compiler can vectorise.
+ */
+/* Part of a sequence line: its bases (carriage returns are not counted) and G/C. */
+static void seq_part(const unsigned char *p, size_t n, uint64_t *cur, uint64_t *gc) {
+    uint64_t cr = 0, g = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = p[i];
+        cr += c == '\r';
+        g += ((c | 32) == 'g') | ((c | 32) == 'c');
+    }
+    *cur += n - cr;
+    *gc += g;
+}
+
+/* Part of a quality line: adds (c - 33) for every character but carriage returns. */
+static void qual_part(const unsigned char *p, size_t n, uint64_t *qsum, uint64_t *qn) {
+    uint64_t cr = 0, sum = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = p[i];
+        cr += c == '\r';
+        sum += c;
+    }
+    *qn += n - cr;
+    *qsum += sum - 13 * cr - 33 * (n - cr);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) { fprintf(stderr, "usage: readstats <reads.fastq[.gz]|seqs.fasta[.gz]>\n"); return 2; }
     gzFile f = gzopen(argv[1], "rb");
@@ -35,30 +66,29 @@ int main(int argc, char **argv) {
     #define PUSH() do { if (n == cap) { cap *= 2; lens = realloc(lens, cap * sizeof *lens); } \
                         lens[n++] = cur; bases += cur; cur = 0; } while (0)
     while ((k = gzread(f, buf, sizeof buf)) > 0) {
-        for (int i = 0; i < k; i++) {
-            unsigned char c = buf[i];
-            if (fasta < 0) fasta = c == '>';
-            if (fasta) {
-                if (atline && c == '>') { if (field) PUSH(); field = 0; }
-                if (c == '\n') { if (field == 0) field = 1; atline = 1; continue; }
-                atline = 0;
-                if (field == 1 && c != '\r') {
-                    cur++;
-                    if ((c | 32) == 'g' || (c | 32) == 'c') gc++;
-                }
-                continue;
-            }
-            if (c == '\n') {
+        if (fasta < 0) fasta = buf[0] == '>';
+        if (!fasta) {
+            const unsigned char *p = buf, *end = buf + k;
+            while (p < end) {
+                const unsigned char *nl = memchr(p, '\n', (size_t)(end - p));
+                size_t len = (size_t)((nl ? nl : end) - p);
+                if (field == 1) seq_part(p, len, &cur, &gc);
+                else if (field == 3) qual_part(p, len, &qsum, &qn);
+                if (!nl) break;
                 if (field == 1) PUSH();
                 field = (field + 1) & 3;
-                continue;
+                p = nl + 1;
             }
-            if (c == '\r') continue;
-            if (field == 1) {
+            continue;
+        }
+        for (int i = 0; i < k; i++) {
+            unsigned char c = buf[i];
+            if (atline && c == '>') { if (field) PUSH(); field = 0; }
+            if (c == '\n') { if (field == 0) field = 1; atline = 1; continue; }
+            atline = 0;
+            if (field == 1 && c != '\r') {
                 cur++;
                 if ((c | 32) == 'g' || (c | 32) == 'c') gc++;
-            } else if (field == 3) {
-                qsum += c - 33; qn++;
             }
         }
     }

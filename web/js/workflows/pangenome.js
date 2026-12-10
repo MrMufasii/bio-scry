@@ -5,11 +5,11 @@
 // genes) and reports which gene family is in which genome. Panaroo (Python) runs
 // in Pyodide; CD-HIT is WebAssembly. Gene alignments (-a, needs MAFFT) are not run.
 import { chartsHost, figure, split, bars } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const GFF_RE = /\.gff3?$/i;
 const OUT = "/work/out";
-const SHOWN = 300;
 
 /** summary_statistics.txt: { core, soft, shell, cloud, total }. */
 export function parseSummary(text) {
@@ -143,23 +143,15 @@ export const pangenome = {
     section.hidden = !acc.length;
     if (!acc.length) return;
     $("h4", section).textContent = `Genes not in every genome (${acc.length.toLocaleString()})`;
-    table.innerHTML = `<thead><tr><th>Gene family</th><th>Product</th><th class="num">Genomes</th><th>In</th></tr></thead>`;
-    const tb = table.createTBody();
-    for (const { g, c } of acc.slice(0, SHOWN)) {
-      const tr = tb.insertRow();
-      const cell = (text, cls) => { const td = tr.insertCell(); td.textContent = text; if (cls) td.className = cls; };
-      cell(g.name, "id");
-      cell((product.get(g.name) || "").split(";").filter(Boolean).slice(0, 2).join("; "));
-      cell(`${c} of ${n}`, "num");
-      const names = genomes.filter((_, i) => g.present[i]);
-      cell(names.length <= 6 ? names.join(", ") : names.slice(0, 6).join(", ") + ` and ${names.length - 6} more`);
-    }
-    if (acc.length > SHOWN) {
-      const tr = tb.insertRow();
-      const td = tr.insertCell();
-      td.colSpan = 4;
-      td.className = "more";
-      td.textContent = `…and ${(acc.length - SHOWN).toLocaleString()} more (all are in the downloads)`;
-    }
+    dataTable(table, {
+      id: "pangenome-accessory", label: "Genes not in every genome", rows: acc, filter: "Filter by gene, product, genome…",
+      columns: [
+        { key: "name", label: "Gene family", value: (x) => x.g.name },
+        { key: "product", label: "Product", value: (x) => (product.get(x.g.name) || "").split(";").filter(Boolean).slice(0, 2).join("; ") },
+        { key: "count", label: "Genomes", num: true, value: (x) => x.c, text: (x) => `${x.c} of ${n}` },
+        { key: "in", label: "In", value: (x) => genomes.filter((_, i) => x.g.present[i]).join(", ") },
+      ],
+      save: "accessory-genes.tsv",
+    });
   },
 };

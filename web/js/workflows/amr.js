@@ -5,6 +5,7 @@
 // amrfinder (WebAssembly) runs BLAST+, HMMER and its helpers through the page's
 // process host; abricate is Perl in the WebAssembly Perl with the WebAssembly BLAST+.
 import { chartsHost, figure, split, bars } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 import { run as runTool } from "../engine/tools.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -144,7 +145,17 @@ export function fromAbricate(r, genomeOf) {
   };
 }
 
-const KINDS = {
+/** Where a hit is on its genome: { chr, start, end, strand } (0-based, half-open), or null (a protein-only hit). */
+export function hitPlace(r) {
+  const m = /^(.+):(\d+)-(\d+)(?: ([+-]))?$/.exec(r.loc || "");
+  if (!m) return null;
+  const a = Number(m[2]), b = Number(m[3]);
+  return { chr: m[1], start: Math.min(a, b) - 1, end: Math.max(a, b), strand: m[4] || "." };
+}
+/** The genome name a screen gives an input file (as groupInputs does). */
+export const genomeNameOf = (fileName) => fileName.split("/").pop().replace(/\.gz$/i, "").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_.-]+/g, "_");
+
+export const KINDS = {
   resistance: "Resistance gene", mutation: "Point mutation", virulence: "Virulence factor",
   stress: "Stress / other", plasmid: "Plasmid replicon",
 };
@@ -265,21 +276,18 @@ export const amr = {
     }
     outputs["amrfinder.tsv"] = new Blob([[amrHeader, ...amrRows].join("\n") + "\n"]);
 
-    // --- abricate: every database at once, each over all genomes -------------------
+    // --- abricate: one database after another, each over all genomes, as native ---
+    // (all at once held every database's BLAST run in memory together)
     say(">>> stage abricate");
     const dbs = ABRICATE_DBS.filter((d) => values["abr-" + d.id]).map((d) => d.id);
     const nuc = genomes.filter((g) => g.fna);
     const abrTexts = {};
     if (dbs.length && nuc.length) {
-      const per = Math.max(1, Math.floor(values.threads / dbs.length));
-      const runs = await Promise.all(dbs.map(async (db) => {
-        const args = ["--db", db, "--threads", String(per), "--minid", values.minid || "80",
+      for (const db of dbs) {
+        const args = ["--db", db, "--threads", String(values.threads), "--minid", values.minid || "80",
           "--mincov", values.mincov || "80", ...nuc.map((g) => g.fna)];
         say(`$ abricate ${args.join(" ")}`);
         const res = await runTool("abricate", args, null, { files: [], dirs: ["/work"] }, files, say, env, { cwd: "/work" });
-        return [db, res];
-      }));
-      for (const [db, res] of runs) {
         if (res.code !== 0) {
           say(`abricate failed for ${db} (exit ${res.code}).`);
           return finish(res.code);
@@ -322,6 +330,8 @@ export const amr = {
       verdict.textContent = "Screening did not finish. Check the log for details.";
       verdict.className = "verdict partial";
       matrix.replaceChildren();
+      root.amrKind ||= $("#amr-kind", root);
+      root.amrGenome ||= $("#amr-genome", root);
       table.replaceChildren();
       return;
     }
@@ -383,51 +393,31 @@ export const amr = {
       }
     }
 
-    // full table, filterable by type and genome
-    const kindSel = $("#amr-kind", root);
-    const genomeSel = $("#amr-genome", root);
+    // full table, filterable by type and genome (the selects live in the table's bar once drawn)
+    const kindSel = (root.amrKind ||= $("#amr-kind", root));
+    const genomeSel = (root.amrGenome ||= $("#amr-genome", root));
     genomeSel.replaceChildren(new Option("All genomes", ""), ...genomes.map((g) => new Option(g, g)));
-    const draw = () => {
-      const k = kindSel.value;
-      const g = genomeSel.value;
-      const shown = rows.filter((r) => (!k || r.kind === k) && (!g || r.genome === g));
-      table.innerHTML = "";
-      const h = table.createTHead().insertRow();
-      for (const [i, label] of HEAD.entries()) {
-        const th = document.createElement("th");
-        th.textContent = label;
-        if (i === 5 || i === 6) th.className = "num";
-        h.append(th);
-      }
-      const tb = table.createTBody();
-      const SHOWN = 1000;
-      for (const r of shown.slice(0, SHOWN)) {
-        const tr = tb.insertRow();
-        tr.className = "kind-" + r.kind;
-        for (const [i, c] of COLUMNS.entries()) {
-          const td = tr.insertCell();
-          td.textContent = c === "kind" ? KINDS[r.kind] : (r[c] ?? "");
-          if (i === 5 || i === 6) td.className = "num";
-          if (c === "gene") td.className = "gene";
-          if (c === "product") td.className = "product";
-        }
-      }
-      if (shown.length > SHOWN) {
-        const td = tb.insertRow().insertCell();
-        td.colSpan = HEAD.length;
-        td.className = "more";
-        td.textContent = `…and ${shown.length - SHOWN} more (all are in the downloads)`;
-      }
-      if (!shown.length) {
-        const td = tb.insertRow().insertCell();
-        td.colSpan = HEAD.length;
-        td.className = "more";
-        td.textContent = "Nothing of this type found.";
-      }
-    };
-    kindSel.onchange = draw;
-    genomeSel.onchange = draw;
-    draw();
+    const canShow = (r) => !!(root.showInGenome && hitPlace(r) && root.showInGenome.can(r.genome));
+    const t = dataTable(table, {
+      id: "amr-hits", label: "Hits", rows, filter: "Filter by gene, class, product…",
+      columns: COLUMNS.map((c, i) => ({ key: c, label: HEAD[i], num: i === 5 || i === 6,
+        value: c === "kind" ? (r) => KINDS[r.kind] : c === "identity" || c === "coverage" ? (r) => (r[c] === "" || r[c] == null ? "" : Number(r[c])) : (r) => r[c] ?? "",
+        text: c === "identity" || c === "coverage" ? (r) => r[c] ?? "" : null,
+        cls: c === "gene" ? "gene" : c === "product" ? "product" : "" })),
+      where: (r) => (!kindSel.value || r.kind === kindSel.value) && (!genomeSel.value || r.genome === genomeSel.value),
+      tools: [kindSel, genomeSel],
+      rowCls: (r) => "kind-" + r.kind,
+      // the hit in its genome, when the genome screened is still at hand (a sample's assembly,
+      // or the file given on this page); otherwise the location can still be copied
+      ...(root.showInGenome ? {
+        activate: (r) => { if (canShow(r)) root.showInGenome(r.genome, { ...hitPlace(r), exact: true, name: r.gene, list: "amr" }); },
+        activateLabel: "Show in genome", canActivate: (r) => canShow(r),
+      } : {}),
+      locus: (r) => { const m = /^(.+):(\d+)-(\d+)(?: [+-])?$/.exec(r.loc || ""); return m ? { chr: m[1], start: Number(m[2]), end: Number(m[3]) } : null; },
+      save: "amr-hits.tsv", empty: "Nothing found.", none: "Nothing of this type found.",
+    });
+    kindSel.onchange = () => t.refresh();
+    genomeSel.onchange = () => t.refresh();
   },
 };
 

@@ -6,7 +6,7 @@
 //
 // Usage: node tools/web/serve.mjs [port]
 import { createServer } from "node:http";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,6 +42,17 @@ const TYPES = {
 
 createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
+  // Development runs in a browser that cannot be driven from here (Firefox, Safari):
+  // the page posts its result (web/js/dev-autorun.js, &report=1) and it is saved
+  // to the file named in RESULT_FILE.
+  if (req.method === "POST" && url.pathname === "/__result" && process.env.RESULT_FILE) {
+    const parts = [];
+    req.on("data", (c) => parts.push(c));
+    // (?progress: how far the run is, to its own file, while it runs)
+    const file = process.env.RESULT_FILE + (url.searchParams.has("progress") ? ".progress" : "");
+    req.on("end", () => { writeFileSync(file, Buffer.concat(parts)); res.writeHead(204).end(); });
+    return;
+  }
   let path = normalize(join(ROOT, decodeURIComponent(url.pathname)));
   if (!path.startsWith(ROOT)) {
     res.writeHead(403).end();

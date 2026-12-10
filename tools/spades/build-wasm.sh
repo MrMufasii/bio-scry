@@ -31,6 +31,9 @@ TARGETS="${TARGETS:-spades-hammer spades-core}"
 OPENMP="${OPENMP:-1}"
 [ "$OPENMP" = 1 ] || BUILD="$BUILD-noomp"
 [ "$OPENMP" = 1 ] || OUT="$OUT-noomp"
+# VARIANT=name OPT_EXTRA="flags": a build with extra compile+link flags in its own
+# build and output directories (for comparisons, e.g. OPT_EXTRA=-flto).
+if [ -n "${VARIANT:-}" ]; then BUILD="$BUILD-$VARIANT"; OUT="$OUT-$VARIANT"; fi
 
 say() { printf '\033[36m[spades-wasm]\033[0m %s\n' "$*"; }
 die() { printf '\033[31m[spades-wasm] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -67,7 +70,10 @@ EH="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm"
 OPT="-O3 -DNDEBUG -msimd128 -msse4.1 -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -I$SHIM -DXXH_VECTOR=1 -DBOOST_MATH_PROMOTE_DOUBLE_POLICY=false -Wno-pragma-clang-attribute"
 OMP=""
 [ "$OPENMP" = 1 ] && OMP="-fopenmp"
-OPT="$OPT $OMP"
+# -flto (compile and link): V8 inlines only a few wasm calls per function, so small
+# helpers defined in other source files stayed real calls inside hot loops; LTO
+# inlines them at build time (spades-hammer 72 -> 67 s, same output).
+OPT="$OPT $OMP -flto${OPT_EXTRA:+ $OPT_EXTRA}"
 # Emscripten's libomp default locks (queuing/futex) break under contention:
 # `omp critical` admits two threads, then deadlocks. Default to the ticket lock.
 LOCKFIX=""
@@ -78,10 +84,12 @@ fi
 # Large stdio buffers (tools/common/stdio-buffers.c), as in the other tools.
 # shellcheck source=../common/stdio-lib.sh
 . "$HERE/../common/stdio-lib.sh" "$SHIM"
-LINK="-O3 $STDIO_LINK $OMP $LOCKFIX -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
+LINK="-O3 -flto $STDIO_LINK $OMP $LOCKFIX -pthread -sMEMORY64=1 -sUSE_ZLIB=1 -sUSE_BZIP2=1 $EH -sMALLOC=mimalloc \
       -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=16GB -sINITIAL_MEMORY=256MB \
       -sSTACK_SIZE=16MB -sDEFAULT_PTHREAD_STACK_SIZE=8MB \
       -sPROXY_TO_PTHREAD=1 -sEXIT_RUNTIME=1 -sPTHREAD_POOL_SIZE_STRICT=0"
+# LINK_EXTRA: more link flags, e.g. --profiling-funcs for a profile with function names
+LINK="$LINK ${LINK_EXTRA:-}${OPT_EXTRA:+ $OPT_EXTRA}"
 if [ "$TARGET" = node ]; then
     LINK="$LINK -sENVIRONMENT=node -sNODERAWFS=1"
 else

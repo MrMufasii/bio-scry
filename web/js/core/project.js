@@ -9,6 +9,7 @@ import { summarizeSpecies, parseCsv } from "../workflows/qc.js";
 import { parseBaktaSummary } from "../workflows/bakta.js";
 import * as store from "./store.js";
 import { sha256 } from "./hash.js";
+import * as undo from "./undo.js";
 
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
@@ -71,7 +72,7 @@ function recordRun(s, key, step) {
 
 function newSample(name) {
   const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
-    facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [], meta: {} };
+    facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [], meta: {}, keep: false };
   samples.push(s);
   return s;
 }
@@ -79,27 +80,34 @@ function newSample(name) {
 /**
  * Sort files into samples by name. Reads and assemblies with the same stem go to
  * one sample; a stem that matches an existing sample adds to it. With `into`, all
- * go to that sample.
+ * go to that sample. readKind(file): "short" or "long" when the user has said which
+ * (the guided start), instead of guessing from the reads.
  * Returns { added: [sample], updated: [sample], ignored: [name] }.
  */
-export async function addFiles(fileList, into = null) {
+export async function addFiles(fileList, into = null, { readKind = null } = {}) {
   const added = new Set(), updated = new Set(), ignored = [];
+  // for Undo: what each existing sample was given (a file that took another's place can't be undone)
+  const log = new Map(); // sample -> { files: [{ kind, file }], dropped, replaced }
+  const logOf = (s) => { if (!log.has(s)) log.set(s, { files: [], dropped: s.dropped.slice(), replaced: false }); return log.get(s); };
   for (const file of Array.from(fileList)) {
     const isReads = FASTQ_RE.test(file.name);
     if (!isReads && !FASTA_RE.test(file.name)) { ignored.push(file.name); continue; }
     const stem = stemOf(file.name);
     let s = into || samples.find((x) => x.name === stem);
     if (s) { if (!added.has(s)) updated.add(s); } else { s = newSample(stem); added.add(s); }
+    const mine = added.has(s) ? null : logOf(s);
     if (isReads) {
-      let kind = "short";
-      try { kind = await guessReadType(file); } catch { /* unreadable: leave as short */ }
+      let kind = readKind?.(file) || "short";
+      if (!readKind?.(file)) try { kind = await guessReadType(file); } catch { /* unreadable: leave as short */ }
       const list = kind === "long" ? s.long : s.short;
       const i = list.findIndex((f) => f.name === file.name);
-      if (i >= 0) list[i] = file; else list.push(file);
+      if (i >= 0) { list[i] = file; if (mine) mine.replaced = true; } else { list.push(file); mine?.files.push({ kind, file }); }
       list.sort((a, b) => a.name.localeCompare(b.name));
     } else {
+      if (mine) { if (s.assembly) mine.replaced = true; }
       s.assembly = /\.gz$/i.test(file.name) ? await gunzip(file) : file;
       if (s.assembly !== file) given.set(s.assembly, file);
+      mine?.files.push({ kind: "assembly", file: s.assembly });
       updateAssemblyFacts(s);
     }
   }
@@ -108,28 +116,91 @@ export async function addFiles(fileList, into = null) {
     saveFiles(s);
   }
   changed();
+  if ((added.size || updated.size) && ![...log.values()].some((x) => x.replaced)) pushAdd([...added], log);
   return { added: [...added], updated: [...updated], ignored };
 }
 
-/** Remove a sample. Returns undo(): its stored files are only deleted a little later. */
-const pendingDrops = new Map(); // sample -> timer
+/** Undo for addFiles: new samples are removed (kept for Redo); files given to others are taken back. */
+function pushAdd(news, log) {
+  const n = news.length + [...log.values()].reduce((a, x) => a + x.files.length, 0);
+  let held = [];
+  undo.push({
+    label: news.length && !log.size ? (news.length === 1 ? "add sample" : `add ${news.length} samples`) : n === 1 ? "add file" : "add files",
+    heavy: true,
+    undo: () => {
+      notBusy([...news, ...log.keys()]);
+      held = news.map((s) => removeSample(s)).reverse();
+      for (const [s, x] of log) {
+        for (const { kind, file } of x.files) {
+          if (kind === "assembly") { if (s.assembly === file) s.assembly = null; } else s[kind] = s[kind].filter((f) => f !== file);
+          if (s.checksums) delete s.checksums[fileKey(file)];
+          store.dropBlob(`${s.id}:in:${kind}:${file.name}`).catch(() => {});
+        }
+        s.dropped = x.dropped.slice();
+        fileCache.delete(s);
+        updateAssemblyFacts(s);
+        saveMeta(s);
+      }
+      changed();
+    },
+    redo: () => {
+      for (const u of held.slice().reverse()) u();
+      held = [];
+      for (const [s, x] of log) {
+        for (const { kind, file } of x.files) {
+          if (kind === "assembly") s.assembly = file; else { s[kind].push(file); s[kind].sort((a, b) => a.name.localeCompare(b.name)); }
+          if (isKept(s, file)) store.putBlob(`${s.id}:in:${kind}:${file.name}`, file).catch((err) => console.warn("file not saved:", err));
+        }
+        s.dropped = s.dropped.filter((d) => !x.files.some((y) => y.file.name === d.name));
+        fileCache.delete(s);
+        updateAssemblyFacts(s);
+        hashFiles(s);
+        saveMeta(s);
+      }
+      changed();
+    },
+    drop: () => { for (const u of held) u.drop(); },
+  });
+}
+
+/**
+ * Remove a sample. Returns undo() (true if it put the sample back), with undo.drop()
+ * to delete it for good. Until then its stored files stay, out of sight (store.hide):
+ * nothing is copied, and what is left over is deleted when the project next opens.
+ */
 export function removeSample(s) {
   const i = samples.indexOf(s);
-  if (i < 0) return () => {};
+  if (i < 0) { const none = () => false; none.drop = () => {}; return none; }
   samples.splice(i, 1);
-  const drop = () => { pendingDrops.delete(s); store.dropSample(s.id).catch(() => {}); };
-  pendingDrops.set(s, setTimeout(drop, 10000));
+  store.hide(s.id);
+  let gone = false;
   changed();
-  return () => {
-    if (!pendingDrops.has(s)) return false;
-    clearTimeout(pendingDrops.get(s));
-    pendingDrops.delete(s);
+  const back = () => {
+    if (gone || samples.includes(s)) return false;
+    store.unhide(s.id);
     samples.splice(Math.min(i, samples.length), 0, s);
+    saveMeta(s);
     changed();
     return true;
   };
+  back.drop = () => {
+    if (gone || samples.includes(s)) return;
+    gone = true;
+    store.drop(s.id).catch((err) => console.warn("sample not deleted:", err));
+  };
+  return back;
 }
-addEventListener("pagehide", () => { for (const s of pendingDrops.keys()) store.dropSample(s.id).catch(() => {}); });
+/** Remove samples as one step of the project's undo. Returns the undo entry. */
+export function removeSamples(list) {
+  let undos = list.map((s) => removeSample(s)).reverse();
+  return undo.push({
+    label: list.length === 1 ? "remove sample" : `remove ${list.length} samples`,
+    heavy: true,
+    undo: () => { undos.forEach((u) => u()); },
+    redo: () => { notBusy(list); undos = list.map((s) => removeSample(s)).reverse(); },
+    drop: () => undos.forEach((u) => u.drop()),
+  });
+}
 
 /** The genome a reference-guided assembly follows (FASTA; gzip is unpacked). */
 export async function setReference(s, file) {
@@ -142,7 +213,25 @@ export async function setReference(s, file) {
   changed();
 }
 
-export function setNotes(s, text) { s.notes = text; saveMeta(s); changed(); }
+export function setNotes(s, text) {
+  const was = s.notes || "";
+  s.notes = text;
+  saveMeta(s);
+  changed();
+  if (was !== (text || "")) undo.push({ label: "edit notes", undo: () => setNotes(s, was), redo: () => setNotes(s, text) });
+}
+
+/**
+ * Hand corrections to the sample's genome (browser/curation.js): a small list of changes,
+ * saved with the sample and applied when the genome is read. label: for Undo (none: not undoable).
+ */
+export function setCuration(s, overlay, label = null) {
+  const was = s.curation || null;
+  s.curation = overlay || null;
+  saveMeta(s);
+  changed();
+  if (label && was !== s.curation) undo.push({ label, undo: () => setCuration(s, was), redo: () => setCuration(s, overlay) });
+}
 
 // --- details: what the sample is, and the group it belongs to ---------------------------
 /** The fields a sample can carry besides its notes. "group" also orders the samples table. */
@@ -156,13 +245,23 @@ export const META_FIELDS = [
 ];
 /** Set (or with an empty value, clear) details of one or several samples. */
 export function setMeta(list, patch) {
-  for (const s of [list].flat()) {
+  list = [list].flat();
+  const before = list.map((s) => s.meta || {});
+  for (const s of list) {
     const meta = { ...(s.meta || {}) };
     for (const [k, v] of Object.entries(patch)) { const t = String(v ?? "").trim(); if (t) meta[k] = t; else delete meta[k]; }
     s.meta = meta;
     saveMeta(s);
   }
   changed();
+  const after = list.map((s) => s.meta);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (before.every((m, i) => same(m, after[i]))) return;
+  const keys = Object.keys(patch);
+  const field = keys.length === 1 ? META_FIELDS.find((m) => m.id === keys[0])?.label.toLowerCase() : "";
+  const put = (metas) => { list.forEach((s, i) => { s.meta = metas[i]; saveMeta(s); }); changed(); };
+  undo.push({ label: (field ? (keys[0] === "group" ? "set group" : `change ${field}`) : "change details") + (list.length > 1 ? ` of ${list.length} samples` : ""),
+    undo: () => put(before), redo: () => put(after) });
 }
 /** The groups in use, in alphabetical order. */
 export const groups = () => [...new Set(samples.map((s) => s.meta?.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -186,10 +285,12 @@ export const isOff = (key) => settings.off.includes(key.startsWith("qc") ? "qc" 
 export function renameSample(s, name) {
   name = name.trim().replace(/[\s/\\]+/g, "_");
   if (!name || name === s.name) return;
+  const was = s.name;
   s.name = name;
   fileCache.delete(s);
   saveMeta(s);
   changed();
+  undo.push({ label: "rename sample", undo: () => renameSample(s, was), redo: () => renameSample(s, name) });
 }
 
 /** Put the files of `others` into `into` (reads of one isolate added under two names). */
@@ -210,6 +311,11 @@ export function mergeSamples(into, others) {
   changed();
 }
 
+/** Undo and redo leave running samples alone. */
+function notBusy(list) {
+  const busy = list.find((s) => samples.includes(s) && isBusy(s));
+  if (busy) throw new Error(`${busy.name} is running. Stop it first.`);
+}
 export const isBusy = (s) => s.pipeline || Object.values(s.steps).some((st) => st.state === "queued" || st.state === "running");
 
 // --- steps --------------------------------------------------------------------------
@@ -229,7 +335,15 @@ export function methodsFor(s) {
   return ids.map((id) => ({ id, ...METHODS[id] }));
 }
 export const methodOf = (s) => (methodsFor(s).some((m) => m.id === s.method) ? s.method : methodsFor(s)[0]?.id) || null;
-export function setMethod(s, id) { s.method = id; saveMeta(s); updateAssemblyFacts(s); changed(); }
+export function setMethod(s, id) {
+  if (undo.isApplying()) notBusy([s]);
+  const was = s.method;
+  s.method = id;
+  saveMeta(s);
+  updateAssemblyFacts(s);
+  changed();
+  if (was !== id) undo.push({ label: "change assembly method", undo: () => setMethod(s, was), redo: () => setMethod(s, id) });
+}
 
 /** The sample's steps, in order: { key, label, wf, needs } (needs: "reads" | "assembly"). */
 export function stepDefs(s) {
@@ -413,8 +527,12 @@ export async function runStep(s, key) {
   return r;
 }
 
-/** Run every step of a sample that has not run (or is out of date), in order. */
-export async function runPipeline(s) {
+/**
+ * Run every step of a sample that has not run (or is out of date), in order.
+ * only: a Set of step keys to run (the guided start's ticked steps); the others are left as
+ * they are, and a step chosen here runs even if the pipeline settings turn it off.
+ */
+export async function runPipeline(s, { only = null } = {}) {
   if (s.pipeline) return;
   s.pipeline = true;
   s.skipped = {};
@@ -426,12 +544,13 @@ export async function runPipeline(s) {
       const def = stepDefs(s).find((d) => !seen.has(d.key));
       if (!def || !samples.includes(s)) break;
       seen.add(def.key);
+      if (only && !only.has(def.key)) continue;
       const st = statusOf(s, def.key);
       if (st === "done" || st === "queued" || st === "running") {
         if (st !== "done") await idle(peekStep(s, def.key));
         continue;
       }
-      if (isOff(def.key)) { s.skipped[def.key] = "Turned off in the pipeline settings"; changed(); continue; }
+      if (!only && isOff(def.key)) { s.skipped[def.key] = "Turned off in the pipeline settings"; changed(); continue; }
       const r = await runStep(s, def.key);
       if (r.cancelled || peekStep(s, def.key)?.stopped) break; // stopping a step stops the pipeline
     }
@@ -543,24 +662,54 @@ onStepChange((step) => {
 
 // --- kept between visits ----------------------------------------------------------------
 // Samples, their files and every finished step's results are stored in this browser
-// (core/store.js) and put back when the page opens. Files over store.KEEP_MAX are
-// not kept: the sample then lists them as "dropped", to be added again.
-const fileRec = (f, kind) => ({ name: f.name, size: f.size, kind, kept: f.size <= store.KEEP_MAX });
+// (core/store.js) and put back when the page opens. Files over the size limit
+// (store.keepMax()) are not kept: the sample then lists them as "dropped", to be added
+// again. A sample set to keep a copy (setKeepFiles) keeps its own files whatever their
+// size, so a project saved to a file carries them too.
+/** Whether this file of the sample is kept in the project. */
+export const isKept = (s, f) => !!s.keep || f.size <= store.keepMax();
+/** The sample's own files: [{ name, size, kind, kept }], with those that were not kept. */
+export function fileList(s) {
+  const own = [...s.short.map((f) => [f, "short"]), ...s.long.map((f) => [f, "long"]),
+    ...(s.assembly ? [[s.assembly, "assembly"]] : []), ...(s.reference ? [[s.reference, "reference"]] : [])];
+  return [...own.map(([f, kind]) => ({ name: f.name, size: f.size, kind, kept: isKept(s, f) })),
+    ...s.dropped.filter((d) => !own.some(([f]) => f.name === d.name)).map((d) => ({ ...d, kept: false }))];
+}
+/** What keeping a copy of this sample's files would add: { files, bytes }. */
+export function keepCost(s) {
+  const cap = store.keepMax();
+  const big = [...s.short, ...s.long, ...(s.assembly ? [s.assembly] : []), ...(s.reference ? [s.reference] : [])].filter((f) => f.size > cap);
+  return { files: big.length, bytes: big.reduce((a, f) => a + f.size, 0) };
+}
+/** Keep (or stop keeping) a copy of this sample's own files in the project. */
+export async function setKeepFiles(s, on) {
+  const was = !!s.keep;
+  if (was === !!on) return;
+  s.keep = !!on;
+  await saveFiles(s);
+  changed();
+  undo.push({ label: on ? "keep a copy of the files" : "stop keeping a copy of the files",
+    undo: () => setKeepFiles(s, was), redo: () => setKeepFiles(s, on) });
+}
+const fileRec = (s, f, kind) => ({ name: f.name, size: f.size, kind, kept: isKept(s, f) });
 
 function saveMeta(s) {
   if (!samples.includes(s)) return;
-  const files = [...s.short.map((f) => fileRec(f, "short")), ...s.long.map((f) => fileRec(f, "long")),
-    ...(s.assembly ? [fileRec(s.assembly, "assembly")] : []),
-    ...(s.reference ? [fileRec(s.reference, "reference")] : []),
+  const files = [...s.short.map((f) => fileRec(s, f, "short")), ...s.long.map((f) => fileRec(s, f, "long")),
+    ...(s.assembly ? [fileRec(s, s.assembly, "assembly")] : []),
+    ...(s.reference ? [fileRec(s, s.reference, "reference")] : []),
     ...s.dropped.filter((d) => ![...s.short, ...s.long].some((f) => f.name === d.name))];
   const steps = {};
+  const cap = store.keepMax();
   for (const [slotKey, st] of Object.entries(s.steps)) {
     if (st.state !== "done" || !st.outputs) continue;
     steps[slotKey] = { ok: st.ok, seconds: st.seconds, ranSig: st.ranSig ?? null, snap: st.snap ?? null,
-      values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= store.KEEP_MAX) };
+      values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= cap),
+      // named here so a saved project can say what it could not carry
+      tooBig: Object.keys(st.outputs).filter((k) => st.outputs[k].size > cap).map((k) => ({ name: k, size: st.outputs[k].size })) };
   }
-  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps,
-    checksums: s.checksums || {}, history: s.history || [], meta: s.meta || {} })
+  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps, keep: !!s.keep,
+    checksums: s.checksums || {}, history: s.history || [], meta: s.meta || {}, curation: s.curation || null })
     .catch((err) => console.warn("workspace not saved:", err));
 }
 async function saveFiles(s) {
@@ -568,7 +717,7 @@ async function saveFiles(s) {
     await store.dropBlobs(`${s.id}:in:`);
     for (const [kind, list] of [["short", s.short], ["long", s.long], ["assembly", s.assembly ? [s.assembly] : []],
       ["reference", s.reference ? [s.reference] : []]]) {
-      for (const f of list) if (f.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:in:${kind}:${f.name}`, f);
+      for (const f of list) if (isKept(s, f)) await store.putBlob(`${s.id}:in:${kind}:${f.name}`, f);
     }
   } catch (err) { console.warn("files not saved:", err); }
   hashFiles(s);
@@ -581,7 +730,7 @@ async function saveStep(s, key, step) {
     await store.dropBlobs(`${s.id}:out:${slotKey}:`);
     if (step.state === "done") {
       for (const [name, blob] of Object.entries(step.outputs || {})) {
-        if (blob.size <= store.KEEP_MAX) await store.putBlob(`${s.id}:out:${slotKey}:${name}`, blob);
+        if (blob.size <= store.keepMax()) await store.putBlob(`${s.id}:out:${slotKey}:${name}`, blob);
       }
     }
   } catch (err) { console.warn("results not saved:", err); }
@@ -597,7 +746,8 @@ export async function restore() {
       nextId = Math.max(nextId, Number(rec.id) + 1);
       const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
         facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined,
-        notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [], meta: rec.meta || {} };
+        notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [], meta: rec.meta || {}, curation: rec.curation || null,
+        keep: !!rec.keep };
       for (const f of rec.files || []) {
         const blob = f.kept ? await store.getBlob(`${s.id}:in:${f.kind}:${f.name}`) : null;
         if (!blob) { s.dropped.push({ ...f, kept: false }); continue; }
@@ -654,9 +804,14 @@ const TAKES = {
   "ref-asm": ["short", "long", "assembly", "genbank"], polish: ["assembly", "short"], quality: ["assembly"],
   annotate: ["assembly"], amr: ["assembly"], plasmids: ["assembly"],
   variants: ["short", "long", "assembly", "genbank"], phylo: ["short", "assembly"], pangenome: ["gff3"],
+  wga: ["assembly", "genbank"],
 };
 const KIND_LABEL = { short: "short reads", long: "long reads", assembly: "assembly", genbank: "annotated genome (GenBank)",
   gff3: "annotation (GFF3)" };
+/** The kinds of file a tool takes, in the order it is handed them. */
+export const takes = (wfId) => TAKES[wfId] || [];
+/** The tools that take a file of any of these kinds. */
+export const toolsTaking = (kinds) => Object.keys(TAKES).filter((id) => TAKES[id].some((k) => kinds.includes(k)));
 /** A sample's files of one kind ([] if it has none). */
 export function filesOfKind(s, kind) {
   if (kind === "short" || kind === "long") return s[kind].slice();

@@ -4,7 +4,7 @@
 // Several sequences are aligned by MAFFT (lib/mafft.js, WebAssembly) when it is
 // built into this copy of the app; two can also be aligned here and now with
 // affine-gap dynamic programming (lib/align.js).
-import { h, fill, icon, bp, download, toast, pref, plural } from "../ui/dom.js";
+import { h, fill, icon, bp, download, toast, pref, plural, keyLabel } from "../ui/dom.js";
 import { menu, ask, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
@@ -44,7 +44,7 @@ export function alignmentView(main, route) {
     const rec = library.alignments.find((a) => a.id === route.id);
     if (rec) {
       record = rec;
-      library.rowsOf(rec).then((list) => { rows = list; recompute(); render(); });
+      library.rowsOf(rec).then((list) => { rows = matchLibrary(list); recompute(); render(); });
     }
   } else if (app.alignPick?.length || app.alignSeqs?.length) {
     const want = app.alignPick || [];
@@ -113,6 +113,16 @@ export function alignmentView(main, route) {
           problem ? h("p.clone-problem", problem) : null) : null));
   }
 
+  /** The library sequence id of a picked entry (not for Sanger reads or samples). */
+  const libraryId = (p) => (p?.row?.id && !/^(loose|sample):/.test(p.row.id) ? p.row.id : null);
+  /** Library ids for rows read back from a kept alignment, matched by name. */
+  function matchLibrary(list) {
+    return list.map((r) => {
+      const hits = library.sequences.filter((s) => s.name === r.name || s.name.replace(/\s+/g, "_") === r.name);
+      return hits.length === 1 ? { ...r, id: hits[0].id } : r;
+    });
+  }
+
   // --- running -----------------------------------------------------------------------------
   async function run() {
     problem = "";
@@ -123,7 +133,7 @@ export function alignmentView(main, route) {
       if (method === "global" || method === "local") {
         if (picked.length !== 2) throw new Error("That method aligns two sequences; choose MAFFT for more.");
         const r = align(picked[0].rec.seq, picked[1].rec.seq, { mode: method, protein });
-        rows = [{ name: picked[0].rec.name, seq: r.a }, { name: picked[1].rec.name, seq: r.b }];
+        rows = [{ name: picked[0].rec.name, seq: r.a, id: libraryId(picked[0]) }, { name: picked[1].rec.name, seq: r.b, id: libraryId(picked[1]) }];
         toast(`${(r.identity * 100).toFixed(1)}% identical over ${plural(r.columns, "column")}`);
       } else {
         const m = await mafft();
@@ -139,6 +149,11 @@ export function alignmentView(main, route) {
           });
         } finally { note.remove(); }
         if (!rows.length) throw new Error("MAFFT returned no alignment.");
+        // which library sequence each row is (MAFFT keeps the input order)
+        rows.forEach((r, i) => {
+          const p = picked.find((x) => x.rec.name.replace(/\s+/g, "_") === r.name) || picked[i];
+          r.id = p ? libraryId(p) : null;
+        });
       }
       record = null;
       recompute();
@@ -158,78 +173,569 @@ export function alignmentView(main, route) {
   }
 
   // --- the viewer --------------------------------------------------------------------------
+  // The rows are drawn on a canvas the size of the visible box, so a long alignment
+  // or a tall one costs only what is on screen. A scrolling box on top of the canvas
+  // gives the scroll bars, the wheel and touch scrolling; each scroll repaints.
+  const NAME_W = 180, RULER_H = 16, BAR_H = 22, HEAD = RULER_H + BAR_H, ROW_H = 20;
+  let selCols = null;          // { a, b }: the selected columns (inclusive, either order)
+  let selRows = new Set();     // the selected rows (row objects); none: every row
+  let cursor = null;           // { r, c }: where the arrow keys move from
+  let hover = null;            // { r, c } under the pointer
+  let dropAt = null;           // row index a drag of names would drop at
+  let rowAnchor = null;        // the row a shift-click extends from
+  const isMod = (e) => e.ctrlKey || e.metaKey;
   const statLine = h("span.aln-stat");
-  const nameCol = h("div.aln-names");
-  const scroll = h("div.aln-scroll");
-  const inner = h("div.aln-inner");
-  const colRuler = h("div.aln-ruler");
+  const where = h("p.aln-where");
+  const finder = h("input.aln-find", { type: "search", spellcheck: false, placeholder: "Column number or motif",
+    "aria-label": "Go to a column, or find a motif in the sequences", title: "A number goes to that column; letters find a motif (Enter for the next)" });
+  const canvas = h("canvas.aln-canvas", { "aria-hidden": "true" });
+  const spacer = h("div.aln-spacer");
+  const scroll = h("div.aln-scroll", { tabIndex: 0, role: "grid", "aria-label": "Alignment. Arrow keys move; Shift extends the selection." }, spacer);
+  const pane = h("div.aln-pane", canvas, scroll);
+  const probe = h("div.aln-probe", { "aria-hidden": "true" }, ["a", "c", "g", "t", "gap"].map((k) => h(`span.b-${k}`, "A")));
   const detail = h("div.aln-detail");
-  scroll.append(colRuler, inner);
-  let charW = 0;
+  let cw = 0;                  // the width of one column
+  let font = "";
+  const ctx = canvas.getContext("2d");
+  const lo = () => (selCols ? Math.min(selCols.a, selCols.b) : 0);
+  const hi = () => (selCols ? Math.max(selCols.a, selCols.b) : stats.width - 1);
+  const blockRows = () => (selRows.size ? rows.filter((r) => selRows.has(r)) : rows);
+
   function measure() {
-    const probe = h("pre.aln-row", "ACGT".repeat(10));
-    inner.append(probe);
-    charW = probe.getBoundingClientRect().width / 40 || 7.6;
-    probe.remove();
+    const mono = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "monospace";
+    font = `12.5px ${mono}`;
+    ctx.font = font;
+    cw = Math.ceil(ctx.measureText("W").width + 1.5) || 9;
   }
+  function size() {
+    spacer.style.width = NAME_W + stats.width * cw + 12 + "px";
+    spacer.style.height = HEAD + rows.length * ROW_H + ROW_H + 6 + "px";
+    paint();
+  }
+  function paint() {
+    if (!rows.length || !stats || !cw) return;
+    const W = scroll.clientWidth, H = scroll.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+      canvas.style.width = W + "px";
+      canvas.style.height = H + "px";
+    }
+    const css = getComputedStyle(viewer);
+    const v = (name, fb) => css.getPropertyValue(name).trim() || fb;
+    const C = { bg: v("--surface", "#fff"), bg2: v("--surface-2", "#f4f4f4"), ink: v("--ink", "#111"), ink2: v("--ink-2", "#444"),
+      ink3: v("--ink-3", "#888"), line: v("--line", "#ddd"), accent: v("--accent", "#d9541f"), accentText: v("--accent-text", "#b5430f") };
+    const base = {};
+    for (const s of probe.children) base[s.className.slice(2)] = getComputedStyle(s).color;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = font;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    const sl = scroll.scrollLeft, st = scroll.scrollTop;
+    const c0 = Math.max(0, Math.floor(sl / cw)), c1 = Math.min(stats.width, Math.ceil((sl + W - NAME_W) / cw));
+    const bodyBottom = H - ROW_H;
+    const r0 = Math.max(0, Math.floor(st / ROW_H)), r1 = Math.min(rows.length, Math.ceil((st + bodyBottom - HEAD) / ROW_H));
+    const xOf = (c) => NAME_W + c * cw - sl;
+    const yOf = (r) => HEAD + r * ROW_H - st;
+    const consY = Math.min(HEAD + rows.length * ROW_H - st + 1, bodyBottom);
+    const hasSel = !!selCols || selRows.size > 0;
+    const inCols = (c) => !selCols || (c >= lo() && c <= hi());
+
+    // the rows
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(NAME_W, HEAD, W - NAME_W, consY - HEAD);
+    ctx.clip();
+    ctx.textAlign = "center";
+    for (let r = r0; r < r1; r++) {
+      const row = rows[r];
+      const y = yOf(r);
+      if (selRows.has(row)) { ctx.fillStyle = C.accent; ctx.globalAlpha = 0.07; ctx.fillRect(NAME_W, y, W - NAME_W, ROW_H); ctx.globalAlpha = 1; }
+      if (colouring === "diff") {
+        ctx.fillStyle = C.accent;
+        ctx.globalAlpha = 0.24;
+        for (let c = c0; c < c1; c++) {
+          const ch = row.seq[c];
+          if (ch && ch !== "-" && ch.toUpperCase() !== stats.consensus[c]?.toUpperCase()) ctx.fillRect(xOf(c), y + 1, cw, ROW_H - 2);
+        }
+        ctx.globalAlpha = 1;
+      }
+      for (let c = c0; c < c1; c++) {
+        const ch = row.seq[c];
+        if (!ch) continue;
+        let colour = C.ink;
+        if (ch === "-") { colour = C.ink3; ctx.globalAlpha = 0.6; }
+        else if (colouring === "base") colour = base[BASE_CLASS[ch.toUpperCase()]] || C.ink;
+        ctx.fillStyle = colour;
+        ctx.fillText(ch, xOf(c) + cw / 2, y + ROW_H / 2 + 1);
+        ctx.globalAlpha = 1;
+      }
+    }
+    // the selected block
+    if (hasSel) {
+      const a = selCols ? lo() : 0, b = selCols ? hi() : stats.width - 1;
+      const x0 = xOf(a), x1 = xOf(b + 1);
+      ctx.fillStyle = C.accent;
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 1.5;
+      const spans = [];  // runs of consecutive selected rows
+      for (let r = 0; r < rows.length; r++) {
+        if (selRows.size && !selRows.has(rows[r])) continue;
+        if (spans.length && spans.at(-1)[1] === r) spans.at(-1)[1] = r + 1; else spans.push([r, r + 1]);
+      }
+      for (const [ra, rb] of spans) {
+        const y0 = yOf(ra), y1 = yOf(rb);
+        if (y1 < HEAD || y0 > consY) continue;
+        ctx.globalAlpha = 0.14;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        ctx.globalAlpha = 1;
+        ctx.strokeRect(x0 + 0.75, y0 + 0.75, x1 - x0 - 1.5, y1 - y0 - 1.5);
+      }
+    }
+    if (cursor && cursor.r < rows.length) {
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.strokeRect(xOf(cursor.c) + 0.5, yOf(cursor.r) + 0.5, cw - 1, ROW_H - 1);
+      ctx.setLineDash([]);
+    }
+    if (dropAt != null) {
+      ctx.fillStyle = C.accent;
+      ctx.fillRect(NAME_W, yOf(dropAt) - 1, W - NAME_W, 2);
+    }
+    ctx.restore();
+
+    // the consensus, kept in sight at the foot
+    ctx.fillStyle = C.bg2;
+    ctx.fillRect(0, consY, W, ROW_H);
+    ctx.fillStyle = C.line;
+    ctx.fillRect(0, consY, W, 1);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(NAME_W, consY, W - NAME_W, ROW_H);
+    ctx.clip();
+    ctx.textAlign = "center";
+    ctx.font = "600 " + font;
+    for (let c = c0; c < c1; c++) {
+      const ch = stats.consensus[c];
+      ctx.fillStyle = inCols(c) && selCols ? C.accentText : C.ink;
+      ctx.fillText(ch, xOf(c) + cw / 2, consY + ROW_H / 2 + 1);
+    }
+    ctx.restore();
+
+    // the ruler and the agreement bars
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, HEAD);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(NAME_W, 0, W - NAME_W, HEAD);
+    ctx.clip();
+    if (selCols) {
+      ctx.fillStyle = C.accent;
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(xOf(lo()), 0, xOf(hi() + 1) - xOf(lo()), HEAD);
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = "9.5px " + font.split(" ").slice(1).join(" ");
+    ctx.textAlign = "left";
+    ctx.fillStyle = C.ink3;
+    for (let c = Math.ceil((c0 + 1) / 10) * 10 - 1; c < c1; c += 10) {
+      ctx.fillRect(xOf(c) + cw / 2, RULER_H - 4, 1, 4);
+      ctx.fillText((c + 1).toLocaleString(), xOf(c) + cw / 2 + 2, RULER_H / 2);
+    }
+    for (let c = c0; c < c1; c++) {
+      const col = stats.cols[c];
+      if (!col || !col.total) continue;
+      const hgt = Math.round(2 + 16 * col.support);
+      ctx.fillStyle = col.identical ? C.accent : C.ink3;
+      ctx.fillRect(xOf(c), HEAD - 1 - hgt, Math.max(1, cw - 1), hgt);
+    }
+    ctx.restore();
+    ctx.fillStyle = C.line;
+    ctx.fillRect(NAME_W, HEAD - 1, W - NAME_W, 1);
+
+    // the names, fixed at the left
+    ctx.fillStyle = C.bg2;
+    ctx.fillRect(0, 0, NAME_W, H);
+    ctx.font = "11.5px " + (getComputedStyle(document.body).fontFamily || "sans-serif");
+    ctx.textAlign = "left";
+    ctx.fillStyle = C.ink3;
+    ctx.fillText("Agreement", 10, RULER_H + BAR_H / 2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, HEAD, NAME_W, consY - HEAD);
+    ctx.clip();
+    for (let r = r0; r < r1; r++) {
+      const row = rows[r];
+      const y = yOf(r);
+      const on = selRows.has(row);
+      if (on) { ctx.fillStyle = C.accent; ctx.globalAlpha = 0.16; ctx.fillRect(0, y, NAME_W, ROW_H); ctx.globalAlpha = 1; }
+      if (cursor?.r === r) { ctx.fillStyle = C.accent; ctx.fillRect(0, y + 3, 3, ROW_H - 6); }
+      ctx.fillStyle = on ? C.ink : C.ink2;
+      ctx.fillText(fit(row.name, NAME_W - 18), 10, y + ROW_H / 2 + 1);
+    }
+    if (dropAt != null) { ctx.fillStyle = C.accent; ctx.fillRect(0, yOf(dropAt) - 1, NAME_W, 2); }
+    ctx.restore();
+    ctx.font = "600 11.5px " + (getComputedStyle(document.body).fontFamily || "sans-serif");
+    ctx.fillStyle = C.ink;
+    ctx.fillText("Consensus", 10, consY + ROW_H / 2 + 1);
+    ctx.fillStyle = C.line;
+    ctx.fillRect(NAME_W - 1, 0, 1, H);
+  }
+  /** A name cut to fit `w` pixels with the current font. */
+  function fit(text, w) {
+    if (ctx.measureText(text).width <= w) return text;
+    let lo2 = 0, hi2 = text.length;
+    while (lo2 < hi2) {
+      const mid = (lo2 + hi2 + 1) >> 1;
+      if (ctx.measureText(text.slice(0, mid) + "…").width <= w) lo2 = mid; else hi2 = mid - 1;
+    }
+    return text.slice(0, lo2) + "…";
+  }
+  let painting = 0;
+  const repaint = () => { if (!painting) painting = requestAnimationFrame(() => { painting = 0; paint(); }); };
+  scroll.addEventListener("scroll", paint, { passive: true });
+  new ResizeObserver(() => paint()).observe(scroll);
+  // the theme can change under the view
+  new MutationObserver(() => repaint()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  // --- where the pointer is -------------------------------------------------------------------
+  function hit(e) {
+    const r = scroll.getBoundingClientRect();
+    const x = e.clientX - r.left - scroll.clientLeft, y = e.clientY - r.top - scroll.clientTop;
+    if (x < 0 || y < 0 || x >= scroll.clientWidth || y >= scroll.clientHeight) return null;
+    const consY = Math.min(HEAD + rows.length * ROW_H - scroll.scrollTop + 1, scroll.clientHeight - ROW_H);
+    const col = Math.max(0, Math.min(stats.width - 1, Math.floor((x - NAME_W + scroll.scrollLeft) / cw)));
+    const rowAt = Math.floor((y - HEAD + scroll.scrollTop) / ROW_H);
+    const area = x < NAME_W ? "names" : y < HEAD ? "head" : y >= consY ? "cons" : "cells";
+    return { area, x, y, col, row: y >= HEAD && y < consY && rowAt < rows.length ? rowAt : null,
+      drop: Math.max(0, Math.min(rows.length, Math.round((y - HEAD + scroll.scrollTop) / ROW_H))) };
+  }
+  /** Ungapped position (1-based) of column c in a row, and whether c is a gap there. */
+  function positionIn(row, c) {
+    let n = 0;
+    for (let i = 0; i <= c && i < row.seq.length; i++) if (row.seq[i] !== "-" && row.seq[i] !== ".") n++;
+    const ch = row.seq[c] || "-";
+    return { pos: n, gap: ch === "-" || ch === ".", ch };
+  }
+  function describe(at, lead) {
+    if (!at) return null;
+    const row = at.r != null ? rows[at.r] : null;
+    const bits = [`${lead}${lead ? "column" : "Column"} ${(at.c + 1).toLocaleString()}`];
+    if (row) {
+      const p = positionIn(row, at.c);
+      bits.push(p.gap ? `${row.name}: a gap (after position ${p.pos.toLocaleString()})` : `${row.name}: position ${p.pos.toLocaleString()}, ${p.ch}`);
+    } else bits.push(`consensus ${stats.consensus[at.c]}`);
+    return bits.join(" · ");
+  }
+  function renderWhere() {
+    const parts = [];
+    if (cursor) parts.push(describe(cursor, ""));
+    if (selCols || selRows.size) {
+      const n = hi() - lo() + 1;
+      parts.push(`Selected: ${selCols ? (n === 1 ? `column ${(lo() + 1).toLocaleString()}` : `columns ${(lo() + 1).toLocaleString()}-${(hi() + 1).toLocaleString()} (${n.toLocaleString()})`) : "every column"}`
+        + ` of ${selRows.size ? plural(selRows.size, "sequence") : "every sequence"}`);
+    }
+    if (hover && (!cursor || hover.r !== cursor.r || hover.c !== cursor.c)) parts.push(h("span.muted", describe(hover, "Pointer at ")));
+    fill(where, parts.length ? parts.map((p, i) => [i ? "  ·  " : "", p]) :
+      h("span.muted", `Click a column or drag across several; click names to pick sequences (${keyLabel("mod")} or Shift for more). Right-click for more.`));
+  }
+  function changedSel() { paint(); renderWhere(); }
+  /** Scroll so column c (and row r) is in view; `center` puts the column in the middle (a jump, not a step). */
+  function reveal(r, c, { center = false } = {}) {
+    const W = scroll.clientWidth - NAME_W, H = scroll.clientHeight - HEAD - ROW_H;
+    const x = c * cw, y = (r ?? 0) * ROW_H;
+    if (center) scroll.scrollLeft = Math.max(0, Math.round(x + cw / 2 - W / 2));
+    else if (x < scroll.scrollLeft) scroll.scrollLeft = Math.max(0, x - cw * 4);
+    else if (x + cw > scroll.scrollLeft + W) scroll.scrollLeft = x + cw * 5 - W;
+    if (r != null) {
+      if (y < scroll.scrollTop) scroll.scrollTop = y;
+      else if (y + ROW_H > scroll.scrollTop + H) scroll.scrollTop = y + ROW_H - H;
+    }
+  }
+
+  // --- mouse --------------------------------------------------------------------------------
+  let drag = null;
+  scroll.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !rows.length) return;
+    const at = hit(e);
+    if (!at) return;      // (the scroll bars)
+    e.preventDefault();
+    scroll.focus({ preventScroll: true });
+    scroll.setPointerCapture(e.pointerId);
+    if (at.area === "names") {
+      if (at.row == null) return;
+      const row = rows[at.row];
+      if (isMod(e)) { selRows.has(row) ? selRows.delete(row) : selRows.add(row); rowAnchor = at.row; }
+      else if (e.shiftKey && rowAnchor != null) {
+        const a = Math.min(rowAnchor, at.row), b = Math.max(rowAnchor, at.row);
+        selRows = new Set(rows.slice(a, b + 1));
+      } else if (!selRows.has(row)) { selRows = new Set([row]); rowAnchor = at.row; }
+      cursor = { r: at.row, c: cursor?.c ?? lo() };
+      drag = { kind: "names", y: e.clientY, row: at.row, moved: false };
+    } else {
+      if (e.shiftKey && selCols) selCols = { a: selCols.a, b: at.col };
+      else selCols = { a: at.col, b: at.col };
+      if (at.row != null) cursor = { r: at.row, c: at.col };
+      else if (cursor) cursor = { r: cursor.r, c: at.col };
+      drag = { kind: "cols" };
+    }
+    changedSel();
+  });
+  scroll.addEventListener("pointermove", (e) => {
+    const at = hit(e);
+    if (!drag) {
+      const next = at && at.area !== "names" ? { r: at.row, c: at.col } : null;
+      if (next?.r !== hover?.r || next?.c !== hover?.c) { hover = next; renderWhere(); }
+      return;
+    }
+    if (drag.kind === "cols") {
+      // keep scrolling while the pointer is past an edge
+      const r = scroll.getBoundingClientRect();
+      if (e.clientX > r.left + scroll.clientWidth - 12) scroll.scrollLeft += cw * 2;
+      else if (e.clientX < r.left + NAME_W + 12) scroll.scrollLeft -= cw * 2;
+      const x = Math.max(NAME_W, Math.min(scroll.clientWidth - 1, e.clientX - r.left));
+      const col = Math.max(0, Math.min(stats.width - 1, Math.floor((x - NAME_W + scroll.scrollLeft) / cw)));
+      if (col !== selCols.b) { selCols = { a: selCols.a, b: col }; if (cursor) cursor = { r: cursor.r, c: col }; changedSel(); }
+    } else if (drag.kind === "names") {
+      if (!drag.moved && Math.abs(e.clientY - drag.y) < 5) return;
+      drag.moved = true;
+      const r = scroll.getBoundingClientRect();
+      if (e.clientY > r.top + scroll.clientHeight - ROW_H - 8) scroll.scrollTop += ROW_H;
+      else if (e.clientY < r.top + HEAD + 8) scroll.scrollTop -= ROW_H;
+      const y = Math.max(HEAD, Math.min(scroll.clientHeight - ROW_H, e.clientY - r.top));
+      dropAt = Math.max(0, Math.min(rows.length, Math.round((y - HEAD + scroll.scrollTop) / ROW_H)));
+      paint();
+    }
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    if (drag.kind === "names") {
+      if (drag.moved && dropAt != null) moveRowsTo(dropAt);
+      else if (!drag.moved && !isMod(e) && !e.shiftKey) { selRows = new Set([rows[drag.row]]); rowAnchor = drag.row; }
+    }
+    drag = null;
+    dropAt = null;
+    changedSel();
+  };
+  scroll.addEventListener("pointerup", endDrag);
+  scroll.addEventListener("pointercancel", () => { drag = null; dropAt = null; paint(); });
+  scroll.addEventListener("pointerleave", () => { if (hover) { hover = null; renderWhere(); } });
+  scroll.addEventListener("dblclick", (e) => {
+    const at = hit(e);
+    if (at?.area === "names" && at.row != null && rows[at.row].id) openInEditor(rows[at.row]);
+  });
+  scroll.addEventListener("contextmenu", (e) => {
+    const at = hit(e);
+    if (!at) return;
+    e.preventDefault();
+    // a right-click outside the selection selects what was clicked first
+    if (at.area === "names" && at.row != null && !selRows.has(rows[at.row])) { selRows = new Set([rows[at.row]]); rowAnchor = at.row; }
+    if (at.area !== "names" && selCols && (at.col < lo() || at.col > hi())) selCols = { a: at.col, b: at.col };
+    if (at.area !== "names" && !selCols) selCols = { a: at.col, b: at.col };
+    if (at.row != null) cursor = { r: at.row, c: at.area === "names" ? cursor?.c ?? lo() : at.col };
+    changedSel();
+    menu({ x: e.clientX, y: e.clientY }, selectionMenu());
+  });
+  // --- keys ---------------------------------------------------------------------------------
+  scroll.addEventListener("keydown", (e) => {
+    if (!rows.length) return;
+    const k = e.key;
+    const arrows = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
+    if (arrows[k] || k === "Home" || k === "End") {
+      e.preventDefault();
+      const cur = cursor || { r: 0, c: lo() };
+      let [dr, dc] = arrows[k] || [0, 0];
+      if (isMod(e) && dc) dc *= 10;                 // ten columns at a time
+      let c = k === "Home" ? 0 : k === "End" ? stats.width - 1 : Math.max(0, Math.min(stats.width - 1, cur.c + dc));
+      const r = Math.max(0, Math.min(rows.length - 1, cur.r + dr));
+      cursor = { r, c };
+      if (e.shiftKey && dc !== 0 || e.shiftKey && (k === "Home" || k === "End")) selCols = { a: selCols ? selCols.a : cur.c, b: c };
+      else if (e.shiftKey && dr !== 0) {
+        if (!selRows.size) selRows.add(rows[cur.r]);
+        selRows.add(rows[r]);
+      } else if (dc !== 0 || k === "Home" || k === "End") selCols = { a: c, b: c };
+      reveal(r, c);
+      changedSel();
+    } else if (k === "Escape") {
+      if (selCols || selRows.size) { e.preventDefault(); selCols = null; selRows = new Set(); changedSel(); }
+    } else if ((k === "a" || k === "A") && isMod(e)) {
+      e.preventDefault();
+      selCols = { a: 0, b: stats.width - 1 };
+      selRows = new Set();
+      changedSel();
+    } else if (k === "ContextMenu" || (k === "F10" && e.shiftKey)) {
+      e.preventDefault();
+      const r = scroll.getBoundingClientRect();
+      menu({ x: r.left + NAME_W + 20, y: r.top + HEAD + 20 }, selectionMenu());
+    }
+  });
+  // Ctrl+C / Cmd+C: the selected block as FASTA
+  scroll.addEventListener("copy", (e) => {
+    if (!rows.length) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", blockFasta());
+    toast(copiedNote());
+  });
+  // --- what can be done with a selection ---------------------------------------------------
+  function blockFasta() {
+    const a = lo(), b = hi() + 1;
+    return blockRows().map((r) => `>${r.name}${selCols ? ` columns ${a + 1}-${b}` : ""}\n${(r.seq.slice(a, b).match(/.{1,70}/g) || []).join("\n")}\n`).join("");
+  }
+  const copiedNote = () => `Copied ${plural(blockRows().length, "sequence")} × ${plural(hi() - lo() + 1, "column")} as FASTA`;
+  async function copyText(text, note) {
+    try { await navigator.clipboard.writeText(text); toast(note); }
+    catch { toast("The browser did not allow copying. Use " + keyLabel("mod+c") + " instead."); }
+  }
+  function selectionMenu() {
+    const n = selRows.size;
+    const one = n === 1 ? [...selRows][0] : cursor ? rows[cursor.r] : null;
+    const protein = rows.some((r) => /[EFILPQ]/.test(r.seq));
+    const idx = rows.map((r, i) => (selRows.has(r) ? i : -1)).filter((i) => i >= 0);
+    return [
+      { label: "Copy the selection as FASTA", key: "mod+c", run: () => copyText(blockFasta(), copiedNote()) },
+      { label: "Copy the consensus of the selection", run: () => {
+        const cons = consensusOf(blockRows().map((r) => ({ name: r.name, seq: r.seq.slice(lo(), hi() + 1) })), { protein });
+        copyText(cons + "\n", `Copied a consensus of ${plural(cons.length, "column")}`);
+      } },
+      "-",
+      { label: selCols ? `Trim to the selected columns (${(lo() + 1).toLocaleString()}-${(hi() + 1).toLocaleString()})` : "Trim to the selected columns",
+        disabled: !selCols || (lo() === 0 && hi() === stats.width - 1),
+        run: () => applyTrim(trimColumns(rows, { keep: { from: lo(), to: hi() + 1 } }), `everything outside columns ${lo() + 1}-${hi() + 1}`) },
+      { label: n ? `Remove ${n === 1 ? "the selected sequence" : `the ${n} selected sequences`} from the view` : "Remove the selected sequences from the view",
+        disabled: !n || n >= rows.length, run: removeSelected },
+      { label: "Move up", disabled: !n || idx[0] === 0, run: () => moveRowsTo(Math.max(0, idx[0] - 1)) },
+      { label: "Move down", disabled: !n || idx.at(-1) === rows.length - 1, run: () => moveRowsTo(Math.min(rows.length, idx.at(-1) + 2)) },
+      "-",
+      one?.id ? { label: `Open ${one.name} in the editor${selCols ? ", at the selection" : ""}`, run: () => openInEditor(one) } : null,
+      selCols && hi() > lo() ? { label: "Save the selected columns as a figure…", run: () => figureDialog({ from: lo(), to: hi() + 1 }) } : null,
+      { label: "Select everything", key: "mod+a", run: () => { selCols = { a: 0, b: stats.width - 1 }; selRows = new Set(); changedSel(); } },
+      { label: "Clear the selection", disabled: !selCols && !n, run: () => { selCols = null; selRows = new Set(); changedSel(); } },
+    ];
+  }
+  /** Put the selected rows (in their order) before row index `at`. */
+  function moveRowsTo(at) {
+    if (!selRows.size) return;
+    const moving = rows.filter((r) => selRows.has(r));
+    const before = rows.slice(0, at).filter((r) => !selRows.has(r));
+    const after = rows.slice(at).filter((r) => !selRows.has(r));
+    const next = [...before, ...moving, ...after];
+    if (next.every((r, i) => r === rows[i])) return;
+    const curRow = cursor ? rows[cursor.r] : null;
+    rows = next;
+    if (curRow) cursor = { r: rows.indexOf(curRow), c: cursor.c };
+    stats.pairs = rows.length <= 40 ? identityMatrix(rows) : null;
+    renderDetail();
+    changedSel();
+  }
+  async function removeSelected() {
+    const gone = rows.filter((r) => selRows.has(r));
+    if (!gone.length || gone.length >= rows.length) return;
+    if (!untrimmed) { untrimmed = rows; untrimmedRecord = record; }
+    rows = rows.filter((r) => !selRows.has(r));
+    record = null;
+    selRows = new Set();
+    cursor = null;
+    recompute();
+    render();
+    toast(`${plural(gone.length, "sequence")} taken out of the view`, { label: "Undo", run: undoTrim });
+  }
+  function openInEditor(row) {
+    if (!row?.id) return;
+    if (selCols) {
+      // the selected columns, as positions in this sequence (gaps skipped)
+      let before = 0, inside = 0;
+      for (let i = 0; i <= hi() && i < row.seq.length; i++) {
+        if (row.seq[i] === "-" || row.seq[i] === ".") continue;
+        if (i < lo()) before++; else inside++;
+      }
+      if (inside) app.seqGoto = { id: row.id, start: before, end: before + inside };
+    }
+    app.go(`#/seq/${row.id}`);
+  }
+
+  // --- go to a column, find a motif ---------------------------------------------------------
+  const IUPAC = { R: "[AG]", Y: "[CT]", S: "[CG]", W: "[AT]", K: "[GT]", M: "[AC]", B: "[CGT]", D: "[AGT]", H: "[ACT]", V: "[ACG]", N: "." };
+  let lastFind = null;
+  finder.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { finder.value = ""; scroll.focus({ preventScroll: true }); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const q = finder.value.trim().replace(/[\s,]/g, "");
+    if (!q || !rows.length) return;
+    if (/^\d+$/.test(q)) {
+      const c = Math.max(1, Math.min(stats.width, Number(q))) - 1;
+      selCols = { a: c, b: c };
+      cursor = { r: cursor?.r ?? 0, c };
+      reveal(cursor.r, c, { center: true });
+      return changedSel();
+    }
+    findMotif(q.toUpperCase(), e.shiftKey);
+  });
+  function findMotif(q, backwards) {
+    const protein = rows.some((r) => /[EFILPQ]/.test(r.seq));
+    if (!/^[A-Z*]+$/.test(q)) return toast("Write the motif as letters, like GAATTC.");
+    const re = new RegExp(protein ? q.replace(/X/g, ".").replace(/\*/g, "\\*") : [...q.replace(/U/g, "T")].map((ch) => IUPAC[ch] || ch).join(""), "g");
+    // search on from just after the last hit (or the cursor), row by row, wrapping round
+    const start = lastFind && lastFind.q === q ? lastFind : { r: cursor?.r ?? 0, pos: -1 };
+    const order = [];
+    for (let k = 0; k <= rows.length; k++) order.push((start.r + (backwards ? -k : k) + rows.length * 2) % rows.length);
+    for (let k = 0; k < order.length; k++) {
+      const row = rows[order[k]];
+      const plain = row.seq.replace(/[-.]/g, "").toUpperCase().replace(/U/g, "T");
+      const hits = [];
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(plain))) { hits.push(m.index); re.lastIndex = m.index + 1; }
+      let pick;
+      if (k === 0) pick = backwards ? hits.filter((p) => p < start.pos).at(-1) : hits.find((p) => p > start.pos);
+      else if (k === order.length - 1) pick = backwards ? hits.filter((p) => p >= start.pos).at(-1) : hits.find((p) => p <= start.pos);
+      else pick = backwards ? hits.at(-1) : hits[0];
+      if (pick == null) continue;
+      // the hit's columns
+      let n = -1, a = -1, b = -1;
+      for (let i = 0; i < row.seq.length; i++) {
+        if (row.seq[i] === "-" || row.seq[i] === ".") continue;
+        n++;
+        if (n === pick) a = i;
+        if (n === pick + q.length - 1) { b = i; break; }
+      }
+      const r = order[k];
+      lastFind = { q, r, pos: pick };
+      selCols = { a, b };
+      selRows = new Set([row]);
+      cursor = { r, c: a };
+      reveal(r, a, { center: true });
+      changedSel();
+      return;
+    }
+    lastFind = null;
+    toast(`${q} is not in any of the sequences.`);
+  }
+
   function renderViewer() {
     if (!rows.length) { viewer.hidden = true; return; }
     viewer.hidden = false;
     fill(seg, [["diff", "Differences"], ["base", "Bases"], ["plain", "Plain"]].map(([k, label]) =>
-      h("button", { type: "button", "aria-pressed": String(colouring === k), onclick: () => { colouring = k; pref.set("align.colour", k); drawRows(); } }, label)));
-    if (!viewer.contains(scroll)) {
-      fill(viewer, h("div.aln-bar", statLine, h("span.sb-space"), seg), h("div.aln-grid", nameCol, scroll), detail);
+      h("button", { type: "button", "aria-pressed": String(colouring === k), onclick: () => { colouring = k; pref.set("align.colour", k); renderViewer(); } }, label)));
+    if (!viewer.contains(pane)) {
+      fill(viewer, h("div.aln-bar", statLine, h("span.sb-space"), finder, seg), pane, where, detail, probe);
     }
     // the counts change when the alignment is trimmed, so they are written every time
     fill(statLine, `${plural(rows.length, "sequence")} · ${stats.width.toLocaleString()} columns · `
       + `${((100 * stats.identical) / Math.max(1, stats.width)).toFixed(1)}% of columns identical`);
-    fill(nameCol, [h("div.aln-name.aln-head", ""), h("div.aln-name.aln-bar-name", "Agreement"),
-      ...rows.map((r) => h("div.aln-name", { title: r.name }, r.name)), h("div.aln-name.aln-consensus", "Consensus")]);
-    if (!charW) measure();
-    inner.style.width = stats.width * charW + "px";
-    drawRows();
+    // a selection that no longer fits (after trimming) goes
+    if (selCols && Math.max(selCols.a, selCols.b) >= stats.width) selCols = null;
+    selRows = new Set([...selRows].filter((r) => rows.includes(r)));
+    if (cursor && (cursor.r >= rows.length || cursor.c >= stats.width)) cursor = null;
+    if (!cw) measure();
+    size();
+    renderWhere();
     renderDetail();
   }
-  function drawRows() {
-    if (!rows.length) return;
-    const from = Math.max(0, Math.floor(scroll.scrollLeft / charW) - 20);
-    const to = Math.min(stats.width, Math.ceil((scroll.scrollLeft + scroll.clientWidth) / charW) + 20);
-    const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-    const slice = (seq) => seq.slice(from, to).padEnd(to - from, " ");
-    const html = (seq) => {
-      const text = slice(seq);
-      if (colouring === "plain") return esc(text);
-      let out = "";
-      let open = "";
-      for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        const cls = colouring === "base" ? BASE_CLASS[ch] || "" : ch === "-" ? "gap" : ch === stats.consensus[from + i]?.toUpperCase() ? "" : "diff";
-        if (cls !== open) { if (open) out += "</span>"; if (cls) out += `<span class="b-${cls}">`; open = cls; }
-        out += esc(ch);
-      }
-      if (open) out += "</span>";
-      return out;
-    };
-    // the ruler every ten columns
-    let marks = "";
-    for (let c = Math.ceil(from / 10) * 10; c < to; c += 10) marks += `<span style="left:${(c - from) * charW}px">${(c + 1).toLocaleString()}</span>`;
-    // the conservation bar: how much of each column agrees, drawn above the rows
-    let bars = "";
-    for (let c = from; c < to; c++) {
-      const col = stats.cols[c];
-      if (!col || !col.total) continue;
-      const height = Math.round(2 + 16 * col.support);
-      bars += `<i style="left:${(c - from) * charW}px;width:${Math.max(1, charW - 0.5)}px;height:${height}px"`
-        + (col.identical ? ' class="all"' : "") + "></i>";
-    }
-    fill(inner,
-      h("div.aln-shift", { style: `transform:translateX(${from * charW}px)` },
-        h("div.aln-ticks", { html: marks }),
-        h("div.aln-conservation", { html: bars, title: "How much of each column agrees" }),
-        ...rows.map((r) => h("pre.aln-row", { html: html(r.seq) })),
-        h("pre.aln-row.aln-cons", { html: html(stats.consensus) })));
-  }
-  scroll.addEventListener("scroll", () => drawRows(), { passive: true });
 
   function renderDetail() {
     if (!stats?.pairs) return fill(detail, "");
@@ -254,6 +760,8 @@ export function alignmentView(main, route) {
         `>${record?.name || "consensus"}\n${stats.consensus}\n`) }, "Save the consensus") : null,
       rows.length ? h("button.btn", { type: "button", onclick: (e) => menu(e.currentTarget, trimMenu()) }, "Trim…") : null,
       rows.length ? h("button.btn", { type: "button", onclick: (e) => menu(e.currentTarget, [
+        { label: "Save figure…", run: () => figureDialog() },
+        "-",
         { label: "The alignment as an SVG (for a figure)", run: () => saveFigure("svg") },
         { label: "The alignment as a 300 dpi PNG", run: () => saveFigure("png") },
       ]) }, "Figure…") : null,
@@ -282,9 +790,13 @@ export function alignmentView(main, route) {
         disabled: !gappy.length, run: () => applyTrim(trimColumns(rows, { drop: gappy }), "columns that were mostly gaps") },
       { label: "Keep only some columns…", run: keepRange },
       "-",
-      { label: "Undo the trimming", disabled: !untrimmed,
-        run: () => { rows = untrimmed; record = untrimmedRecord; untrimmed = null; untrimmedRecord = null; recompute(); render(); } },
+      { label: "Undo trimming and removals", disabled: !untrimmed, run: undoTrim },
     ];
+  }
+  function undoTrim() {
+    if (!untrimmed) return;
+    rows = untrimmed; record = untrimmedRecord; untrimmed = null; untrimmedRecord = null;
+    recompute(); render();
   }
   async function applyTrim(cut, what) {
     if (!cut.removed) return toast("Nothing to trim.");
@@ -297,7 +809,7 @@ export function alignmentView(main, route) {
     record = null;             // a trimmed alignment is not the one that was saved
     recompute();
     render();
-    toast(`${plural(cut.removed, "column")} trimmed — ${what}.`);
+    toast(`${plural(cut.removed, "column")} trimmed: ${what}.`, { label: "Undo", run: undoTrim });
   }
   async function keepRange() {
     const text = await ask({ title: "Keep only some columns", label: `Columns to keep, of ${stats.width} (for example 120-480)`, value: `1-${stats.width}`, action: "Keep" });
@@ -374,9 +886,23 @@ export function alignmentView(main, route) {
     }
     return svg;
   }
-  async function saveFigure(kind) {
+  async function figureDialog(range = {}) {
+    const { saveFigure: openSaveFigure } = await import("../ui/figure.js");
+    const from = range.from ?? 0, to = range.to ?? stats.width;
+    const width = to - from;
+    const colW = width <= 150 ? 9 : Math.max(1, Math.min(4, Math.round(1200 / width) || 1));
+    openSaveFigure({
+      key: "alignment",
+      name: (record?.name || "alignment").replace(/[^\w.() -]+/g, "_"),
+      title: record?.name || "Alignment",
+      render: () => alignmentSvg(range),
+      scale: { perPx: 1 / colW, unit: "columns" },
+      legend: [{ label: "Same as the consensus", colour: "#dfe7ef" }, { label: "Different", colour: "#e07a5f" }],
+    });
+  }
+  async function saveFigure(kind, range = {}) {
     const base = (record?.name || "alignment").replace(/[^\w.() -]+/g, "_");
-    const svg = inLightTheme(() => alignmentSvg());
+    const svg = inLightTheme(() => alignmentSvg(range));
     if (kind === "svg") return download(`${base}.svg`, inLightTheme(() => svgToString(svg)));
     try { download(`${base}.png`, await svgToPng(svg, { scale: 3 })); }
     catch (e) { toast(String(e.message || e)); }

@@ -1,6 +1,7 @@
 // The simpler tabs: one tool on its own, the genome browser, databases, licences.
 import { $, h, fill, download } from "../ui/dom.js";
 import { app } from "../ui/ctx.js";
+import { BRAND } from "../core/brand.js";
 import { WORKFLOWS } from "../workflows/index.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
 import * as datastore from "../engine/datastore.js";
@@ -60,13 +61,14 @@ export function aboutView(main) {
   fill(main, h("div.about",
     h("div.doc-head", h("h1", "Licences & references")),
     h("div.about-intro",
-      h("p", "Bio-Scry runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
+      BRAND.notice ? h("p.about-notice", h("b", BRAND.notice[0] + ". "), BRAND.notice[1]) : null,
+      h("p", BRAND.name + " runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
       h("p", "If you publish results, cite the tools that produced them, with the versions listed here. The citation each author asks for is given with its tool."),
       h("p.about-links",
         globalThis.BENCHTOP_CONFIG?.sourceUrl ? h("a", { href: globalThis.BENCHTOP_CONFIG.sourceUrl, target: "_blank", rel: "noopener" }, "Source code, build scripts and patches") : null,
         globalThis.BENCHTOP_CONFIG?.legal ? [h("a", { href: "/app-privacy" }, "Privacy"), h("a", { href: "/app-terms" }, "Terms of use")] : null)),
     h("div.about-tools", search,
-      h("button.btn.quiet", { type: "button", onclick: () => download("bio-scry-references.txt", refsText) }, "Download the reference list")),
+      h("button.btn.quiet", { type: "button", onclick: () => download(BRAND.slug + "-references.txt", refsText) }, "Download the reference list")),
     body));
   import("../core/credits.js").then(({ CREDITS, DATABASES = [], NOTES = [] }) => {
     const doi = (c) => (c.doi ? h("a", { href: "https://doi.org/" + c.doi, target: "_blank", rel: "noopener" }, "doi:" + c.doi) : null);

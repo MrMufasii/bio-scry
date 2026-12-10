@@ -1,0 +1,26 @@
+// Infex Bioinformatics: the private build (tools/web/build-site.sh BRAND=infex), behind
+// Cloudflare Access. Every request goes through worker.js, which refuses any that Access
+// did not sign; until ACCESS_TEAM and ACCESS_AUD are filled in, it refuses them all.
+//   BRAND=infex DATA_BASE=data tools/web/build-site.sh && (cd site/infex && npx wrangler deploy)
+{
+  "name": "infex-bioinformatics",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  // (no workers.dev address: the only way in is the one Access guards)
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "infex.bioscry.app", "custom_domain": true }],
+  "assets": {
+    "directory": "../dist-infex",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": true
+  },
+  // The reference databases: the public site's bucket, read through this Worker only.
+  "r2_buckets": [{ "binding": "DATA", "bucket_name": "bioscry-data" }],
+  "vars": {
+    "ACCESS_TEAM": "late-shadow-3c29",
+    "ACCESS_AUD": "43e900dfa0564ff22acad4a058fe2108aca0f484b4a146abb3355cb31d8d716b"
+  }
+}

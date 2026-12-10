@@ -20,8 +20,9 @@ async function save(id, step) {
       if (kept) await store.putBlob(`${key}:in:${f.name}`, f);
     }
     const outputs = [];
+    const cap = store.keepMax();
     for (const [name, blob] of Object.entries(step.outputs || {})) {
-      if (blob.size > store.KEEP_MAX) continue;
+      if (blob.size > cap) continue;
       await store.putBlob(`${key}:out:${name}`, blob);
       outputs.push(name);
     }
@@ -65,6 +66,8 @@ export async function restore(stepFor) {
         if (b) files.push(b instanceof File ? b : new File([b], f.name, { lastModified: 0 }));
       }
       await step.setFiles(files);
+      // (the name its results go on under, when the input itself was too large to keep)
+      step.root.dataset.source = rec.inputs?.[0]?.name || "";
       await step.revive({ outputs, ok: rec.ok, seconds: rec.seconds, snap: rec.snap, values: rec.values });
     } catch (err) { console.warn("tool run not restored:", id, err); }
   }

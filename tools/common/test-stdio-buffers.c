@@ -77,6 +77,32 @@ int main(int argc, char **argv) {
     fseek(w, 0, SEEK_END);
     if (ftell(w) != 300000) fail("w+ size", 300000);
     fclose(w);
+
+    /* the descriptor, after stdio read and sought: the file is where stdio left it */
+    f = fopen(argv[1], "rb");
+    long mid = (long)(size / 2);
+    if (fread(got, 1, 10, f) != 10 || fseek(f, mid, SEEK_SET)) fail("fseek", mid);
+    long n = size - mid < 100 ? size - mid : 100;
+#ifdef __EMSCRIPTEN__ /* (musl seeks at once; macOS's fseek may wait for the next read) */
+    if (read(fileno(f), got, n) != n || memcmp(got, want + mid, n)) fail("read by descriptor", mid);
+#else
+    (void)n; fileno(f);
+#endif
+    if (fseek(f, 7, SEEK_SET) || fread(got, 1, 50, f) != 50 || memcmp(got, want + 7, 50)) fail("after fileno", 7);
+    if (ftell(f) != 57) fail("ftell after fileno", 57);
+    fclose(f);
+
+    /* a file that grows while it is open for reading */
+    w = fopen(argv[2], "w");
+    fputs("one\n", w); fflush(w);
+    f = fopen(argv[2], "r");
+    if (!fgets(buf, 16, f) || strcmp(buf, "one\n")) fail("first line", 0);
+    if (fgets(buf, 16, f)) fail("end of file", 4);
+    fputs("two\n", w); fflush(w);
+    clearerr(f);
+    if (!fgets(buf, 16, f) || strcmp(buf, "two\n")) fail("line added later", 4);
+    if (ftell(f) != 8) fail("ftell after growth", 8);
+    fclose(f); fclose(w);
     printf("ok %llu\n", sum);
     return 0;
 }

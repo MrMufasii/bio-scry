@@ -1,0 +1,84 @@
+/* The start page (views/start.js): tasks by what they are for, recent work, and the set-up dialog. */
+.view-start > * { max-width: 1240px; }
+.start-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: start; }
+@media (max-width: 1000px) { .start-body { grid-template-columns: 1fr; } }
+.start-goals { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.start-group h2 { display: flex; align-items: baseline; gap: 10px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 0 0 8px; }
+.start-group h2 small { font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.start-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.start-goal { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 30px minmax(0, 1fr) 14px; gap: 10px; align-items: start; padding: 10px 12px; background: var(--surface); cursor: pointer; }
+.start-goal:hover { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.start-goal:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.start-goal > .icon:last-child { align-self: center; color: var(--ink-3); width: 14px; height: 14px; }
+.start-ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
+.start-goal:hover .start-ic { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.start-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.start-title { font-weight: 600; font-size: 13.5px; color: var(--ink); }
+.start-line { font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
+.start-line b { font-weight: 500; color: var(--ink-3); }
+.start-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 0; }
+.start-drop { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 9px; background: var(--surface); cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+.start-drop:hover { border-color: var(--accent); background: var(--accent-soft); }
+.start-drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.start-drop strong { display: block; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.start-drop > .icon { flex: 0 0 auto; }
+.start-recent h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 0 0 6px; }
+.start-recent ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.start-recent li + li { border-top: 1px solid var(--line); }
+.start-recent a { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 7px 10px; color: var(--ink); text-decoration: none; font-size: 13px; }
+.start-recent a:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.start-recent a > .icon, .start-recent a > .dot { grid-row: 1 / 3; justify-self: center; color: var(--ink-3); }
+.start-r-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.start-r-kind { grid-column: 2; font-size: 11.5px; color: var(--ink-3); }
+.start-r-when { grid-column: 3; grid-row: 1 / 3; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.start-example { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+
+/* the set-up */
+.dialog.gs { width: min(860px, calc(100vw - 32px)); height: min(720px, calc(100vh - 48px)); }
+.dialog.gs .dialog-body { flex: 1 1 auto; gap: 12px; }
+.gs-steps { display: flex; gap: 6px; list-style: none; margin: 0 0 2px; padding: 0; font-size: 12.5px; color: var(--ink-3); }
+.gs-steps li { display: flex; align-items: center; gap: 6px; }
+.gs-steps li + li::before { content: ""; width: 18px; height: 1px; background: var(--line-2); margin-right: 2px; }
+.gs-steps .gs-n { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-2); font-size: 11px; font-weight: 600; }
+.gs-steps li.on { color: var(--ink); font-weight: 600; }
+.gs-steps li.on .gs-n { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.gs-steps li.done .gs-n { border-color: var(--ok); color: var(--ok); }
+.gs-page { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.gs-page.busy { opacity: .6; pointer-events: none; }
+.gs-h { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 8px 0 0; }
+.gs-h small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.gs-drop { padding: 10px 14px; }
+.gs-files { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gs-files th { text-align: left; font-size: 11px; font-weight: 500; color: var(--ink-3); padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.gs-files td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.gs-files tr.off td.gs-name { color: var(--ink-3); text-decoration: line-through; }
+.gs-files .gs-name { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-files .gs-where { font-size: 12px; }
+.gs-files select, .gs-form select { font: inherit; font-size: 12.5px; color: var(--ink); background: var(--bg); border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 6px; }
+.gs-sources { display: flex; flex-direction: column; max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.gs-source { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; cursor: pointer; }
+.gs-source + .gs-source { border-top: 1px solid var(--line); }
+.gs-source:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.gs-src-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 14px; }
+.gs-tick { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; padding: 4px 0; cursor: pointer; font-size: 13.5px; }
+.gs-tick small { grid-column: 2; font-size: 12px; color: var(--ink-3); }
+.gs-tick input:disabled + span { color: var(--ink-2); }
+.gs-more, .gs-sub { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+.gs-more > summary, .gs-sub > summary { cursor: pointer; font-weight: 500; font-size: 13.5px; padding: 2px 0; }
+.gs-more > summary small, .gs-sub > summary small { color: var(--ink-3); font-weight: 400; }
+.gs-more[open] { display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px; }
+.gs-sub { border-style: dashed; }
+/* a workflow's own form, without what the set-up does itself (files, run button, progress and results) */
+.gs-form .step > .wf-head, .gs-form .field.reads, .gs-form .actions, .gs-form #progress, .gs-form #results,
+.gs-form .from-sample, .gs-form .from-samples, .gs-form #use-example, .gs-form .stale-note { display: none !important; }
+.gs-form .panel { margin: 0; padding: 0; border: 0; background: none; }
+.gs-form .inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.gs-summary { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--ink); }
+.gs-later:empty { display: none; }
+.dialog.gs .dialog-foot { align-items: center; }
+.gs-problem { flex: 1 1 auto; font-size: 12.5px; color: var(--warn); }
+.gs-offer-list { grid-template-columns: 1fr; }
+.gs-quiet { border-top: 1px solid var(--line); padding-top: 12px; }
+.gs-page .seg { align-self: flex-start; }
+.gs-page > .hint { margin-top: -4px; font-size: 12.5px; color: var(--ink-3); }

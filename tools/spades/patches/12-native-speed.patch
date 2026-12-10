@@ -1,0 +1,832 @@
+--- a/ext/include/boomphf/BooPHF.h
++++ b/ext/include/boomphf/BooPHF.h
+@@ -352,6 +352,14 @@
+ ////////////////////////////////////////////////////////////////
+ 
+ static inline uint64_t fastrange64(uint64_t word, uint64_t p) {
++#ifdef __wasm__
++    // WebAssembly has no 64x64->128 multiply: the general product is four
++    // multiplies and the carries between them. A range below 2^32 (every level
++    // of every index here) needs two, and no carry can be lost:
++    // floor(word * p / 2^64) = (hi * p + floor(lo * p / 2^32)) >> 32.
++    if ((p >> 32) == 0)
++        return ((word >> 32) * p + (((word & 0xffffffffULL) * p) >> 32)) >> 32;
++#endif
+     return (uint64_t)(((__uint128_t)word * (__uint128_t)p) >> 64);
+ }
+ 
+@@ -681,7 +689,31 @@
+         }
+     }
+ 
++    // Up to 4096 entries of a range. A function of its own, called through a
++    // pointer the optimizers cannot see through: a WebAssembly engine moves a
++    // function to optimized code only when it is called again, so a loop over a
++    // whole level inside one call ran in the baseline tier to its end (level 0
++    // is most of the work).
++    template<typename Iterator>
++    __attribute__((noinline))
++    void processEntries(Iterator &it, const Iterator &end,
++                        unsigned level, bitVector &collisions) {
++        for (unsigned n = 4096; n && it != end; ++it, --n)
++            processHash(_hasher.hashpair128(*it), level, collisions);
++    }
++
+     template<typename Range>
++    void processRange(Range const& input_range,
++                      unsigned level, bitVector &collisions) {
++        typedef decltype(input_range.begin()) Iterator;
++        void (mphf::*volatile some)(Iterator &, const Iterator &, unsigned, bitVector &) =
++            &mphf::processEntries<Iterator>;
++        Iterator it = input_range.begin(), end = input_range.end();
++        while (it != end)
++            (this->*some)(it, end, level, collisions);
++    }
++
++    template<typename Range>
+     void processLevel(Range const& input_range,
+                       unsigned level, bitVector &collisions) {
+         _levels[level].bitset = bitVector(_levels[level].hash_domain);
+@@ -693,8 +725,7 @@
+             for (const auto &entry : setLevelFastmode)
+                 processHash(_hasher.hashpair128(entry), level, collisions);
+         } else {
+-            for (const auto &entry : input_range)
+-                processHash(_hasher.hashpair128(entry), level, collisions);
++            processRange(input_range, level, collisions);
+         }
+ 
+         if (_fastmode && level == _fastModeLevel) { //shrink to actual number of elements in set
+@@ -718,10 +749,8 @@
+             }
+         } else {
+ #           pragma omp parallel for num_threads(nthreads)
+-            for (size_t i = 0; i < ranges.size(); ++i) {
+-                for (const auto &entry : ranges[i])
+-                    processHash(_hasher.hashpair128(entry), level, collisions);
+-            }
++            for (size_t i = 0; i < ranges.size(); ++i)
++                processRange(ranges[i], level, collisions);
+         }
+ 
+         if (_fastmode && level == _fastModeLevel) { //shrink to actual number of elements in set
+--- a/src/common/adt/lemiere_mod_reduce.hpp
++++ b/src/common/adt/lemiere_mod_reduce.hpp
+@@ -16,6 +16,12 @@
+ // support the __uint128_t type, so we provide a generic
+ // implementation as well.
+ inline constexpr uint64_t multiply_high_u64(uint64_t x, uint64_t y) {
++#if defined(__wasm__)
++    // No 64x64->128 multiply in WebAssembly: when y is below 2^32 (a number of
++    // buckets or cells) two multiplies give the same high word, exactly.
++    if ((y >> 32) == 0)
++        return ((x >> 32) * y + (((x & 0xffffffffULL) * y) >> 32)) >> 32;
++#endif
+ #if defined(__SIZEOF_INT128__)
+     return (uint64_t)(((__uint128_t)x * (__uint128_t)y) >> 64);
+ #else
+--- a/src/common/alignment/edge_index.hpp
++++ b/src/common/alignment/edge_index.hpp
+@@ -48,6 +48,9 @@
+ 
+     template<class Index>
+     std::pair<EdgeId, size_t> get(const Index *index, const KMer& kmer) const {
++        if (!index->maybe_contains(kmer))
++            return { EdgeId(), NOT_FOUND };
++
+         auto kwh = index->ConstructKWH(kmer);
+         if (index->contains(kwh)) {
+             auto entry = index->get_value(kwh);
+@@ -59,7 +62,7 @@
+ 
+     template<class Index>
+     bool contains(const Index *index, const KMer& kmer) const {
+-        return index->contains(index->ConstructKWH(kmer));
++        return index->maybe_contains(kmer) && index->contains(index->ConstructKWH(kmer));
+     }
+ 
+     template<class Index>
+--- a/src/common/alignment/kmer_map.hpp
++++ b/src/common/alignment/kmer_map.hpp
+@@ -14,6 +14,10 @@
+ #include <tsl/htrie_map.h>
+ #include <boost/iterator/iterator_facade.hpp>
+ #include <limits>
++#include <algorithm>
++#include <cstring>
++#include <string>
++#include <vector>
+ 
+ #define XXH_INLINE_ALL
+ #include "xxh/xxhash.h"
+@@ -77,6 +81,7 @@
+     }
+ 
+     void erase(const Kmer &key) {
++        // (the key stays in the filter: it only ever says "maybe")
+         auto res = mapping_.find_ks((const char*)key.data(), key_size_);
+         if (res == mapping_.end())
+             return;
+@@ -92,6 +97,7 @@
+         if (res == mapping_.end()) {
+             rawvalue = new RawSeqData[rawcnt_];
+             mapping_.insert_ks((const char*)key.data(), key_size_, rawvalue);
++            filter_insert(key.data());
+             inserted = true;
+         } else {
+             rawvalue = res.value();
+@@ -107,6 +113,7 @@
+         if (res == mapping_.end()) {
+             rawvalue = new RawSeqData[rawcnt_];
+             mapping_.insert_ks((const char*)key, key_size_, rawvalue);
++            filter_insert(key);
+             inserted = true;
+         } else {
+             rawvalue = res.value();
+@@ -116,10 +123,16 @@
+     }
+ 
+     bool count(const Kmer &key) const {
++        if (!filter_maybe(key.data()))
++            return false;
++
+         return mapping_.count_ks((const char*)key.data(), key_size_);
+     }
+ 
+     const RawSeqData *find(const Kmer &key) const {
++        if (!filter_maybe(key.data()))
++            return nullptr;
++
+         auto res = mapping_.find_ks((const char*)key.data(), key_size_);
+         if (res == mapping_.end())
+             return nullptr;
+@@ -128,6 +141,9 @@
+     }
+ 
+     const RawSeqData *find(const RawSeqData *key) const {
++        if (!filter_maybe(key))
++            return nullptr;
++
+         auto res = mapping_.find_ks((const char*)key, key_size_);
+         if (res == mapping_.end())
+             return nullptr;
+@@ -145,6 +161,8 @@
+ 
+         // Delete the mapping and all the keys
+         mapping_.clear();
++        std::vector<uint64_t>().swap(filter_);
++        filter_keys_ = 0;
+     }
+ 
+     size_t size() const {
+@@ -160,10 +178,66 @@
+     }
+ 
+   private:
++    // A filter in front of the trie. Read mapping asks the map about every
++    // k-mer it cannot thread along the graph, and more than 99 in 100 of those
++    // are not in it; the trie needs a hash of the whole key and a scan of a
++    // bucket to say so (about 100 ns), the filter one 64-bit word. It has no
++    // false negatives, so the answers are the same; a "maybe" goes on to the
++    // trie. One word of 8 to 16 bits per key, three bits set in it per key.
++    static uint64_t filter_hash(const RawSeqData *key, unsigned words) {
++        uint64_t h = 0x9E3779B97F4A7C15ULL;
++        for (unsigned i = 0; i < words; ++i) {
++            h = (h ^ key[i]) * 0xD6E8FEB86659FD93ULL;
++            h ^= h >> 32;
++        }
++        return h;
++    }
++
++    static uint64_t filter_bits(uint64_t h) {
++        return (uint64_t(1) << (h & 63)) | (uint64_t(1) << ((h >> 6) & 63)) | (uint64_t(1) << ((h >> 12) & 63));
++    }
++
++    bool filter_maybe(const RawSeqData *key) const {
++        if (filter_.empty())
++            return false;
++
++        uint64_t h = filter_hash(key, rawcnt_), bits = filter_bits(h);
++        return (filter_[(h >> 18) & (filter_.size() - 1)] & bits) == bits;
++    }
++
++    void filter_add(const RawSeqData *key) {
++        uint64_t h = filter_hash(key, rawcnt_);
++        filter_[(h >> 18) & (filter_.size() - 1)] |= filter_bits(h);
++    }
++
++    // Called after the key went into the trie.
++    void filter_insert(const RawSeqData *key) {
++        if (++filter_keys_ * 8 <= filter_.size() * 64) {
++            filter_add(key);
++            return;
++        }
++
++        // Full: twice the size (a power of two), filled again from the trie.
++        size_t words = std::max<size_t>(1024, filter_.size() * 2);
++        std::vector<uint64_t>().swap(filter_);
++        filter_.resize(words);
++        filter_keys_ = 0;
++        std::string buf;
++        for (auto it = mapping_.begin(); it != mapping_.end(); ++it) {
++            it.key(buf);
++            RawSeqData raw[Seq::DataSize];
++            memcpy(raw, buf.data(), key_size_);
++            filter_add(raw);
++            ++filter_keys_;
++        }
++    }
++
+     unsigned k_;
+     unsigned rawcnt_;
+     unsigned key_size_;
+     HTMap mapping_;
++    std::vector<uint64_t> filter_;
++    size_t filter_keys_ = 0;
+ };
+ 
+ }
+--- a/src/common/assembly_graph/construction/debruijn_graph_constructor.hpp
++++ b/src/common/assembly_graph/construction/debruijn_graph_constructor.hpp
+@@ -292,6 +292,7 @@
+         return {s};
+     }
+ 
++    __attribute__((noinline))
+     void CalculateSequences(kmer_iterator &it,
+                             std::vector<Sequence> &sequences) const {
+         SequenceBuilder builder;
+@@ -328,9 +329,14 @@
+         }
+ 
+         std::vector<std::vector<Sequence>> sequences(its.size());
++        // (a call through a pointer the optimizers cannot see through: inlined into the
++        // parallel region, entered once per thread, the loop stayed in the WebAssembly
++        // engine's baseline tier)
++        void (UnbranchingPathExtractor::*volatile calculate)(kmer_iterator &, std::vector<Sequence> &) const =
++            &UnbranchingPathExtractor::CalculateSequences;
+ #       pragma omp parallel for schedule(guided)
+         for (size_t i = 0; i < its.size(); ++i)
+-            CalculateSequences(its[i], sequences[i]);
++            (this->*calculate)(its[i], sequences[i]);
+ 
+         size_t snum = std::accumulate(sequences.begin(), sequences.end(),
+                                       0ULL,
+@@ -352,6 +358,15 @@
+     const std::vector<Sequence> ExtractUnbranchingPaths(unsigned nchunks = 1) const {
+         auto its = origin_.kmer_begin(nchunks);
+         return ExtractUnbranchingPaths(its);
++    }
++
++    __attribute__((noinline))
++    void CollectNonJunctions(kmer_iterator &it, std::vector<KeyWithHash> &starts) const {
++        for (; it.good(); ++it) {
++            KeyWithHash kh = origin_.ConstructKWH(Kmer(kmer_size_, *it));
++            if (!IsJunction(kh))
++                starts.push_back(kh);
++        }
+     }
+ 
+     // This methods collects all loops that were not extracted by finding
+@@ -363,15 +378,14 @@
+         auto its = origin_.kmer_begin(nchunks);
+         std::vector<std::vector<KeyWithHash> > starts(its.size());
+ 
++        // (a call through a pointer the optimizers cannot see through: inlined into the
++        // parallel region, entered once per thread, the loop stayed in the WebAssembly
++        // engine's baseline tier)
++        void (UnbranchingPathExtractor::*volatile collect)(kmer_iterator &, std::vector<KeyWithHash> &) const =
++            &UnbranchingPathExtractor::CollectNonJunctions;
+ #       pragma omp parallel for schedule(guided)
+-        for (size_t i = 0; i < its.size(); ++i) {
+-            auto &it = its[i];
+-            for (; it.good(); ++it) {
+-                KeyWithHash kh = origin_.ConstructKWH(Kmer(kmer_size_, *it));
+-                if (!IsJunction(kh))
+-                    starts[i].push_back(kh);
+-            }
+-        }
++        for (size_t i = 0; i < its.size(); ++i)
++            (this->*collect)(its[i], starts[i]);
+ 
+         std::vector<Sequence> result;
+         SequenceBuilder builder;
+--- a/src/common/assembly_graph/construction/early_simplification.hpp
++++ b/src/common/assembly_graph/construction/early_simplification.hpp
+@@ -54,27 +54,14 @@
+     size_t ClipTips(std::vector<Index::kmer_iterator> &iters) {
+         std::vector<size_t> removed_kmers(iters.size());
+         std::vector<std::vector<KeyWithHash>> tipped_junctions(iters.size());
++        // (a call through a pointer the optimizers cannot see through: inlined into the
++        // parallel region, entered once per thread, the loop stayed in the WebAssembly
++        // engine's baseline tier)
++        size_t (EarlyTipClipperProcessor::*volatile clip)(Index::kmer_iterator &, std::vector<KeyWithHash> &) =
++            &EarlyTipClipperProcessor::ClipTipsChunk;
+ #pragma omp parallel for schedule(guided)
+-        for (size_t i = 0; i < iters.size(); i++) {
+-            TipsArray tips;
+-            for (auto &tip : tips) {
+-                tip.reserve(length_bound_);
+-            }
+-
+-            for (Index::kmer_iterator &it = iters[i]; it.good(); ++it) {
+-                auto seq = RtSeq(index_.k(), *it);
+-                for (const auto &s : {seq, !seq}) {  // The file stores only canonical (i.e., s > !s) k-mers
+-                    KeyWithHash kh = index_.ConstructKWH(s);
+-                    if (index_.OutgoingEdgeCount(kh) >= 2) {
+-                        size_t removed = RemoveForward(kh, tips);
+-                        removed_kmers[i] += removed;
+-                        if (removed) {
+-                            tipped_junctions[i].push_back(kh);
+-                        }
+-                    }
+-                }
+-            }
+-        }
++        for (size_t i = 0; i < iters.size(); i++)
++            removed_kmers[i] += (this->*clip)(iters[i], tipped_junctions[i]);
+ 
+         size_t n_tipped_junctions = std::accumulate(tipped_junctions.cbegin(),
+                                                     tipped_junctions.cend(),
+@@ -103,6 +90,30 @@
+     Index &index_;
+     size_t length_bound_;
+ 
++    __attribute__((noinline))
++    size_t ClipTipsChunk(Index::kmer_iterator &it, std::vector<KeyWithHash> &tipped_junctions) {
++        size_t removed_kmers = 0;
++        TipsArray tips;
++        for (auto &tip : tips) {
++            tip.reserve(length_bound_);
++        }
++
++        for (; it.good(); ++it) {
++            auto seq = RtSeq(index_.k(), *it);
++            for (const auto &s : {seq, !seq}) {  // The file stores only canonical (i.e., s > !s) k-mers
++                KeyWithHash kh = index_.ConstructKWH(s);
++                if (index_.OutgoingEdgeCount(kh) >= 2) {
++                    size_t removed = RemoveForward(kh, tips);
++                    removed_kmers += removed;
++                    if (removed) {
++                        tipped_junctions.push_back(kh);
++                    }
++                }
++            }
++        }
++        return removed_kmers;
++    }
++
+     /*
+      * This method starts from the kmer that is second in the tip counting from the junction vertex
+      * It records all kmers of a tip into tip vector
+--- a/src/common/assembly_graph/graph_support/coverage_filling.hpp
++++ b/src/common/assembly_graph/graph_support/coverage_filling.hpp
+@@ -42,6 +42,7 @@
+             flanking_coverage_.IncRawCoverage(edge_id, value);
+     }
+ 
++    __attribute__((noinline))
+     size_t FillCoverageFromEdges(EdgeRange &r) {
+         size_t seqs = 0;
+         for (auto &it = r.begin(); it != r.end() && seqs < 100000; ++it) {
+@@ -75,9 +76,12 @@
+         size_t counter = 0, n = 10;
+         while (!std::all_of(ranges.begin(), ranges.end(),
+                             [](const EdgeRange &r) { return r.begin() == r.end(); })) {
++            // (a call through a pointer the optimizers cannot see through: inlined into
++            // the parallel region the loop stayed in the WebAssembly engine's baseline tier)
++            size_t (GraphCoverageFiller::*volatile fill)(EdgeRange &) = &GraphCoverageFiller::FillCoverageFromEdges;
+ #               pragma omp parallel for num_threads(nthreads) reduction(+ : counter) schedule(guided)
+             for (size_t i = 0; i < ranges.size(); ++i)
+-                counter += FillCoverageFromEdges(ranges[i]);
++                counter += (this->*fill)(ranges[i]);
+ 
+             if (counter >> n) {
+                 INFO("Processed " << counter << " edges");
+--- a/src/common/assembly_graph/index/edge_position_index.hpp
++++ b/src/common/assembly_graph/index/edge_position_index.hpp
+@@ -14,6 +14,10 @@
+ 
+ #include <folly/synchronization/PicoSpinLock.h>
+ 
++#include <atomic>
++#include <memory>
++#include <mutex>
++
+ namespace debruijn_graph {
+ 
+ template<class IdType, class IdHolder = IdType>
+@@ -129,10 +133,35 @@
+     }
+ 
+     void put_value(const KeyWithHash &kwh, const KmerPos &pos) {
++        filter_add(kwh.is_minimal() ? kwh.key() : !kwh.key());
+         base::put_value(kwh, pos, GraphInverter<Graph>(graph_, this->k()));
+     }
+ 
++    template<class Reader>
++    void BinRead(Reader &reader) {
++        // Entries that did not come through put_value: no filter for this index.
++        std::lock_guard<std::mutex> guard(filter_init_);
++        filter_off_ = true;
++        filter_ptr_.store(nullptr, std::memory_order_release);
++        base::BinRead(reader);
++    }
++
+     /**
++     * False only if no entry was ever stored for this k-mer (or its reverse complement),
++     * so that contains() / get_value() of it are known to fail. One memory access
++     * instead of the perfect hash lookup, the entry and the edge sequence. A query for
++     * a k-mer that is not in the graph (a read error) nearly always ends here.
++     */
++    bool maybe_contains(const KMer &kmer) const {
++        const std::atomic<uint64_t> *words = filter_ptr_.load(std::memory_order_acquire);
++        if (!words)
++            return true;
++        uint64_t h = filter_hash(kmer.IsMinimal() ? kmer : !kmer);
++        uint64_t bits = filter_bits(h);
++        return (words[h & filter_mask_].load(std::memory_order_relaxed) & bits) == bits;
++    }
++
++    /**
+      * Shows if kmer has some entry associated with it
+      */
+     bool contains(const KeyWithHash &kwh) const {
+@@ -164,6 +193,56 @@
+         }
+         entry.unlock();
+     }
++
++private:
++    // Every key given to put_value is recorded here (three bits in one 64-bit word,
++    // 10-20 bits of filter per index slot); keys are never taken out. Entries only
++    // come from put_value: an index read from a file has no filter and
++    // maybe_contains() is then always true.
++    static uint64_t filter_hash(const KMer &canonical) {
++        const auto *data = canonical.data();
++        size_t n = KMer::GetDataSize(canonical.size());
++        uint64_t h = 0x9E3779B97F4A7C15ull;
++        for (size_t i = 0; i < n; ++i) {
++            h = (h ^ uint64_t(data[i])) * 0xFF51AFD7ED558CCDull;
++            h ^= h >> 32;
++        }
++        h *= 0xC4CEB9FE1A85EC53ull;
++        return h ^ (h >> 29);
++    }
++
++    static uint64_t filter_bits(uint64_t h) {
++        return (uint64_t(1) << (h >> 58)) | (uint64_t(1) << ((h >> 52) & 63)) | (uint64_t(1) << ((h >> 46) & 63));
++    }
++
++    void filter_add(const KMer &canonical) {
++        std::atomic<uint64_t> *words = filter_ptr_.load(std::memory_order_acquire);
++        if (!words) {
++            std::lock_guard<std::mutex> guard(filter_init_);
++            if (filter_off_)
++                return;
++            words = filter_ptr_.load(std::memory_order_acquire);
++            if (!words) {
++                size_t nwords = 1024;
++                while (nwords * 64 < this->size() * 10)
++                    nwords <<= 1;
++                filter_.reset(new std::atomic<uint64_t>[nwords]);
++                for (size_t i = 0; i < nwords; ++i)
++                    filter_[i].store(0, std::memory_order_relaxed);
++                filter_mask_ = nwords - 1;
++                words = filter_.get();
++                filter_ptr_.store(words, std::memory_order_release);
++            }
++        }
++        uint64_t h = filter_hash(canonical);
++        words[h & filter_mask_].fetch_or(filter_bits(h), std::memory_order_relaxed);
++    }
++
++    std::unique_ptr<std::atomic<uint64_t>[]> filter_;
++    std::atomic<std::atomic<uint64_t>*> filter_ptr_{nullptr};
++    uint64_t filter_mask_ = 0;
++    bool filter_off_ = false;
++    std::mutex filter_init_;
+ };
+ 
+ template<class Graph, class IdHolder = typename Graph::EdgeId, class StoringType = kmers::DefaultStoring>
+--- a/src/common/io/kmers/mmapped_reader.hpp
++++ b/src/common/io/kmers/mmapped_reader.hpp
+@@ -27,6 +27,8 @@
+ #include <cerrno>
+ 
+ #include <algorithm>
++#include <cstdlib>
++#include <memory>
+ 
+ class MMappedReader {
+     bool Unlink = false;
+@@ -40,16 +42,38 @@
+             if (StreamFile == -1)
+                 FATAL_IO_ERROR("open(2) failed. Reason: " << strerror(errno) << ". Error code: " << errno << ". File: " <<
+                             FileName);
++#ifdef __EMSCRIPTEN__
++            // WebAssembly cannot map a file: Emscripten's mmap allocates the
++            // block, clears it and copies the file in, all on the main thread.
++            // Read it straight into a block instead (nothing to clear).
++            MappedRegion = (uint8_t *) malloc(BlockSize);
++            if (MappedRegion == nullptr)
++                FATAL_IO_ERROR("malloc failed for a block of " << BlockSize << " bytes of " << FileName);
++            for (size_t done = 0; done < BlockSize; ) {
++                ssize_t res = pread(StreamFile, MappedRegion + done, BlockSize - done,
++                                    InitialOffset + BlockOffset + done);
++                if (res <= 0)
++                    FATAL_IO_ERROR("pread(2) failed. Reason: " << strerror(errno) << ". Error code: " << errno << ". File: " <<
++                                   FileName);
++                done += res;
++            }
++            close(StreamFile);
++            Block = std::shared_ptr<uint8_t>(MappedRegion, [](uint8_t *block) { free(block); });
++#else
+             MappedRegion =
+                     (uint8_t *) mmap(NULL, BlockSize,
+                                      PROT_READ, MAP_FILE | MAP_PRIVATE,
+                                      StreamFile, InitialOffset + BlockOffset);
+             close(StreamFile);
+-        } else
++            if (MappedRegion == MAP_FAILED)
++                FATAL_IO_ERROR("mmap(2) failed. Reason: " << strerror(errno) << ". Error code: " << errno);
++            size_t size = BlockSize;
++            Block = std::shared_ptr<uint8_t>(MappedRegion, [size](uint8_t *block) { munmap(block, size); });
++#endif
++        } else {
+             MappedRegion = nullptr;
+-
+-        if (MappedRegion == MAP_FAILED)
+-            FATAL_IO_ERROR("mmap(2) failed. Reason: " << strerror(errno) << ". Error code: " << errno);
++            Block.reset();
++        }
+     }
+ 
+     void assign(const MMappedReader &other) {
+@@ -60,15 +84,18 @@
+         FileName = std::move(other.FileName);
+         Unlink = other.Unlink;
+         InitialOffset = other.InitialOffset;
+-        MappedRegion = nullptr;
+-        map();
++        // The copy reads the same block (it is read-only). Mapping it again cost
++        // nothing natively; in WebAssembly it was a read of the whole block, and
++        // iterators over k-mer files are copied for every pass over a bucket.
++        Block = other.Block;
++        MappedRegion = other.MappedRegion;
+     }
+ 
+     void remap() {
+         VERIFY(BlockSize != FileSize);
+ 
+-        if (MappedRegion)
+-            munmap(MappedRegion, BlockSize);
++        Block.reset();
++        MappedRegion = nullptr;
+ 
+         BlockOffset += BlockSize;
+ 
+@@ -84,8 +111,8 @@
+     }
+ 
+     void cleanup() {
+-        if (MappedRegion)
+-            munmap(MappedRegion, BlockSize);
++        Block.reset();
++        MappedRegion = nullptr;
+ 
+         if (Unlink) {
+             int res = unlink(FileName.c_str());
+@@ -94,6 +121,10 @@
+         }
+     }
+ 
++    // The current block, shared by the copies of a reader; unmapped (freed)
++    // with the last of them.
++    std::shared_ptr<uint8_t> Block;
++
+ protected:
+     uint8_t *MappedRegion = nullptr;
+     size_t FileSize = 0;
+@@ -148,6 +179,7 @@
+             cleanup();
+             // First, copy out the stuff
+             MappedRegion = other.MappedRegion;
++            Block = std::move(other.Block);
+             FileSize = other.FileSize;
+             BlockOffset = other.BlockOffset;
+             BytesRead = other.BytesRead;
+--- a/src/common/kmer_index/extension_index/kmer_extension_index_builder.hpp
++++ b/src/common/kmer_index/extension_index/kmer_extension_index_builder.hpp
+@@ -43,6 +43,7 @@
+ 
+ 
+     template<class Index, class It>
++    __attribute__((noinline))
+     void FillExtensionsFromIndex(It begin, It end,
+                                  Index &index) const {
+         unsigned KPlusOne = index.k() + 1;
+@@ -99,10 +100,16 @@
+ 
+         // Build the kmer extensions
+         INFO("Building k-mer extensions from k+1-mers");
++        // (a call through a pointer the optimizers cannot see through: inlined into the
++        // parallel region, entered once per thread, the loop stayed in the WebAssembly
++        // engine's baseline tier)
++        using BucketIt = decltype(kpomers.bucket_begin(0));
++        void (DeBruijnExtensionIndexBuilder::*volatile fill)(BucketIt, BucketIt, Index &) const =
++            &DeBruijnExtensionIndexBuilder::template FillExtensionsFromIndex<Index, BucketIt>;
+ #       pragma omp parallel for num_threads(nthreads)
+         for (size_t i = 0; i < kpomers.num_buckets(); ++i)
+-            FillExtensionsFromIndex(kpomers.bucket_begin(i), kpomers.bucket_end(i),
+-                                    index);
++            (this->*fill)(kpomers.bucket_begin(i), kpomers.bucket_end(i),
++                          index);
+         INFO("Building k-mer extensions from k+1-mers finished.");
+     }
+ 
+--- a/src/common/kmer_index/kmer_mph/kmer_index_builder.hpp
++++ b/src/common/kmer_index/kmer_mph/kmer_index_builder.hpp
+@@ -468,10 +468,16 @@
+                                   Index::KMerDataIndex::ConflictPolicy::Ignore,
+                                   /* gamma */ 4.0);
+ 
++      // (one bucket's index is built in a call through a pointer the optimizers
++      // cannot see through: inlined into the parallel region, entered once per
++      // thread, its loops stayed in the WebAssembly engine's baseline tier)
++      using BucketRange = decltype(boomphf::range(kmer_storage.bucket_begin(0), kmer_storage.bucket_end(0)));
++      void (Index::KMerDataIndex::*volatile build_bucket)(const BucketRange &) =
++          &Index::KMerDataIndex::template build<BucketRange>;
+ #     pragma omp parallel for shared(index) num_threads(num_threads_)
+       for (size_t i = 0; i < kmer_storage.num_buckets(); ++i) {
+           index.segment_starts_[i + 1] = kmer_storage.bucket_size(i);
+-          index.index_[i].build(boomphf::range(kmer_storage.bucket_begin(i), kmer_storage.bucket_end(i)));
++          (index.index_[i].*build_bucket)(boomphf::range(kmer_storage.bucket_begin(i), kmer_storage.bucket_end(i)));
+       }
+     } else {
+       // Build single index parallel over buckets
+--- a/src/common/kmer_index/kmer_mph/kmer_splitter.hpp
++++ b/src/common/kmer_index/kmer_mph/kmer_splitter.hpp
+@@ -120,50 +120,62 @@
+         return entry[idx].size() > cell_size_;
+     }
+ 
+-    void DumpBuffers(const RawKMers &ostreams) {
+-        VERIFY(ostreams.size() == num_files_ && kmer_buffers_[0].size() == num_files_);
++    // One output file's k-mers: gathered from the threads' buffers, sorted,
++    // written. A function of its own, called through a pointer the optimizers
++    // cannot see through: a WebAssembly engine moves a function to optimized
++    // code only when it is called again, and the buffers are dumped a few times
++    // a run, so the loops below ran in the baseline tier inside the parallel
++    // region.
++    __attribute__((noinline))
++    void DumpBucket(size_t k, const RawKMers &ostreams) {
++        // Below k is thread id!
+ 
+-#   pragma omp parallel for
+-        for (size_t k = 0; k < num_files_; ++k) {
+-            // Below k is thread id!
++        size_t sz = 0;
++        for (size_t i = 0; i < kmer_buffers_.size(); ++i)
++            sz += kmer_buffers_[i][k].size();
+ 
+-            size_t sz = 0;
+-            for (size_t i = 0; i < kmer_buffers_.size(); ++i)
+-                sz += kmer_buffers_[i][k].size();
++        adt::KMerVector<Seq> SortBuffer(this->K_, sz);
++        for (auto & entry : kmer_buffers_) {
++            const auto &buffer = entry[k];
++            for (size_t j = 0; j < buffer.size(); ++j)
++                SortBuffer.push_back(buffer[j]);
++        }
++        pdqsort_pod(SortBuffer.data(), SortBuffer.data() + SortBuffer.size() * SortBuffer.el_size(), SortBuffer.el_size());
++        auto it = std::unique(SortBuffer.begin(), SortBuffer.end(), typename adt::KMerVector<Seq>::equal_to());
+ 
+-            adt::KMerVector<Seq> SortBuffer(this->K_, sz);
+-            for (auto & entry : kmer_buffers_) {
+-                const auto &buffer = entry[k];
+-                for (size_t j = 0; j < buffer.size(); ++j)
+-                    SortBuffer.push_back(buffer[j]);
+-            }
+-            pdqsort_pod(SortBuffer.data(), SortBuffer.data() + SortBuffer.size() * SortBuffer.el_size(), SortBuffer.el_size());
+-            auto it = std::unique(SortBuffer.begin(), SortBuffer.end(), typename adt::KMerVector<Seq>::equal_to());
+-
+ #     pragma omp critical
+-            {
+-                size_t cnt =  it - SortBuffer.begin();
++        {
++            size_t cnt =  it - SortBuffer.begin();
+ 
+-                // Write k-mers
+-                FILE *f = fopen(ostreams[k]->file().c_str(), "ab");
+-                if (!f)
+-                    FATAL_IO_ERROR("Cannot open temporary file " << ostreams[k]->file() << " for writing");
+-                size_t res = fwrite(SortBuffer.data(), SortBuffer.el_data_size(), cnt, f);
+-                if (res != cnt)
+-                    FATAL_IO_ERROR("I/O error! Incomplete write! Reason: " << strerror(errno) << ". Error code: " << errno);
+-                fclose(f);
++            // Write k-mers
++            FILE *f = fopen(ostreams[k]->file().c_str(), "ab");
++            if (!f)
++                FATAL_IO_ERROR("Cannot open temporary file " << ostreams[k]->file() << " for writing");
++            size_t res = fwrite(SortBuffer.data(), SortBuffer.el_data_size(), cnt, f);
++            if (res != cnt)
++                FATAL_IO_ERROR("I/O error! Incomplete write! Reason: " << strerror(errno) << ". Error code: " << errno);
++            fclose(f);
+ 
+-                // Write index
+-                f = fopen((ostreams[k]->file().native() + ".idx").c_str(), "ab");
+-                if (!f)
+-                    FATAL_IO_ERROR("Cannot open temporary file " << ostreams[k]->file() << " for writing");
+-                res = fwrite(&cnt, sizeof(cnt), 1, f);
+-                if (res != 1)
+-                    FATAL_IO_ERROR("I/O error! Incomplete write! Reason: " << strerror(errno) << ". Error code: " << errno);
+-                fclose(f);
+-            }
++            // Write index
++            f = fopen((ostreams[k]->file().native() + ".idx").c_str(), "ab");
++            if (!f)
++                FATAL_IO_ERROR("Cannot open temporary file " << ostreams[k]->file() << " for writing");
++            res = fwrite(&cnt, sizeof(cnt), 1, f);
++            if (res != 1)
++                FATAL_IO_ERROR("I/O error! Incomplete write! Reason: " << strerror(errno) << ". Error code: " << errno);
++            fclose(f);
+         }
++    }
+ 
++    void DumpBuffers(const RawKMers &ostreams) {
++        VERIFY(ostreams.size() == num_files_ && kmer_buffers_[0].size() == num_files_);
++
++        void (KMerSortingSplitter::*volatile dump_bucket)(size_t, const RawKMers &) =
++            &KMerSortingSplitter::DumpBucket;
++#   pragma omp parallel for
++        for (size_t k = 0; k < num_files_; ++k)
++            (this->*dump_bucket)(k, ostreams);
++
+         for (auto & entry : kmer_buffers_)
+             for (auto & eentry : entry)
+                 eentry.clear();
+--- a/src/common/sequence/sequence.hpp
++++ b/src/common/sequence/sequence.hpp
+@@ -634,15 +634,58 @@
+ 
+     bool empty() const {
+         return size() == 0;
++    }
++
++  private:
++    // Nucleotides [pos, pos + n) of the packed buffer (n <= 32), lowest first.
++    static ST packed_chunk(const ST *words, size_t pos, size_t n) {
++        size_t w = pos >> STNBits, shift = (pos & (STN - 1)) << 1;
++        ST v = words[w] >> shift;
++        if (shift && STN - (pos & (STN - 1)) < n)
++            v |= words[w + 1] << (STBits - shift);
++        return n == STN ? v : v & ((ST(1) << (n << 1)) - 1);
++    }
++
++    // The reverse complement of the n lowest nucleotides of v (the rest of v is zero).
++    static ST packed_rc(ST v, size_t n) {
++        v = __builtin_bswap64(v);
++        v = ((v & 0x0F0F0F0F0F0F0F0FULL) << 4) | ((v >> 4) & 0x0F0F0F0F0F0F0F0FULL);
++        v = ((v & 0x3333333333333333ULL) << 2) | ((v >> 2) & 0x3333333333333333ULL);
++        return ~v >> (STBits - (n << 1));
+     }
+ 
++  public:
++    // Compares 32 nucleotides at a time. (It compared them one by one, through
++    // operator[], which costs a branch and two shifts each: the k-mer index
++    // checks every k-mer it finds this way.)
+     template<class Seq>
+     bool contains(const Seq& s, size_t offset = 0) const {
+         VERIFY_DEV(offset + s.size() <= size());
++        static_assert(sizeof(typename Seq::DataType) == sizeof(ST), "word sizes differ");
+ 
+-        for (size_t i = 0, e = s.size(); i != e; ++i)
+-            if (operator[](offset + i) != s[i])
+-                return false;
++        const ST *words = data();
++        const typename Seq::DataType *other = s.data();
++        size_t e = s.size();
++        if (rtl()) {
++            // position j of the sequence is the complement of position last - j of the buffer
++            size_t last = from() + size() - 1 - offset;
++            for (size_t i = 0; i < e; i += STN) {
++                size_t n = std::min<size_t>(STN, e - i);
++                ST mine = packed_rc(packed_chunk(words, last - i - (n - 1), n), n);
++                ST theirs = n == STN ? other[i >> STNBits] : other[i >> STNBits] & ((ST(1) << (n << 1)) - 1);
++                if (mine != theirs)
++                    return false;
++            }
++        } else {
++            size_t first = from() + offset;
++            for (size_t i = 0; i < e; i += STN) {
++                size_t n = std::min<size_t>(STN, e - i);
++                ST mine = packed_chunk(words, first + i, n);
++                ST theirs = n == STN ? other[i >> STNBits] : other[i >> STNBits] & ((ST(1) << (n << 1)) - 1);
++                if (mine != theirs)
++                    return false;
++            }
++        }
+ 
+         return true;
+     }

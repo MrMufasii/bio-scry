@@ -880,8 +880,10 @@ def _run_parallel(key, spec, function, args, num_workers):
 
     ctx = _pickle.dumps({"args": template, "cfg": py_cfg.vals, "jobs": jobs},
                         protocol=_pickle.HIGHEST_PROTOCOL)
+    # (keep False: Flye runs no such stage right after this one; each helper
+    # ends as soon as it has no job left, see pool.js. False is the default too.)
     res = run_sync(js.bioParallelMap(key[0], key[1], to_js(memoryview(ctx)),
-                                     len(jobs), to_js(externals), num_workers))
+                                     len(jobs), to_js(externals), num_workers, False))
     del ctx
 
     # One job's result at a time, its text appended to the file and dropped before

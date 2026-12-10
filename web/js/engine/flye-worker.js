@@ -52,8 +52,11 @@ async function runFlye({ files, args, env, pythonWorkers }) {
   self.bioRunTool = (name, toolArgs, stdin) => client.runTool(name, toolArgs, stdin);
   self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
   self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
-  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
-    client.parallelMap(module, func, ctx, njobs, shared, workers);
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers, keep) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers, keep).then((r) => {
+      self.postMessage({ type: "timing", text: `python driver after ${func} | mem ${(pyodide._module.HEAP8.length / 2 ** 20).toFixed(0)} MB at ${((performance.timeOrigin + performance.now()) / 1000).toFixed(2)}..${((performance.timeOrigin + performance.now()) / 1000).toFixed(2)}` });
+      return r;
+    });
 
   { const p = pyodide.toPy(["flye", ...args, "-o", OUT_DIR]); pyodide.globals.set("flye_argv", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)

@@ -33,6 +33,10 @@ TOOLS=("$@"); [ ${#TOOLS[@]} -gt 0 ] || TOOLS=(minimap2 refasm-depth)
 WASM_MEM32_TOOLS="minimap2 refasm-depth"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
+# Initial WebAssembly memory 32 MB instead of the toolchain's 256 MB (it grows as
+# needed, as before): on Windows a module's initial memory is committed when it
+# starts, used or not, and Variants runs up to 14 of these tools at once.
+[ "$TARGET" = native ] || LINK="$LINK -sINITIAL_MEMORY=32MB"
 
 build_minimap2() {
     fetch https://github.com/lh3/minimap2/releases/download/v2.30/minimap2-2.30.tar.bz2 minimap2-2.30.tar.bz2
@@ -54,8 +58,12 @@ build_minimap2() {
         emmake make -j "$JOBS" sse2only=1 CC=emcc AR=emar CFLAGS="$OPT -Wall -Wno-unused-function" \
             LIBS="-lm -pthread" main.o libminimap2.a > "$WORK/minimap2.log" 2>&1 \
             || { tail -20 "$WORK/minimap2.log"; die "minimap2 build failed"; }
+        # dlmalloc, not the toolchain's mimalloc: minimap2 frees in other threads what
+        # its reader thread allocated, and mimalloc's per-thread heaps then hold far more
+        # (peak 1.28 GB vs 0.93 GB with dlmalloc on the ERR14686261 ONT test, native 0.67;
+        # same time, same SAM). The last -sMALLOC wins.
         # shellcheck disable=SC2086
-        emcc $OPT main.o -o "minimap2$EXE" libminimap2.a -lm $LINK
+        emcc $OPT main.o -o "minimap2$EXE" libminimap2.a -lm $LINK -sMALLOC=dlmalloc
     fi
     install_bin "$WORK/minimap2/minimap2$EXE" minimap2
 }

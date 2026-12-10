@@ -4,6 +4,7 @@ import { h, toast, download, plural, STATUS } from "../ui/dom.js";
 import { ask } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
+import * as undoStack from "../core/undo.js";
 import { hooks, missing } from "../core/runner.js";
 import { zip } from "../lib/zip.js";
 
@@ -34,15 +35,13 @@ export function pipelineDots(s) {
   }));
 }
 
-/** The assembly in the genome browser, with its annotation if there is one. */
-export function viewGenome(s) {
-  const asm = project.currentAssembly(s);
-  if (!asm) return toast("This sample has no assembly yet.");
-  const files = [asm];
-  const ann = project.peekStep(s, "annotate");
-  const gff = ann?.ok && Object.keys(ann.outputs || {}).find((k) => k.endsWith(".gff3"));
-  if (gff) files.push(new File([ann.outputs[gff]], gff));
-  hooks.openBrowser(files);
+/**
+ * The sample's genome, as a document of its own (views/genome.js): its assembly with what the
+ * steps found on it. region: a place to go to ({ chr, start, end }, 0-based).
+ */
+export function viewGenome(s, region = null) {
+  if (!project.currentAssembly(s)) return toast("This sample has no assembly yet.");
+  hooks.openGenome("s:" + s.id, region);
 }
 
 export async function renameSample(s) {
@@ -74,9 +73,9 @@ export function metaFields(s) {
 export function removeSamples(list) {
   const busy = list.filter(project.isBusy);
   if (busy.length) return toast(`${busy[0].name} is running. Stop it first.`);
-  const undo = list.map((s) => project.removeSample(s)).reverse();
+  const entry = project.removeSamples(list);
   toast(list.length === 1 ? `Removed ${list[0].name}` : `Removed ${list.length} samples`,
-    { label: "Undo", run: () => undo.forEach((u) => u()) });
+    { label: "Undo", run: () => undoStack.revert(entry).catch((err) => toast(String(err.message || err))) });
 }
 
 export function runPipelines(list) {

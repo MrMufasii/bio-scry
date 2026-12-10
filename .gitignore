@@ -5,3 +5,7 @@ dist/
 *.wasm
 __pycache__/
 web/vendor/
+
+# Branded site builds and deploy state (tools/web/build-site.sh, wrangler)
+site/dist-*/
+site/.wrangler/

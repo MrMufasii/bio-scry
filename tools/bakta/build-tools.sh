@@ -69,8 +69,32 @@ build_infernal() { # configure and make Infernal (with its HMMER) in $WORK/infer
     if [ "$TARGET" = native ]; then
         $MAKE_ -j "$JOBS" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
     else
-        # the real link flags (node or web) replace configure's at build time
-        $MAKE_ -j "$JOBS" LDFLAGS="$LINK" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
+        # make links a program again only when its objects change: when the link
+        # flags or the shared C layer (tools/common/stdio-lib.sh) changed, the
+        # programs go, so that they are linked with what is current.
+        #
+        # Compiled and linked with -flto: the DP recursions (cp9_Forward/Backward,
+        # p7_GForward/GBackward, ...) call the tiny log-sum helpers (ILogsum,
+        # p7_FLogsum; other files) 10-20 times per cell. Natively such a call is
+        # cheap; in V8 it is not (spills around every call), and V8 inlines only
+        # the first few calls of a large function (its inlining budget: 2 of 17 in
+        # cp9_Forward). LLVM's LTO inlines them all: cp9_Forward 22 -> 5.3 ns per
+        # cell (native 10), cmscan 1.45x faster, same output.
+        local opt="$OPT" ld="$LINK"
+        case " $OPT " in *" -flto "*) ;; *) opt="$OPT -flto"; ld="$LINK -flto" ;; esac
+        if [ "$(cat compile.flags 2>/dev/null)" != "$opt" ]; then
+            $MAKE_ clean > /dev/null 2>&1 || true   # objects compiled with other flags
+            printf '%s' "$opt" > compile.flags
+        fi
+        local lib="${STDIO_LINK%% *}" p
+        for p in src/cmscan src/cmsearch hmmer/src/hmmsearch; do
+            if [ -f "$p" ] && { [ "$(cat link.flags 2>/dev/null)" != "$ld" ] || [ "$lib" -nt "$p" ]; }; then
+                mv -f "$p" "$p.old"
+            fi
+        done
+        printf '%s' "$ld" > link.flags
+        # the real compile and link flags (node or web) replace configure's at build time
+        $MAKE_ -j "$JOBS" CFLAGS="$opt" LDFLAGS="$ld" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
     fi
     cd - >/dev/null
 }
@@ -92,7 +116,8 @@ build_diamond() {
     unpack diamond-2.1.24.tar.gz diamond
     local b="$WORK/diamond"
     mkdir -p "$b"; cd "$b"
-    if [ ! -f CMakeCache.txt ]; then
+    # (configured again when the link flags changed: CMake keeps the ones it was given)
+    if [ ! -f CMakeCache.txt ] || { [ "$TARGET" != native ] && [ "$(cat link.flags 2>/dev/null)" != "$LINK" ]; }; then
         say "configuring DIAMOND"
         if [ "$TARGET" = native ]; then
             cmake "$SRC/diamond" -DCMAKE_BUILD_TYPE=Release > configure.log 2>&1 || die "configure failed ($b)"
@@ -106,6 +131,11 @@ build_diamond() {
                 -DX86=OFF -DARM=OFF -DWITH_ZSTD=OFF \
                 > configure.log 2>&1 || { tail -20 configure.log; die "configure failed ($b)"; }
         fi
+    fi
+    if [ "$TARGET" != native ]; then
+        printf '%s' "$LINK" > link.flags
+        # linked again when the shared C layer changed
+        if [ -f diamond.js ] && [ "${STDIO_LINK%% *}" -nt diamond.js ]; then mv -f diamond.js diamond.js.old; fi
     fi
     $MAKE_ -j "$JOBS" diamond > build.log 2>&1 || { grep -E "error" build.log | head -20; die "DIAMOND build failed ($b/build.log)"; }
     install_bin "$b/diamond$EXE" diamond

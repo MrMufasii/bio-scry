@@ -14,7 +14,8 @@
 #           wheels.
 #           $BUILD_ROOT/dist-{node,web}/panaroo/panaroo-py.zip: the panaroo package
 #           (unmodified), panaroo_bridge.py and, under site/, the pure-Python wheels
-#           unpacked and a `biocode` placeholder (GenBank input is not offered).
+#           unpacked and a `biocode` placeholder (GenBank input is not offered);
+#           panaroo_accel and panaroo_fast.py if tools/panaroo/build-accel.sh was run.
 #
 # Not built: MAFFT (tools/mafft); Panaroo runs without -a (no gene alignments).
 # TARGET=native | node | web. Usage: tools/panaroo/build.sh
@@ -132,9 +133,11 @@ ls "$PURE"/gffutils-0.14-*.whl "$PURE"/pyfaidx-0.9.4-*.whl >/dev/null 2>&1 \
         --platform any -d "$PURE" "gffutils==0.14" "pyfaidx==0.9.4"
 
 # --- Pyodide package --------------------------------------------------------------------------
-python3 - "$PAN" "$HERE/panaroo_bridge.py" "$PURE" "$OUT/panaroo-py.zip" <<'PYEOF'
+# At the zip root, if built (tools/panaroo/build-accel.sh): panaroo_accel (C loops) and
+# panaroo_fast.py, which swaps them in (panaroo_bridge.setup).
+python3 - "$PAN" "$HERE/panaroo_bridge.py" "$PURE" "$OUT/panaroo-py.zip" "$BUILD_ROOT/dist-web/panaroo-accel" <<'PYEOF'
 import glob, os, sys, zipfile
-pan, driver, wheels, dst = sys.argv[1:5]
+pan, driver, wheels, dst, accel = sys.argv[1:6]
 BIOCODE = '''"""Placeholder: Panaroo imports biocode to convert GenBank input to GFF3.
 The browser build takes GFF3 only."""
 def __getattr__(name):
@@ -151,6 +154,9 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
                 z.write(full, os.path.relpath(full, pan))
     z.write(os.path.join(pan, "LICENSE"), "panaroo/LICENSE")
     z.write(driver, "panaroo_bridge.py")
+    if os.path.isdir(accel):
+        for f in sorted(os.listdir(accel)):
+            z.write(os.path.join(accel, f), f)
     for whl in sorted(glob.glob(os.path.join(wheels, "*.whl"))):
         with zipfile.ZipFile(whl) as w:
             for info in w.infolist():

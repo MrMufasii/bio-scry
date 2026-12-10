@@ -1,0 +1,19 @@
+/* Compare genomes (workflows/wga-view.js): the drawing, its bar and the hover note. */
+.wga { display: flex; flex-direction: column; gap: 10px; margin: 0 0 18px; }
+.wga-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; }
+.wga-bar .seg { background: var(--surface); }
+.wga-bar label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.wga-bar select, .wga-bar input[type="number"] { font: inherit; font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--surface); color: var(--ink); }
+.wga-bar input[type="number"] { width: 82px; font-variant-numeric: tabular-nums; }
+.wga-bar small { color: var(--ink-3); }
+.wga-dotpick, .wga-zoom { display: inline-flex; align-items: center; gap: 6px; }
+.wga-zoom .btn.mini { min-width: 28px; justify-content: center; }
+.wga-space { flex: 1 1 0; }
+.wga-wrap { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.wga-canvas { display: block; width: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.wga-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+.wga-tip { position: absolute; z-index: 2; pointer-events: none; max-width: 340px; padding: 6px 9px; font-size: 12px; line-height: 1.45; color: var(--ink); background: var(--surface); border: 1px solid var(--line-2); border-radius: 6px; box-shadow: var(--shadow); font-variant-numeric: tabular-nums; }
+.wga-tip strong { display: block; font-weight: 600; }
+.wga-caption { margin: -2px 0 6px; }
+.wga .sub-head { margin-top: 8px; }
+.dt .dt-td.wga-inv { color: var(--ink); font-weight: 600; }

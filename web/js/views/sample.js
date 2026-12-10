@@ -1,9 +1,11 @@
 // One sample: an overview, and one pane per step of its pipeline.
-import { h, fill, icon, bp, clock, plural, toast, STATUS, keyLabel } from "../ui/dom.js";
-import { menu } from "../ui/overlay.js";
+import { h, fill, icon, bp, clock, plural, toast, download, STATUS, keyLabel } from "../ui/dom.js";
+import { menu, confirm } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
-import { missing, cancelQueued, fileSize } from "../core/runner.js";
+import { missing, cancelQueued, fileSize, hooks } from "../core/runner.js";
+import { WORKFLOWS } from "../workflows/index.js";
+import { seqFileKind } from "../lib/seqio.js";
 import { dataChips, sampleMenu, viewGenome, runPipelines, stopSample, metaFields } from "./common.js";
 import { flow } from "./pipeline.js";
 
@@ -44,6 +46,80 @@ export function sampleView(main, r) {
     fill(content, head, next, dyn, step.root);
     content.scrollTop = 0;
     project.prepare(s, key).then(update);
+  }
+
+  // --- a file of the sample: Open sends it where it can be looked at, by what it is ------------------
+  function fileKind(x) {
+    if (s.short.includes(x)) return "short";
+    if (s.long.includes(x)) return "long";
+    return x === s.reference && seqFileKind(x.name) === "genbank" ? "genbank" : "assembly";
+  }
+  /** What Open does with a file, or null (nothing shows it). Nothing is read here. */
+  function opener(x) {
+    const kind = fileKind(x);
+    if (kind === "short" || kind === "long") {
+      // reads: their Read QC step, where their lengths and qualities are shown
+      const qc = defs().find((d) => d.key === "qc-" + kind);
+      return qc ? { label: `Open in ${qc.label}`, run: () => app.go(`#/s/${s.id}/${qc.key}`) } : null;
+    }
+    // a GenBank file goes to the sequence library, as when it is added (app.js addFiles)
+    if (kind === "genbank") return { label: "Open in library", run: () => app.addFiles([x]) };
+    if (x === project.currentAssembly(s)) return { label: "Open in genome browser", run: () => viewGenome(s) };
+    return { label: "Open in genome browser", run: () => hooks.openBrowser([x]) };
+  }
+  function fileMenu(at, x) {
+    const open = opener(x);
+    const tools = project.toolsTaking([fileKind(x)]).map((id) => WORKFLOWS.find((w) => w.id === id && !w.mount)).filter(Boolean);
+    menu(at, [
+      open ? { label: open.label, key: "enter", run: open.run } : { label: "Open", disabled: true, run() {} },
+      tools.length ? "-" : null,
+      ...tools.map((w) => ({ label: `Use in ${w.name}`, title: x.name, run: () => globalThis.bioOpenWith(w.id, [x]) })),
+      "-",
+      { label: "Download", run: () => download(x.name, x) },
+    ]);
+  }
+  function fileItem(x) {
+    const open = () => opener(x)?.run();
+    return h("li.file-item", { tabIndex: 0, title: opener(x) ? `${opener(x).label} (double-click)` : x.name,
+      ondblclick: open,
+      oncontextmenu: (e) => { e.preventDefault(); fileMenu({ x: e.clientX, y: e.clientY }, x); },
+      onkeydown: (e) => {
+        if (e.key === "Enter") { e.preventDefault(); open(); }
+        else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          fileMenu({ x: r.left + 24, y: r.bottom }, x);
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          (e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling)?.focus();
+        }
+      } },
+    h("span.mono", x.name), h("span.size", fileSize(x.size)),
+    project.isKept(s, x) ? null : h("span.size.warn", "not kept"));
+  }
+
+  /** What this sample keeps in the project, and the choice to keep its source files too. */
+  function keepRow(files) {
+    const cost = project.keepCost(s);
+    const kept = files.filter((x) => project.isKept(s, x));
+    const bytes = kept.reduce((a, x) => a + x.size, 0);
+    const box = h("input", { type: "checkbox", checked: !!s.keep, onchange: async () => {
+      const on = box.checked;
+      if (on && cost.bytes) {
+        const ok = await confirm({ title: "Keep a copy of the source files?", action: "Keep a copy",
+          text: `${plural(cost.files, "file")} over the size limit, ${fileSize(cost.bytes)} in all, are copied into this project's storage in this browser. They then travel with a saved project file. The limit is in Preferences.` });
+        if (!ok) { box.checked = false; return; }
+      }
+      await project.setKeepFiles(s, on);
+      app.refreshStorage?.();
+      update();
+    } });
+    return h("div.keep-choice",
+      h("p.muted", `Kept in this project: ${kept.length} of ${plural(files.length, "file")}, ${fileSize(bytes)}.`
+        + (s.dropped.length ? ` ${plural(s.dropped.length, "file")} not kept: ${s.dropped.map((d) => d.name).join(", ")}.` : "")),
+      h("label.check-row", box, h("div", h("span.label", "Keep a copy of the source files"),
+        h("p.hint", cost.bytes ? `Adds ${fileSize(cost.bytes)} here, so a saved project file carries ${cost.files === 1 ? "it" : "them"} too.`
+          : "Every file of this sample is already small enough to keep."))));
   }
 
   function overview() {
@@ -95,9 +171,10 @@ export function sampleView(main, r) {
     const sums = files.filter((x) => project.checksumOf(s, x)).length;
     const pane = h("div.overview", runBox, flow(s), h("div.facts", cards),
       h("div.overview-cols",
-        h("div.files", h("h3", "Files"), h("ul", files.map((x) => h("li", h("span.mono", x.name), h("span.size", fileSize(x.size)))),
+        h("div.files", h("h3", "Files"), h("ul", { "aria-label": "Files (double-click or Enter opens one; right-click for more)" }, files.map(fileItem),
           s.dropped.map((x) => h("li.gone", h("span.mono", x.name), h("span.size", "too large to keep: add it again to re-run its steps")))),
-        h("button.link", { type: "button", onclick: () => app.chooseFiles(s) }, "Add files to this sample")),
+        h("button.link", { type: "button", onclick: () => app.chooseFiles(s) }, "Add files to this sample"),
+        files.length ? keepRow(files) : null),
         h("div.files", h("h3", "Details"), metaFields(s), h("h3", "Notes"), notes)),
       h("div.files.runs", h("h3", "Runs", runs.length ? h("small", ` ${runs.length}`) : null),
         runs.length ? h("div.table-wrap", h("table.contigs.run-log",

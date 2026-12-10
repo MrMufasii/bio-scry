@@ -50,6 +50,51 @@ def install():
 
     SynchronizedSamReader._parse_cigar = _parse_cigar
 
+    # --- SynchronizedSamReader.get_alignments: the region's SAM lines without QUAL --
+    # Flye keeps every SAM line of a region (to shuffle them) before parsing any,
+    # and uses only fields 1-10 of each (up to SEQ) and whether it has 11 or more.
+    # QUAL is about half of a line: on 1.3 Gbp of nanopore reads, 280 MB per 1 Mb
+    # region in each parallel job. A Python's memory only grows in the browser, so
+    # each line is kept here as its first ten fields and a "*" for the rest: the
+    # same tokens Flye reads, the same count test, the same order.
+    import flye.utils.sam_parser as sam_parser
+
+    def first_fields(line):
+        at = -1
+        for _ in range(10):
+            at = line.find(b"\t", at + 1)
+            if at < 0:
+                return line  # (fewer than 11 fields: as it is)
+        return line[:at] + b"\t*"
+
+    class CompactLines(object):
+        def __init__(self, stream):
+            self._stream = stream
+
+        def __iter__(self):
+            for line in self._stream:
+                yield first_fields(line)
+
+        def __getattr__(self, name):
+            return getattr(self._stream, name)
+
+    class Subprocess(object):
+        """sam_parser's subprocess: `samtools view <bam> <region>` read by lines,
+        compacted; everything else as it is."""
+        def __getattr__(self, name):
+            return getattr(subprocess, name)
+
+        def Popen(self, args, *a, **k):
+            p = subprocess.Popen(args, *a, **k)
+            if len(args) == 4 and args[1] == "view" and k.get("stdout") == subprocess.PIPE \
+                    and p.stdout is not None:
+                p.stdout = CompactLines(p.stdout)
+            return p
+
+    import subprocess
+    if sam_parser.subprocess is subprocess:
+        sam_parser.subprocess = Subprocess()
+
     def read_ids(alns):
         ids = {}
         return [(ids.setdefault(a.qry_id, len(ids)), a.trg_start, a.trg_seq, a.qry_seq)
@@ -132,6 +177,45 @@ def install():
             return "list", py_get_bubble_seqs(alignment, profile.as_list(), partition, contig_id)
         return "raw", ext_partition, branches
 
+    def streamable(alignment, ctg_len):
+        """bubble_branches cannot fall back to Python for these (it returns None
+        only for alignments outside the contig or strings that do not match)."""
+        for a in alignment:
+            t, q, ts, te = a.trg_seq, a.qry_seq, a.trg_start, a.trg_end
+            if not (type(t) is str and type(q) is str and type(ts) is int and type(te) is int
+                    and 0 <= ts and te <= ctg_len and len(t) == len(q)
+                    and t.isascii() and q.isascii() and len(t) - t.count("-") == te - ts):
+                return False
+        return True
+
+    def bubble_parts_releasing(held, profile, partition, contig_id):
+        """bubble_parts for the alignments in held[0] (the only reference to them):
+        the same branches, made from consecutive slices of the alignments, each
+        slice's alignments let go once its branches are made. The branches of a
+        region are about as large as its alignments; all of both at once was the
+        most a bubbles job held (1.8 GB of a 2.8 GB job on 280x nanopore reads)."""
+        alignment = held[0]
+        if not isinstance(profile, FastProfile) or not partition or not alignment \
+                or not streamable(alignment, alignment[0].trg_len):
+            return bubble_parts(held.pop(), profile, partition, contig_id)
+        ctg_len = alignment[0].trg_len
+        ext_partition = [0] + partition + [ctg_len]
+        work = [(a.trg_start, a.trg_end, a.trg_seq, a.qry_seq) for a in alignment]
+        held.pop()
+        alignment = None  # (the Alignment objects go; their strings are in work only)
+        branches = [[] for _ in range(len(ext_partition) - 1)]
+        step = max(1024, len(work) // 32 + 1)
+        for i in range(0, len(work), step):
+            part = C.bubble_branches(work[i:i + step], ext_partition, fp.to_acgt)
+            if part is None:  # (streamable() rules this out)
+                raise RuntimeError("bubble_branches refused alignments it was checked to take")
+            for b, more in zip(branches, part):
+                if more:
+                    b.extend(more)
+            part = None
+            work[i:i + step] = [None] * len(work[i:i + step])
+        return "raw", ext_partition, branches
+
     def raw_bubbles(ext_partition, branches, ref, contig_id):
         out = []
         for i, (p_left, p_right) in enumerate(zip(ext_partition[:-1], ext_partition[1:])):
@@ -168,7 +252,8 @@ def install():
 
                 profile, aln_errors = bubbles._compute_profile(ctg_aln, ref_seq)
                 partition, num_long_bubbles = bubbles._get_partition(profile, err_mode)
-                parts = bubble_parts(ctg_aln, profile, partition, ctg_id)
+                held, ctg_aln = [ctg_aln], None
+                parts = bubble_parts_releasing(held, profile, partition, ctg_id)
 
                 coverage_cap = 0.9 * cfg.vals["max_read_coverage"]
                 if mean_cov > coverage_cap:

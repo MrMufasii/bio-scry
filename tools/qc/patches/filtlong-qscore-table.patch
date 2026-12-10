@@ -1,0 +1,29 @@
+Quality scores to error probabilities through a table: Filtlong called pow() once
+per base (355 million times for a 355 Mbp read set: 1.0 s of 2.9 s in WebAssembly,
+in a Node profile). The table holds the results of the same expression for each of
+the 256 characters, so every value is the same.
+--- a/src/read.cpp	2026-12-07 21:08:06
++++ b/src/read.cpp	2026-12-07 21:08:06
+@@ -267,7 +267,20 @@
+ }
+ 
+ 
++// One pow() per distinct quality character, not one per base: the same values,
++// looked up. (pow was a third of Filtlong's time in WebAssembly.)
++struct QscoreTable {
++    double quality[256];
++    QscoreTable() {
++        for (int i = 0; i < 256; ++i) {
++            char qscore = (char)i;
++            int q = qscore - 33;
++            quality[(unsigned char)qscore] = 1.0 - pow(10.0, -q / 10.0);
++        }
++    }
++};
++
+ double Read::qscore_to_quality(char qscore) {
+-    int q = qscore - 33;
+-    return 1.0 - pow(10.0, -q / 10.0);
++    static const QscoreTable table;
++    return table.quality[(unsigned char)qscore];
+ }

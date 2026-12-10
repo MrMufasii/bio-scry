@@ -1,0 +1,118 @@
+--- a/c++/src/corelib/ncbifile.cpp
++++ b/c++/src/corelib/ncbifile.cpp
+@@ -30,6 +30,10 @@
+  */
+ 
+ #include <ncbi_pch.hpp>
++#ifdef __EMSCRIPTEN__
++#  include <mutex>
++#  include <set>
++#endif
+ #include <corelib/ncbifile.hpp>
+ #include <corelib/ncbi_limits.h>
+ #include <corelib/ncbi_limits.hpp>
+@@ -5595,7 +5599,61 @@
+ #else
+     return false;
+ #endif
++}
++
++
++#ifdef __EMSCRIPTEN__
++// WebAssembly has no page faults, so Emscripten's mmap() of a file is a copy of
++// it, and the browser's file layer first has to hold the whole file in
++// JavaScript to make that copy: a 410 MB BLAST database took 820 MB. A
++// read-only mapping is instead read by position, piece by piece, straight into
++// memory of its own: one copy and no more. (The pieces are small enough for the
++// file layer to read them as it reads any file, a megabyte at a time.)
++static std::mutex          s_WasmReadMapsMutex;
++static std::set<void*>     s_WasmReadMaps;
++
++static void* s_WasmReadMap(int fd, Int8 offset, size_t length)
++{
++    char* p = (char*) malloc(length);
++    if ( !p ) {
++        errno = ENOMEM;
++        return 0;
++    }
++    size_t done = 0;
++    while (done < length) {
++        size_t  want = length - done < (1u << 20) ? length - done : (size_t)(1u << 20);
++        ssize_t n = pread(fd, p + done, want, (off_t)(offset + done));
++        if (n < 0) {
++            if (errno == EINTR) continue;
++            int e = errno; free(p); errno = e;
++            return 0;
++        }
++        if (n == 0) break;      // past the end of the file: zeros, as in a mapping
++        done += (size_t) n;
++    }
++    if (done < length) memset(p + done, 0, length - done);
++    std::lock_guard<std::mutex> guard(s_WasmReadMapsMutex);
++    s_WasmReadMaps.insert(p);
++    return p;
++}
++
++// true: the pointer came from s_WasmReadMap and is freed here
++static bool s_WasmReadUnmap(void* p)
++{
++    {
++        std::lock_guard<std::mutex> guard(s_WasmReadMapsMutex);
++        if ( !s_WasmReadMaps.erase(p) ) return false;
++    }
++    free(p);
++    return true;
++}
++
++static bool s_WasmIsReadMap(void* p)
++{
++    std::lock_guard<std::mutex> guard(s_WasmReadMapsMutex);
++    return s_WasmReadMaps.count(p) != 0;
+ }
++#endif
+ 
+ 
+ CMemoryFileSegment::CMemoryFileSegment(SMemoryFileHandle& handle,
+@@ -5639,12 +5697,22 @@
+ 
+ #elif defined(NCBI_OS_UNIX)
+     errno = 0;
++#  ifdef __EMSCRIPTEN__
++    if ( attrs.map_protect == PROT_READ ) {
++        m_DataPtrReal = s_WasmReadMap(handle.hMap, m_OffsetReal, m_LengthReal);
++        if ( !m_DataPtrReal ) {
++            errmsg = NcbiSys_strerror(errno ? errno : ENOMEM);
++        }
++    } else
++#  endif
++    {
+     m_DataPtrReal = mmap(0, m_LengthReal, attrs.map_protect,
+                          attrs.map_access, handle.hMap, m_OffsetReal);
+     if ( m_DataPtrReal == MAP_FAILED ) {
+         m_DataPtrReal = 0;
+         errmsg = NcbiSys_strerror(errno);
+     }
++    }
+ #endif
+     if ( !m_DataPtrReal ) {
+         NCBI_THROW(CFileException, eMemoryMap,
+@@ -5678,6 +5746,9 @@
+         return false;
+     }
+ #elif defined(NCBI_OS_UNIX)
++#  ifdef __EMSCRIPTEN__
++    if ( s_WasmIsReadMap(m_DataPtrReal) ) return true;   // read-only: nothing to write back
++#  endif
+     status = (msync((char*)m_DataPtrReal, m_LengthReal, MS_SYNC) == 0);
+     if ( !status ) {
+         LOG_ERROR_ERRNO(87, "CMemoryFileSegment::Flush(): Cannot flush memory segment");
+@@ -5703,6 +5774,9 @@
+         return false;
+     }
+ #elif defined(NCBI_OS_UNIX)
++#  ifdef __EMSCRIPTEN__
++    if ( s_WasmReadUnmap(m_DataPtrReal) ) status = true; else
++#  endif
+     status = (munmap((char*)m_DataPtrReal, (size_t) m_LengthReal) == 0);
+     if (!status) {
+         LOG_ERROR_ERRNO(88, "CMemoryFileSegment::Unmap(): Cannot unmap memory segment");

@@ -32,6 +32,10 @@ NAME=snippy-tools
 WASM_MEM32_TOOLS="bwa freebayes vcflib"
 # shellcheck source=../common/toolchain.sh
 source "$HERE/../common/toolchain.sh"
+# Initial WebAssembly memory 32 MB instead of the toolchain's 256 MB (it grows as
+# needed, as before): on Windows a module's initial memory is committed when it
+# starts, used or not, and Variants runs up to 14 of these tools at once.
+[ "$TARGET" = native ] || LINK="$LINK -sINITIAL_MEMORY=32MB"
 
 HTS_DEFLATE="${HTS_DEFLATE:-zlib-ng}"
 # zlib-ng (and libdeflate) for this target, linked into every tool here
@@ -258,14 +262,19 @@ build_vcflib() {
     [ -f "$WORK/freebayes/src_Utility.cpp.o" ] || build_freebayes
     local F="$SRC/freebayes" O="$WORK/vcflib"
     mkdir -p "$O"
+    # Only vcflib-min's headers: "Variant.h" next to vcflib's own sources is vcflib
+    # 1.0.12's full Variant (another class layout than the vcflib-min objects linked
+    # here, which crashed with std::length_error), so the sources are compiled from
+    # copies in the build folder, where #include "Variant.h" finds vcflib-min's.
     local inc=(-I"$F/contrib" -I"$F/contrib/vcflib-min/include" -I"$F/contrib/vcflib-min/include/vcflib"
-               -I"$F/contrib/fastahack" -I"$F/contrib/smithwaterman" -I"$SRC/include" -I"$SRC/vcflib/src" -I"$WORK/htslib")
+               -I"$F/contrib/fastahack" -I"$F/contrib/smithwaterman" -I"$SRC/include" -I"$WORK/htslib")
     local libobjs=("$WORK"/freebayes/contrib_vcflib-min_src_*.o "$WORK"/freebayes/contrib_fastahack_*.o
                    "$WORK"/freebayes/contrib_smithwaterman_*.o "$WORK"/freebayes/tabix.cpp.o
                    "$WORK"/freebayes/ssw.cpp.o)
     for t in vcfstreamsort vcfuniq; do
         local off64=(); [ "$TARGET" = native ] || off64=(-D__off64_t=off_t)
-        $CXX $OPT -std=c++17 -fpermissive -w ${off64[@]+"${off64[@]}"} "${inc[@]}" "$SRC/vcflib/src/$t.cpp" "${libobjs[@]}" \
+        cp "$SRC/vcflib/src/$t.cpp" "$O/$t.cpp"
+        $CXX $OPT -std=c++17 -fpermissive -w ${off64[@]+"${off64[@]}"} "${inc[@]}" "$O/$t.cpp" "${libobjs[@]}" \
             "$WORK/htslib/libhts.a" -o "$O/$t$EXE" $LINK -lz -lbz2 -lm -lpthread 2>> "$O/build.log" \
             || { tail -20 "$O/build.log"; die "$t failed"; }
         install_bin "$O/$t$EXE" "$t"

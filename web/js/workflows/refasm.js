@@ -17,6 +17,7 @@
 // Both drivers are the ones tools/refasm/test-node.sh compares with native runs.
 import { run as runTool, serveTools } from "../engine/tools.js";
 import { blobOf } from "../lib/bytes.js";
+import { dataTable } from "../ui/table.js";
 import { pairReads } from "./spades.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -28,7 +29,6 @@ const PERL_LIB = { url: "vendor/perl/perl-lib.zip", mount: "/opt/perl/lib/5.40.2
 const PACKAGE = { url: "vendor/refasm/refasm.zip", mount: "/opt/refasm" };
 const OUT = "/work/out";
 const PLOTS = 12; // reference sequences drawn (a draft reference can have hundreds)
-const ROWS = 500;
 
 const PLATFORMS = {
   illumina: { label: "Illumina", long: false, depth: 10 },
@@ -167,39 +167,20 @@ async function table(blob) {
   const head = rows.shift() || [];
   return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])));
 }
-function fillTable(el, cols, rows, shown = ROWS) {
+/**
+ * A results table (ui/table.js: every row, sortable, filterable). cols: [{ label, num, value(r) }]
+ * (value: the text shown; a number column sorts by the number in it); more: { id, locus(r), browse }.
+ */
+function fillTable(el, cols, rows, more = {}) {
   el.replaceChildren();
   if (!rows.length) return;
-  const thead = document.createElement("thead");
-  const tr = document.createElement("tr");
-  for (const c of cols) {
-    const th = document.createElement("th");
-    th.textContent = c.label;
-    if (c.num) th.className = "num";
-    tr.append(th);
-  }
-  thead.append(tr);
-  const tbody = document.createElement("tbody");
-  for (const r of rows.slice(0, shown)) {
-    const row = document.createElement("tr");
-    for (const c of cols) {
-      const td = document.createElement("td");
-      td.textContent = c.value(r);
-      if (c.num) td.className = "num";
-      row.append(td);
-    }
-    tbody.append(row);
-  }
-  if (rows.length > shown) {
-    const row = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = cols.length;
-    td.className = "more";
-    td.textContent = `…and ${(rows.length - shown).toLocaleString()} more (all are in the downloads)`;
-    row.append(td);
-    tbody.append(row);
-  }
-  el.append(thead, tbody);
+  const numOf = (c) => (r) => parseFloat(String(c.value(r)).replace(/,/g, ""));
+  dataTable(el, {
+    id: more.id, rows, filter: "Filter", save: (more.id || "table") + ".tsv",
+    columns: cols.map((c, i) => ({ key: "c" + i, label: c.label, num: c.num, value: c.value,
+      sort: c.num ? numOf(c) : null, copy: c.num ? (r) => String(c.value(r)).replace(/,/g, "") : null })),
+    locus: more.locus, browse: more.locus ? more.browse : null,
+  });
 }
 
 function svgEl(tag, attrs, text) {
@@ -316,7 +297,8 @@ async function renderConsensus(root, outputs, find) {
     { label: "Ins.", num: true, value: (r) => fmt(r.insertions) },
     { label: "Del.", num: true, value: (r) => fmt(r.deletions) },
     { label: "Identity", num: true, value: (r) => (r.identity_pct === "NA" ? "–" : r.identity_pct + "%") },
-  ], contigs);
+  ], contigs, { id: "refasm-references", browse: root.showInBrowser,
+    locus: (r) => ({ chr: r.reference, start: 1, end: Number(r.length) || 1, pad: 0 }) });
 
   const byRef = new Map();
   for (const w of depth) {
@@ -347,7 +329,8 @@ async function renderConsensus(root, outputs, find) {
     { label: "Type", value: (r) => ({ snp: "substitution", ins: "insertion", del: "deletion" })[r.type] || r.type },
     { label: "Reference", value: (r) => (r.reference_bases.length > 30 ? r.reference_bases.length + " bp" : r.reference_bases) },
     { label: "Consensus", value: (r) => (r.consensus_bases.length > 30 ? r.consensus_bases.length + " bp" : r.consensus_bases) },
-  ], changes, 200);
+  ], changes, { id: "refasm-changes", browse: root.showInBrowser,
+    locus: (r) => ({ chr: r.reference, start: Number(r.position), end: Number(r.position) + Math.max(r.reference_bases.length, 1) - 1, pad: 60 }) });
 }
 
 async function renderScaffold(root, outputs, find) {
@@ -373,6 +356,8 @@ async function renderScaffold(root, outputs, find) {
   ].join("");
 
   const real = scaffolds.filter((r) => r.reference);
+  // the genome browser shows the scaffolds (when no reference.fa came with them: it would be the browser's sequence)
+  const browse = outputs["reference.fa"] ? null : root.showInBrowser;
   $("#ra-h1", root).textContent = "Scaffolds";
   fillTable($("#ra-table", root), [
     { label: "Scaffold", value: (r) => r.sequence },
@@ -382,7 +367,8 @@ async function renderScaffold(root, outputs, find) {
     { label: "Contigs", num: true, value: (r) => fmt(r.contigs) },
     { label: "Gaps", num: true, value: (r) => fmt(r.gaps) },
     { label: "Contig bases / reference", num: true, value: (r) => (r.pct_of_reference ? r.pct_of_reference + "%" : "–") },
-  ], real);
+  ], real, { id: "refasm-scaffolds", browse,
+    locus: (r) => ({ chr: r.sequence, start: 1, end: Number(r.length) || 1, pad: 0 }) });
 
   const plots = $("#ra-plots", root);
   for (const sc of [...real].sort((a, b) => Number(b.length) - Number(a.length)).slice(0, PLOTS)) {
@@ -409,12 +395,14 @@ async function renderScaffold(root, outputs, find) {
     { label: "Grouping", num: true, value: (r) => Number(r.grouping_confidence).toFixed(2) },
     { label: "Location", num: true, value: (r) => Number(r.location_confidence).toFixed(2) },
     { label: "Orientation conf.", num: true, value: (r) => Number(r.orientation_confidence).toFixed(2) },
-  ], placed);
+  ], placed, { id: "refasm-placed", browse,
+    locus: (r) => (r.scaffold && Number(r.end) ? { chr: r.scaffold, start: Number(r.start), end: Number(r.end) } : null) });
   $("#ra-h3", root).textContent = unplaced.length ? "Unplaced contigs (kept as they are)" : "";
   fillTable($("#ra-table3", root), [
     { label: "Contig", value: (r) => r.contig },
     { label: "Length", num: true, value: (r) => fmt(r.length) },
-  ], [...unplaced].sort((a, b) => Number(b.length) - Number(a.length)), 100);
+  ], [...unplaced].sort((a, b) => Number(b.length) - Number(a.length)), { id: "refasm-unplaced", browse,
+    locus: (r) => ({ chr: r.contig, start: 1, end: Number(r.length) || 1, pad: 0 }) });
 }
 
 // --- the workflow -----------------------------------------------------------------------

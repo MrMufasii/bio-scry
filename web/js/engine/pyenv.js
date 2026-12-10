@@ -3,6 +3,7 @@
 // sends tool runs (and parallel stages) to the page and waits for the replies.
 import { FileSync, collectFiles, applyChanges, fileStamp, driverBytes, staleFiles } from "./tools.js";
 import { PipeReader, createPipe } from "./pipe.js";
+import { bytecodePacks, packFiles } from "./pyc-packs.js";
 import { loadPyodide } from "../../vendor/pyodide/pyodide.mjs";
 
 export const ROOT = new URL("../../", import.meta.url).href; // web/
@@ -11,8 +12,11 @@ export const ROOT = new URL("../../", import.meta.url).href; // web/
  * Start Pyodide with biobridge at /opt and each package zip extracted.
  * @param {{url: string, extractDir: string}[]} packages
  * @param {Object<string, string>} [env] environment of the Python (e.g. PYTHONHASHSEED)
+ * @param {Promise<Blob[]>|Blob[]} [packs] the packages' bytecode packs, if the caller
+ *   has them (pool.js: one copy for all helpers); else fetched here (bytecodePacks)
  */
-export async function createPython(packages, log, env) {
+export async function createPython(packages, log, env, packs) {
+  packs = packs || bytecodePacks(packages);
   const pyodide = await loadPyodide({ indexURL: ROOT + "vendor/pyodide/", stdout: log, stderr: log,
     ...(env ? { env } : {}) });
   const [bridge, ...zips] = await Promise.all([
@@ -22,6 +26,12 @@ export async function createPython(packages, log, env) {
   pyodide.FS.mkdirTree("/opt");
   pyodide.FS.writeFile("/opt/biobridge.py", bridge);
   packages.forEach((p, i) => pyodide.unpackArchive(zips[i], "zip", { extractDir: p.extractDir }));
+  const blobs = await packFiles(await packs);
+  if (blobs.length) {
+    pyodide.FS.mkdirTree("/pyc");
+    pyodide.FS.mount(pyodide.FS.filesystems.WORKERFS, { blobs }, "/pyc");
+    pyodide.runPython("import sys; sys.pycache_prefix = '/pyc'");
+  }
   return pyodide;
 }
 
@@ -165,13 +175,15 @@ export class PageClient {
   /**
    * Run a parallel stage: `njobs` jobs of `module.func` spread over helper
    * workers by the page. Returns one result (bytes) per job, in job order.
+   * Helpers end as they finish, unless keep is true: then they are kept for
+   * the next stage (pool.js).
    */
-  async parallelMap(module, func, ctx, njobs, sharedPaths, workers) {
+  async parallelMap(module, func, ctx, njobs, sharedPaths, workers, keep) {
     const externals = this.share(Array.from(sharedPaths, String));
     const payload = new Uint8Array(ctx); // copy out of the Python heap
     this.log(`Running ${njobs} parallel jobs on ${workers} Python workers`);
-    return this.request("pmap", { module, func, ctx: payload, njobs, externals, workers, env: this.env },
-      [payload.buffer]);
+    return this.request("pmap", { module, func, ctx: payload, njobs, externals, workers, env: this.env,
+      keep: keep === true }, [payload.buffer]);
   }
 }
 

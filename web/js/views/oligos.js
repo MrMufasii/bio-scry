@@ -101,8 +101,8 @@ export function oligosView(main) {
             { label: "Copy the reverse complement", run: () => import("../browser/seqtools.js").then((m) => navigator.clipboard?.writeText(m.revcomp(seq))).then(() => toast("Copied."), () => {}) },
             "-",
             { label: "Delete", danger: true, run: async () => {
-              if (await confirm({ title: `Delete ${r.name}?`, text: "The primer is removed from this project.", action: "Delete", danger: true })) {
-                library.removeSequence(r.id); render();
+              if (await confirm({ title: `Delete ${r.name}?`, text: "The primer is removed from this project. Edit > Undo puts it back.", action: "Delete", danger: true })) {
+                library.removeSequence(r.id, "delete primer"); render();
               }
             } }]); } },
         h("td.lib-name", h("span.lib-icon", icon("dna")), r.name),

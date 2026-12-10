@@ -49,6 +49,10 @@ build_cpp() { # compiler out.so extra-ldflags...
     local cxx="$1" so="$2"; shift 2
     local objs=() f obj
     mkdir -p "$WORK/cpp"
+    # objects of other flags are rebuilt
+    if [ "$(cat "$WORK/cpp/.flags" 2>/dev/null)" != "$cxx $CPP_FLAGS" ]; then
+        rm -f "$WORK/cpp/"*.o; printf '%s' "$cxx $CPP_FLAGS" > "$WORK/cpp/.flags"
+    fi
     for f in $CPP_SOURCES; do objs+=("$WORK/cpp/$(echo "$f" | tr / _).o"); done
     for f in $CPP_SOURCES; do
         obj="$WORK/cpp/$(echo "$f" | tr / _).o"
@@ -85,8 +89,11 @@ else
         # defines with default visibility (all of SeqAn's templates) and calls it
         # through a JavaScript stub, 3x slower in the alignment; only the C API
         # that cpp_wrappers.py calls through ctypes is exported. SIMD: wasm's
-        # auto-vectorisation (integer DP, same results), ~6% more.
-        CPP_FLAGS="$CPP_FLAGS -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1 -fvisibility=hidden -msimd128"
+        # auto-vectorisation (integer DP, same results), ~6% more. -flto (compile and
+        # link): V8 inlines only a few wasm calls per function, so SeqAn's small helpers
+        # from other files stayed real calls in the DP loops; LTO inlines them at build
+        # time: alignment 8% faster, same output.
+        CPP_FLAGS="$CPP_FLAGS -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sUSE_ZLIB=1 -fvisibility=hidden -msimd128 -flto"
         CPP_API="$(grep -oE 'C_LIB\.[A-Za-z_0-9]+' "$U/unicycler/cpp_wrappers.py" | sort -u | sed 's/^C_LIB\./-Wl,--export=/')"
         [ -n "$CPP_API" ] || die "no C functions found in cpp_wrappers.py"
         # shellcheck disable=SC2086
@@ -101,6 +108,8 @@ else
     find "$WORK/py" -name '__pycache__' -prune -exec rm -rf {} +
     rm -f "$OUT/unicycler-py.zip"; (cd "$WORK/py" && zip -qr "$OUT/unicycler-py.zip" unicycler ./*.py)
 fi
+# CPP_ONLY=1: stop here (cpp_functions and the Python package only)
+if [ "${CPP_ONLY:-0}" = 1 ]; then say "done (cpp_functions only) -> $OUT"; exit 0; fi
 
 # --- racon 1.5.0 ----------------------------------------------------------------------
 # Unicycler needs classic Racon (reads + PAF overlaps + target); the Racon inside

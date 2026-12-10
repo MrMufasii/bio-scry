@@ -5,8 +5,8 @@
 import { run as runTool, MAX_HOSTS } from "../engine/tools.js";
 import { blobOf } from "../lib/bytes.js";
 import { tools as snippyTools } from "./snippy.js";
-import { parseNewick, midpointRoot, ladderize, drawTree } from "../lib/tree.js";
-import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
+import { parseNewick } from "../lib/tree.js";
+import { treeView } from "../ui/treeview.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn|gbk|gb|gbff)(\.gz)?$/i;
@@ -99,19 +99,18 @@ export function iqtreeArgs(values, shape, constSites) {
   return { args, notes };
 }
 
-/** The tree as a figure: an SVG with its styles written in, or a 300 dpi PNG. */
-function saveTreeAs(root, svg) {
-  const grab = (blob, name) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]));
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+/** The project sample a tip of the tree is (tips are named after the files), or null. */
+async function sampleLookup() {
+  let project;
+  try { project = await import("../core/project.js"); } catch { return () => null; }
+  return (name) => {
+    for (const s of project.samples || []) {
+      if (safe(s.name) === name) return s;
+      const files = [project.currentAssembly?.(s), ...(s.short || []), ...(s.long || [])].filter((f) => f?.name);
+      if (files.some((f) => safe(stem(f.name)) === name)) return s;
+    }
+    return null;
   };
-  const asSvg = $("#tree-svg-save", root);
-  const asPng = $("#tree-png-save", root);
-  if (asSvg) asSvg.onclick = () => grab(inLightTheme(() => svgToString(svg)), "tree.svg");
-  if (asPng) asPng.onclick = async () => grab(await svgToPng(svg, { scale: 3 }), "tree.png");
 }
 
 function showTreeOptions(root) {
@@ -119,14 +118,18 @@ function showTreeOptions(root) {
   if (box) box.hidden = $("#tree-method", root).value !== "iqtree";
 }
 
-/** How many samples to map at once, each with `threads` threads: as many as
- * there are tool hosts (half the cores, at most 8). Much of a Snippy run is
- * single-threaded, so this beat fewer at once (6 E. coli samples, 15 cores:
- * 2 at once 53 s, 3: 40 s, 4: 39 s, 6: 32 s). */
+/** How many samples to map at once, each with `threads` threads: two. Native
+ * snippy-multi maps them one after another; a sample here takes longer than a
+ * native one (Perl in WebAssembly), and one at a time the run is slower than
+ * native. But each sample at once adds its whole memory: 6 E. coli samples on
+ * 15 cores took 2.2 GB and 50 s one at a time, 4.1 GB and 28 s two at a time,
+ * 8.5 GB and 18 s all at once, where native takes 38 s. Two is the fewest
+ * that is not slower than native. */
+const SAMPLES_AT_ONCE = 2;
 export function sampleParallelism(threads) {
   const dev = Number(new URLSearchParams(globalThis.location?.search || "").get("parallel"));
   if (dev > 0) return Math.min(dev, MAX_HOSTS); // (timing runs)
-  return threads > 0 ? MAX_HOSTS : 1;
+  return threads > 0 ? Math.min(SAMPLES_AT_ONCE, MAX_HOSTS) : 1;
 }
 
 export const phylo = {
@@ -220,7 +223,10 @@ export const phylo = {
         else args.push("--se", s.reads[0]);
         if (values.mincov) args.push("--mincov", String(values.mincov));
         const res = await runTool("snippy", args, null, { files: [], dirs: [dir] }, files, sayS, env,
-          { cwd: "/work", liveStdout: true, parallel: true });
+          { cwd: "/work", liveStdout: true, parallel: true,
+            // (all snippy-core reads; the rest of the folder - shredded reads, BAM,
+            // index: ~250 MB a sample - stays behind, as on disk natively)
+            outputs: ["snps.aligned.fa", "snps.vcf", "snps.tab"].map((n) => dir + "/" + n) });
         results[k] = { res, lines };
         if (res.code !== 0) failed = true;
       }
@@ -320,26 +326,37 @@ export const phylo = {
         ? "No tree: the genomes have no variable position that all of them cover. This happens when one genome matches only a small part of the reference, or when the genomes are identical. Leave out the genome with the least aligned sequence (see the per-sample summary) and run again."
         : "No tree was produced. Check the log for details.";
       verdict.className = "verdict partial";
-      stats.replaceChildren(); svg.replaceChildren(); matrix.replaceChildren();
+      stats.replaceChildren(); svg?.replaceChildren(); matrix.replaceChildren();
+      root._treeView?.destroy();
+      root._treeView = null;
+      $(".tv-host", root)?.replaceChildren();
+      $(".fig-tools", root)?.replaceChildren();
       return;
     }
-    const tree = ladderize(midpointRoot(parseNewick(await outputs["core.nwk"].text())));
-    drawTree(svg, tree, { highlight: "Reference" });
-    saveTreeAs(root, svg);
+    const tree = parseNewick(await outputs["core.nwk"].text());
     showTreeOptions(root);
     const caption = $("#tree-caption", root);
+    // the caption says how the tree is rooted now: the midpoint, or where the user put the root
+    let captionOf = () => "";
+    const rootWords = (side) => {
+      if (!side) return "rooted at its midpoint";
+      const named = side.length <= 3 ? side.join(side.length === 2 ? " and " : ", ") : `${side.slice(0, 2).join(", ")} and ${side.length - 2} more`;
+      return `rooted by hand, on the branch that separates ${named} from the other tips`;
+    };
+    const setCaption = (side) => { if (caption) caption.textContent = captionOf(rootWords(side)); };
     if (caption) {
       const report = outputs["core.iqtree"] ? await outputs["core.iqtree"].text() : null;
       if (report) {
         const model = /^Model of substitution: (\S+)/m.exec(report)?.[1];
         const boot = /^Type of analysis:.*bootstrap/m.test(report) || !!outputs["core.contree"];
         const runLog = outputs["core.iqtree.log"] ? await outputs["core.iqtree.log"].text() : "";
-        caption.textContent = `Maximum-likelihood tree of the core SNPs (IQ-TREE 2${model ? ", " + model : ""}), rooted at its midpoint.` +
+        captionOf = (rooted) => `Maximum-likelihood tree of the core SNPs (IQ-TREE 2${model ? ", " + model : ""}), ${rooted}.` +
           (boot ? " Numbers on branches are ultrafast bootstrap support values (%, of 1000 replicates)." : "") +
           (/^Command:.* -fconst /m.test(runLog) ? " Branch lengths are substitutions per site of the whole genome (constant sites added)." : "");
       } else {
-        caption.textContent = "Maximum-likelihood tree of the core SNPs, rooted at its midpoint. Numbers on branches are FastTree's local support values (shown from 0.70).";
+        captionOf = (rooted) => `Maximum-likelihood tree of the core SNPs, ${rooted}. Numbers on branches are FastTree's local support values (shown from 0.70).`;
       }
+      setCaption(null);
     }
 
     const rows = (await outputs["dists.tsv"].text()).split("\n").filter(Boolean).map((l) => l.split("\t"));
@@ -364,31 +381,82 @@ export const phylo = {
       stat("Most distant", `${max}<small> SNPs</small>`),
     ].join("");
 
-    // distance matrix, shaded by distance (ordered as the tree's tips)
-    const order = [];
-    (function tips(n) { if (!n.children.length) order.push(n.name); n.children.forEach(tips); })(tree);
-    const idx = order.map((n) => names.indexOf(n)).filter((i) => i >= 0);
-    matrix.replaceChildren();
-    const head = matrix.createTHead().insertRow();
-    head.append(document.createElement("th"));
-    for (const i of idx) {
-      const th = document.createElement("th");
-      th.textContent = names[i];
-      th.className = "num rot";
-      head.append(th);
-    }
-    const body = matrix.createTBody();
-    for (const i of idx) {
-      const tr = body.insertRow();
-      const th = document.createElement("th");
-      th.textContent = names[i];
-      tr.append(th);
-      for (const j of idx) {
-        const td = tr.insertCell();
-        td.textContent = d[i][j];
-        td.className = "num";
-        if (i !== j) td.style.setProperty("--heat", (1 - d[i][j] / (max || 1)).toFixed(3));
+    // the tree to work in, and beside it the distance matrix in the order of its tips;
+    // a selection in one shows in the other
+    let view = null;
+    let selected = new Set();
+    const paintMatrix = () => {
+      for (const cell of matrix.querySelectorAll("[data-name]")) cell.classList.toggle("sel", selected.has(cell.dataset.name));
+      for (const td of matrix.querySelectorAll("td[data-pair]")) {
+        const [a, b] = td.dataset.pair.split("\t");
+        td.classList.toggle("sel", selected.has(a) && selected.has(b));
       }
+    };
+    const pick = (names, e) => {
+      const add = e.ctrlKey || e.metaKey || e.shiftKey;
+      const next = add ? new Set(selected) : new Set();
+      const all = names.every((n) => selected.has(n));
+      for (const n of names) (add && all ? next.delete(n) : next.add(n));
+      selected = next;
+      view?.select(selected);
+      paintMatrix();
+    };
+    const drawMatrix = (order) => {
+      const idx = order.map((n) => names.indexOf(n)).filter((i) => i >= 0);
+      matrix.replaceChildren();
+      const head = matrix.createTHead().insertRow();
+      head.append(document.createElement("th"));
+      for (const i of idx) {
+        const th = document.createElement("th");
+        th.textContent = names[i];
+        th.className = "num rot";
+        th.dataset.name = names[i];
+        th.title = "Select in the tree";
+        th.onclick = (e) => pick([names[i]], e);
+        head.append(th);
+      }
+      const body = matrix.createTBody();
+      for (const i of idx) {
+        const tr = body.insertRow();
+        const th = document.createElement("th");
+        th.textContent = names[i];
+        th.dataset.name = names[i];
+        th.title = "Select in the tree";
+        th.onclick = (e) => pick([names[i]], e);
+        tr.append(th);
+        for (const j of idx) {
+          const td = tr.insertCell();
+          td.textContent = d[i][j];
+          td.className = "num";
+          if (i !== j) {
+            td.style.setProperty("--heat", (1 - d[i][j] / (max || 1)).toFixed(3));
+            td.dataset.pair = names[i] + "\t" + names[j];
+            td.onclick = (e) => pick([names[i], names[j]], e);
+          }
+        }
+      }
+      matrix.classList.add("dist-linked");
+      paintMatrix();
+    };
+
+    const figure = $(".tree-figure", root);
+    root._treeView?.destroy();
+    let host = $(".tv-host", root);
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "tv-host";
+      if (svg) svg.replaceWith(host); else $(".fig-tools", figure).after(host);
     }
+    host.replaceChildren();
+    const sampleFor = await sampleLookup();
+    view = root._treeView = treeView(host, tree, {
+      tools: $(".fig-tools", figure),
+      highlight: "Reference",
+      fileName: "tree",
+      sampleFor: (name) => { const s = sampleFor(name); return s ? { id: s.id, name: s.name } : null; },
+      onSelect: (names) => { selected = names; paintMatrix(); },
+      onOrder: drawMatrix,
+      onRoot: setCaption,
+    });
   },
 };

@@ -3,6 +3,7 @@
 // (engine/polish-worker.js): Polypolish and the aligners are WebAssembly tools,
 // pypolca's Python runs in Pyodide.
 
+import { dataTable } from "../ui/table.js";
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
@@ -122,20 +123,17 @@ export const polish = {
       ...(report ? [stat("pypolca substitutions", fmt(report.subs)), stat("pypolca indels", fmt(report.indels)),
         stat("QV before pypolca", report.qv ?? "–")] : []),
     ].join("");
-    table.innerHTML = "<thead><tr><th>Contig</th><th class=\"num\">Length</th><th class=\"num\">Mean depth</th>" +
-      "<th class=\"num\">Zero-depth bp</th><th class=\"num\">Polypolish changes</th><th>Accuracy before</th></tr></thead>";
-    const tbody = document.createElement("tbody");
-    for (const c of [...contigs].sort((a, b) => b.length - a.length)) {
-      const tr = document.createElement("tr");
-      for (const [v, cls] of [[c.name, ""], [fmt(c.length), "num"], [c.depth.toFixed(1) + "×", "num"],
-        [fmt(c.zero), "num"], [fmt(c.changed), "num"], [c.accuracy, ""]]) {
-        const td = document.createElement("td");
-        td.textContent = v;
-        if (cls) td.className = cls;
-        tr.append(td);
-      }
-      tbody.append(tr);
-    }
-    table.append(tbody);
+    dataTable(table, {
+      id: "polish-contigs", label: "Contigs", rows: [...contigs].sort((a, b) => b.length - a.length), filter: "Filter contigs",
+      columns: [
+        { key: "name", label: "Contig" },
+        { key: "length", label: "Length", num: true, text: (c) => fmt(c.length) },
+        { key: "depth", label: "Mean depth", num: true, text: (c) => c.depth.toFixed(1) + "×" },
+        { key: "zero", label: "Zero-depth bp", num: true, text: (c) => fmt(c.zero) },
+        { key: "changed", label: "Polypolish changes", num: true, text: (c) => fmt(c.changed) },
+        { key: "accuracy", label: "Accuracy before" },
+      ],
+      save: "polish-contigs.tsv", empty: "No contigs in the Polypolish log.",
+    });
   },
 };

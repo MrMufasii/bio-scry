@@ -95,7 +95,24 @@ with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
             if f.endswith(".pyc"):
                 continue
             full = os.path.join(root, f)
-            z.write(full, os.path.relpath(full, src))
+            rel = os.path.relpath(full, src)
+            if rel.endswith("configs/debruijn/construction.info"):
+                # K-mer splitting buffers of 128 MB a thread, not 512 MB: a stage
+                # then holds 1.8 GB where it held 3.5 GB (native: 2.5 GB), in the
+                # same time and with the same output (docs/native-parity-audit.md).
+                # Memory a tool has used cannot be given back here before it exits.
+                text = open(full).read()
+                assert "read_buffer_size 0" in text
+                z.writestr(rel, text.replace("read_buffer_size 0", "read_buffer_size 128"))
+                continue
+            if rel.endswith("configs/hammer/config.info"):
+                # The same for spades-hammer (here in bytes): its default of 512 MB a
+                # thread made the read-correction step hold 4.4 GB (native peak 1.4 GB).
+                text = open(full).read()
+                assert "count_split_buffer\t\t\t0\n" in text
+                z.writestr(rel, text.replace("count_split_buffer\t\t\t0\n", "count_split_buffer\t\t\t134217728\n"))
+                continue
+            z.write(full, rel)
 EOF
 cp "$SPADES_NATIVE"/share/spades/test_dataset/ecoli_1K_{1,2}.fq.gz "$VENDOR/examples/"
 
@@ -159,6 +176,8 @@ cp "$BUILD_ROOT"/dist-web/trnascan/{eufindtRNA,trnascan-1.4,covels-SE,coves-SE}.
 # Snippy: its tools, and its Perl (/opt/snippy) with our helpers (/opt/snippy/helpers),
 # and BioPerl (/opt/bioperl/lib)
 cp "$BUILD_ROOT"/dist-web/snippy/{samtools,bcftools,bwa,seqtk,freebayes,vt,bgzip,tabix}.{js,wasm} "$VENDOR/snippy/"
+# vcflib's vcfstreamsort and vcfuniq (freebayes-parallel's merge; build-tools.sh vcflib)
+cp "$BUILD_ROOT"/dist-web/snippy/{vcfstreamsort,vcfuniq}.{js,wasm} "$VENDOR/snippy/"
 python3 - "$BUILD_ROOT/src/snippy" "$REPO/tools/snippy/bin" "$BUILD_ROOT/src/bioperl/lib" "$VENDOR/snippy" <<'EOF'
 import os, stat, sys, zipfile
 snippy, helpers, bioperl, out = sys.argv[1:5]
@@ -314,4 +333,40 @@ if [ -f "$PAN/cd-hit.wasm" ] && [ -f "$PAN/panaroo-py.zip" ]; then
     (cd "$PAN" && python3 -c "import json,glob; print(json.dumps(sorted(glob.glob('*.whl'))))") > "$VENDOR/panaroo/wheels.json"
 else
     echo "skipping Panaroo (build: TARGET=web tools/panaroo/build.sh)" >&2
+fi
+
+# Python bytecode made ahead of time (tools/web/pyc-pack.mjs), so that a Python in
+# the browser does not compile every module it imports at every start (Pyodide
+# writes no bytecode cache): .pyc beside each .py in python_stdlib.zip, and one
+# pack per Python driver, X.pyc.pack beside its X.zip, with only that driver's
+# modules and what they import (web/js/engine/pyc-packs.js mounts it). Checked-hash
+# .pyc: Python uses one only while its source is unchanged, so results are the same.
+# (SPAdes and Unicycler: not packed yet. Flye and Bakta: none, see below.)
+PYC=(node "$REPO/tools/web/pyc-pack.mjs")
+"${PYC[@]}" stdlib "$VENDOR/pyodide"
+pyc_pack() { # zip extract-dir [pyc-pack.mjs options...]: X.pyc.pack beside X.zip
+    local zip="$1" dir="$2"; shift 2
+    [ -f "$zip" ] || return 0
+    "${PYC[@]}" tree "$VENDOR/pyodide" "${zip%.zip}.pyc.pack" --zip "$zip=$dir" --import-zips "$@" 2>/dev/null
+}
+pyc_wheels() { # array-name folder wheels.json: the array gets --wheel arguments for the wheels it names
+    local w; eval "$1=()"
+    for w in $(python3 -c 'import json, sys; print(" ".join(json.load(open(sys.argv[1]))))' "$3"); do
+        eval "$1+=(--wheel \"\$2/$w\")"
+    done
+}
+# Flye: no pack (start-up gain 1.4 s of 62 s; its small-set runs with the pack gave
+# the 85,297 bp contig 3 times in 4, without it 85,304 every time: not proven to be
+# the pack, but not kept while in doubt).
+rm -f "$VENDOR/flye/flye-py.pyc.pack"
+pyc_pack "$VENDOR/checkm/checkm-py.zip" /opt/checkm --packages numpy
+pyc_pack "$VENDOR/mobsuite/mobsuite-py.zip" /opt/mobsuite --packages pandas,biopython,numpy,six,python-dateutil,pytz
+# Bakta: no pack (22 MB; its run's peak went 3.83 -> 3.95 GB with it, in the
+# protein search after its first parallel stage, for no time gained).
+rm -f "$VENDOR/bakta/bakta-py.pyc.pack"
+if [ -f "$VENDOR/panaroo/wheels.json" ]; then
+    NX=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["packages"]["networkx"]["file_name"])' "$VENDOR/pyodide/pyodide-lock.json")
+    pyc_wheels PW "$VENDOR/panaroo" "$VENDOR/panaroo/wheels.json"
+    pyc_pack "$VENDOR/panaroo/panaroo-py.zip" /opt/panaroo --packages scipy,joblib,tqdm,biopython,numpy,simplejson \
+        --wheel "$VENDOR/pyodide/$NX" "${PW[@]}"
 fi

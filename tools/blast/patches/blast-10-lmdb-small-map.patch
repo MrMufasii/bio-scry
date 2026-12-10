@@ -1,0 +1,14 @@
+--- a/c++/include/objtools/blast/seqdb_writer/writedb_lmdb.hpp
++++ b/c++/include/objtools/blast/seqdb_writer/writedb_lmdb.hpp
+@@ -48,7 +48,10 @@
+ 
+ BEGIN_NCBI_SCOPE
+ 
+-#ifdef NCBI_OS_MSWIN
++// WebAssembly as Windows: start small and grow (x_IncreaseEnvMapSize). Emscripten's
++// mmap() allocates and clears the whole map, so the 1 GB of the two default maps
++// was 1 GB of memory for a makeblastdb of any size.
++#if defined(NCBI_OS_MSWIN)  ||  defined(__EMSCRIPTEN__)
+ #define DEFAULT_LMDB_MAP_SIZE 500000
+ #define DEFAULT_TAXID_MAP_SIZE 500000
+ #else
