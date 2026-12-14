@@ -226,7 +226,7 @@ export function alignmentView(main, route) {
     const css = getComputedStyle(viewer);
     const v = (name, fb) => css.getPropertyValue(name).trim() || fb;
     const C = { bg: v("--surface", "#fff"), bg2: v("--surface-2", "#f4f4f4"), ink: v("--ink", "#111"), ink2: v("--ink-2", "#444"),
-      ink3: v("--ink-3", "#888"), line: v("--line", "#ddd"), accent: v("--accent", "#d9541f"), accentText: v("--accent-text", "#b5430f") };
+      ink3: v("--ink-3", "#888"), line: v("--line", "#ddd"), accent: v("--accent", "#1f4fa8"), accentText: v("--accent-text", "#1c4899") };
     const base = {};
     for (const s of probe.children) base[s.className.slice(2)] = getComputedStyle(s).color;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -567,13 +567,20 @@ export function alignmentView(main, route) {
       selCols = { a: 0, b: stats.width - 1 };
       selRows = new Set();
       changedSel();
+    } else if ((k === "c" || k === "C") && isMod(e) && !e.shiftKey && !e.altKey) {
+      // Firefox only fires "copy" when the page itself has a text selection, and this view
+      // keeps its selection in script, not in the DOM: copy here and stop the default, so
+      // the engines that would fire "copy" (WebKit, Chrome) do not copy a second time.
+      e.preventDefault();
+      copyText(blockFasta(), copiedNote());
     } else if (k === "ContextMenu" || (k === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = scroll.getBoundingClientRect();
       menu({ x: r.left + NAME_W + 20, y: r.top + HEAD + 20 }, selectionMenu());
     }
   });
-  // Ctrl+C / Cmd+C: the selected block as FASTA
+  // Ctrl+C / Cmd+C through the clipboard event (a copy from the menu bar, say): the keydown
+  // above handles the shortcut itself and cancels it there.
   scroll.addEventListener("copy", (e) => {
     if (!rows.length) return;
     e.preventDefault();

@@ -17,6 +17,7 @@ import { CODON_TABLES, adaptiveness, cai, optimise, rareCodons, usageFrom } from
 import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
 import { primerPane } from "./primers.js";
 import { gelDialog } from "./gel.js";
+import { lineageLines } from "../lib/clonedesign.js";
 
 const FEATURE_TYPES = ["CDS", "gene", "promoter", "terminator", "RBS", "rep_origin", "primer_bind", "misc_feature",
   "regulatory", "protein_bind", "tRNA", "rRNA", "ncRNA", "mobile_element", "repeat_region", "oriT", "LTR", "source"];
@@ -452,7 +453,16 @@ export function seqEditView(main, route) {
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
     if (mod && e.key.toLowerCase() === "a") { e.preventDefault(); select(0, rec.seq.length); return; }
-    if (mod && e.key.toLowerCase() === "c") return; // the browser's own copy, from the selection below
+    // Firefox only fires "copy" when the page itself has a text selection, and the bases
+    // picked here are kept in script, not in the DOM: copy here and stop the default, so
+    // the engines that would fire "copy" (WebKit, Chrome) do not copy a second time.
+    if (mod && e.key.toLowerCase() === "c" && !e.shiftKey && !e.altKey) {
+      const text = selectedSeq();
+      if (!text) return;
+      e.preventDefault();
+      navigator.clipboard?.writeText(text).catch(() => toast("The browser did not allow copying."));
+      return;
+    }
     if (mod) return;
     const letters = rec.type === "protein" ? /^[A-Za-z*]$/ : /^[ACGTURYSWKMBDHVNacgturyswkmbdhvn]$/;
     if (letters.test(e.key)) {
@@ -638,6 +648,80 @@ export function seqEditView(main, route) {
       } }] });
   }
 
+  /**
+   * Any change at all: put something in, take something out, or swap one piece for
+   * another, with the two primers that make it in a plasmid. The primers point away
+   * from each other and amplify the whole circle, which is closed again afterwards, so
+   * an insertion or a deletion of any size is as easy as a single base.
+   *
+   * Nothing is written until it is accepted.
+   */
+  async function editDialog() {
+    const m = await import("../lib/mutagenesis.js");
+    const from = Math.min(sel.start, sel.end);
+    const to = from + selLength();
+    const input = h("input", { type: "text", spellcheck: false, placeholder: "the bases to put there, or nothing to delete",
+      value: "" });
+    const result = h("div.se-mut-out");
+    let change = null;
+    let design = null;
+
+    function draw() {
+      const text = input.value.toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
+      try {
+        change = m.edit(rec, from, to, text);
+        design = m.backToBackPrimers(rec, from, to, text);
+      } catch (err) {
+        change = null;
+        design = null;
+        return fill(result, h("p.clone-problem", String(err.message || err)));
+      }
+      fill(result,
+        h("p.se-mut-head", m.describeEdit(change),
+          h("small", ` · ${fmtPos(rec.seq.length)} bases become ${fmtPos(change.seq.length)}`)),
+        h("div.se-mut-primers",
+          h("div.se-mut-primer", h("span.label", "Forward"), h("code", design.forward)),
+          h("div.se-mut-primer", h("span.label", "Reverse"), h("code", design.reverse)),
+          h("p.muted.se-note", `${design.forward.length} and ${design.reverse.length} bases · annealing parts melt at `
+            + `${design.forwardTm.toFixed(1)} and ${design.reverseTm.toFixed(1)} °C `
+            + "(nearest-neighbour, the parameters Primer3 is run with here)")),
+        h("p.hint", "Amplify the whole plasmid with these two, treat the product with kinase and ligase (DpnI first to "
+          + "get rid of the template), and transform."),
+        design.warnings.length ? h("div.se-mut-warn", design.warnings.map((w) => h("p.se-note", w))) : null);
+    }
+    input.addEventListener("input", draw);
+    draw();
+
+    dialog({ title: selLength() ? `Change bases ${fmtPos(from + 1)}–${fmtPos(to)}` : `Insert at ${fmtPos(from + 1)}`,
+      wide: true, cls: "se-mut-dialog", body: h("div.se-mut",
+        h("p.muted.se-note", selLength()
+          ? `${plural(selLength(), "base")} selected. Leave the box empty to delete them.`
+          : "Nothing is selected, so whatever is typed is inserted here."),
+        h("label.field", h("span.label", "Replace with"), input),
+        result), buttons: [
+        { label: "Cancel" },
+        { label: "Save the primers", run: async () => {
+          if (!design) return toast("That change cannot be made here.");
+          const stem = await ask({ title: "Save the primers", label: "Name them after",
+            value: library.nextName(`${rec.name} ${m.describeEdit(change)}`), action: "Save" });
+          if (!stem) return false;
+          await library.addSequences([["F", design.forward], ["R", design.reverse]].map(([tag, text]) => ({
+            name: `${stem} ${tag}`, type: "oligo", seq: text, circular: false, features: [],
+            description: `back-to-back primer for ${rec.name}: ${m.describeEdit(change)}` })),
+          { folder: row.folder || "Primers", origin: `mutagenesis primer for ${rec.name}`, label: "add mutagenesis primers" });
+          toast(`Saved ${stem} F and ${stem} R`);
+          return false;
+        } },
+        { label: "Make the change", primary: true, run: () => {
+          if (!change) return toast("That change cannot be made here.");
+          // replaceRange moves the features with the letters; the module above only
+          // describes the change and designs the primers for it
+          apply(replaceRange(rec, from, to, change.replacement), m.describeEdit(change));
+          select(change.start, change.end);
+          toast(`${m.describeEdit(change)}. The primers are behind the dialog's Save button if you still want them.`);
+        } }] });
+  }
+
   /** The codon usage table the codon tools are set to, for picking a codon. */
   function usageTable() {
     const id = pref.get("seq.codonTable", "ecoli");
@@ -698,6 +782,13 @@ export function seqEditView(main, route) {
       const n = featureLength(f, rec.seq.length);
       const s = sliceLen(rec, f.start, n).seq;
       navigator.clipboard?.writeText(translate(f.strand === -1 ? revcomp(s) : s, { table: 11, cds: true, toStop: true }));
+    } },
+    f.type === "CDS" && { label: "Open as a protein document", run: () => {
+      const s = sliceLen(rec, f.start, featureLength(f, rec.seq.length)).seq;
+      const dna = f.strand === -1 ? revcomp(s) : s;
+      import("./protein.js").then((m) => (rec.type === "protein"
+        ? m.openProtein({ name: f.name, seq: s, origin: `from ${rec.name}` })
+        : m.openProteinFromCds({ name: f.name, dna, origin: `translated from ${f.name} in ${rec.name}` })));
     } },
     "-",
     { label: "Delete the feature", danger: true, run: () => apply({ ...rec, features: rec.features.filter((x) => x !== f) }, `deleting ${f.name}`) },
@@ -907,14 +998,19 @@ export function seqEditView(main, route) {
     const abs = s.absorbance;
     fill(sidePane,
       h("div.se-pane-head", h("span.label", "Protein"),
-        rec.type === "protein" ? null : h("button.btn.mini", { type: "button", onclick: () => saveProtein(src) }, "Save to the library")),
+        rec.type === "protein" ? null : h("button.btn.mini", { type: "button", onclick: () => saveProtein(src) }, "Save to the library"),
+        h("button.btn.mini", { type: "button", title: "Tracks, peptides, motifs and a structure file",
+          onclick: () => import("./protein.js").then((m) => (rec.type === "protein" && rec.id
+            ? app.go(`#/protein/${rec.id}`)
+            : m.openProtein({ name: src.feature ? src.label : `${rec.name}${rec.type === "protein" ? "" : " selection"}`, seq: src.seq, origin: `from ${rec.name}` }))) },
+        "Open in full")),
       picker,
       stopAt >= 0 && stopAt < src.seq.length - 1
         ? h("p.warn.se-note", `There is a stop codon at residue ${fmtPos(stopAt + 1)}; everything after it is left out.`) : null,
       h("dl.se-about",
         h("dt", "Residues"), h("dd", fmtPos(s.length) + (s.other ? ` (${s.other} unknown)` : "")),
         h("dt", "Mass"), h("dd", `${num(s.mass / 1000, 2)} kDa`, h("small.muted", ` · ${num(s.mass, 1)} Da average, ${num(s.monoisotopic, 2)} monoisotopic`)),
-        h("dt", "Isoelectric point"), h("dd", num(s.pI, 2)),
+        h("dt", "Isoelectric point"), h("dd", num(s.pI, 2), h("small.muted", " · EMBOSS pK values")),
         h("dt", "Charge at pH 7"), h("dd", `${s.chargeAt7 > 0 ? "+" : ""}${num(s.chargeAt7, 1)}`,
           h("small.muted", ` · ${s.negative} acidic, ${s.positive} basic`)),
         h("dt", "ε at 280 nm"), h("dd", e.hasAromatics
@@ -1189,6 +1285,23 @@ export function seqEditView(main, route) {
     } catch (err) { toast(`The map could not be turned into a PNG: ${err.message || err}`); }
   }
 
+  /**
+   * Where a construct came from: what went into it, by which method, and when. Written
+   * by the cloning bench when the product is added to the library, so a plasmid can still
+   * say what it is made of years later.
+   */
+  function constructionBlock(entry) {
+    const lines = lineageLines(entry);
+    if (!lines.length) return null;
+    return h("div.se-lineage",
+      h("span.label", "Made from"),
+      h("pre.mono.clone-lineage", lines.join("\n")),
+      entry.primers?.length
+        ? h("p.hint", `${plural(entry.primers.length, "primer")}: ${entry.primers.map((p) => p.name || p.seq).join(", ")}.`)
+        : null,
+      h("p.hint", `Recorded ${new Date(entry.made).toLocaleDateString()}${entry.note ? ` · ${entry.note}` : ""}.`));
+  }
+
   function renderAboutPane() {
     const c = rec.type === "protein" ? null : composition(rec.seq);
     const desc = h("textarea", { rows: 3, spellcheck: true, value: rec.description || "" });
@@ -1205,6 +1318,7 @@ export function seqEditView(main, route) {
         h("dt", "Features"), h("dd", String((rec.features || []).length)),
         row.origin ? [h("dt", "From"), h("dd", row.origin)] : null,
         h("dt", "Changed"), h("dd", new Date(row.modified).toLocaleString())),
+      row.construction ? constructionBlock(row.construction) : null,
       h("label.field", h("span.label", "Description"), desc),
       h("label.field", h("span.label", "Folder"), folderInput));
   }
@@ -1242,6 +1356,7 @@ export function seqEditView(main, route) {
         rec.type !== "protein" && { label: selLength() ? "Optimise the codons of the selection…" : "Optimise the codons…", run: optimiseDialog },
         rec.type !== "protein" && { label: selLength() ? "Design primers around the selection" : "Design primers", run: () => { pane = "primers"; pref.set("seq.pane", "primers"); renderSide(); } },
         rec.type !== "protein" && { label: "Find CRISPR guides", run: () => { pane = "guides"; pref.set("seq.pane", "guides"); renderSide(); } },
+        rec.type !== "protein" && { label: selLength() ? "Change the selection…" : "Insert, delete or replace…", run: editDialog },
         { label: "Measure the protein", run: () => { pane = "protein"; pref.set("seq.pane", "protein"); renderSide(); } },
         "-",
         { label: "Use in cloning", run: () => { app.cloningPick = [row.id]; app.go("#/cloning"); } },

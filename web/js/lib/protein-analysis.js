@@ -17,10 +17,14 @@
 //   Protease specificities           ExPASy PeptideCutter rules; CNBr: Gross E, Witkop B (1962)
 //   PROSITE patterns                 Sigrist CJA et al. (2013) NAR 41:D344-D347 (syntax only)
 //
-// Left out on purpose: the instability index (Guruprasad K et al., 1990) needs the
-// published 400-value dipeptide weight table, which is not reproduced here, and
-// GOR, whose information matrices are likewise not reproduced. The view says so
-// where a reader would look for them.
+//   Instability index                Guruprasad K, Reddy BV, Pandit MW (1990) Protein Eng 4:155-161
+//                                    (the dipeptide weights as Biopython's ProtParamData
+//                                    carries them; Biopython License or BSD 3-Clause)
+//   pI, Bjellqvist pK set            Bjellqvist B et al. (1993) Electrophoresis 14:1023-1031;
+//                                    (1994) 15:529-539 (as ExPASy ProtParam and Biopython use)
+//
+// Left out on purpose: GOR, whose information matrices are not reproduced here. The
+// view says so where a reader would look for it.
 
 import { cleanProtein, mass, KD } from "./protein.js";
 
@@ -177,12 +181,27 @@ export function runsOver(list, cut, min, { below = false } = {}) {
 
 /**
  * Stretches that look like membrane helices by the Kyte-Doolittle rule: a mean
- * hydropathy over 1.6 across a window of 19. It is a rule of thumb from the 1982
+ * hydropathy over 1.6 across a window of 19. Each segment runs over the windows that
+ * pass, trimmed to its outermost hydrophobic residues. It is a rule of thumb from the 1982
  * paper, not a trained predictor, and it over-calls signal peptides and buried cores.
  */
-export function membraneSegments(seq, { window = 19, cut = 1.6, min = 15 } = {}) {
-  const list = profile(cleanProtein(seq), KD, window);
-  return runsOver(list, cut, min).map((r) => ({ ...r, kind: "membrane" }));
+export function membraneSegments(seq, { window = 19, cut = 1.6 } = {}) {
+  const s = cleanProtein(seq);
+  const list = profile(s, KD, window);
+  // any window over the cut marks a segment; the segment is the windows' whole span
+  const half = Math.floor((window - 1) / 2);
+  const out = [];
+  for (const r of runsOver(list, cut, 1)) {
+    let start = Math.max(1, r.start - half);
+    let end = Math.min(s.length, r.end + half);
+    // the ends are trimmed back to the first and last hydrophobic residue
+    while (start < end && !((KD[s[start - 1]] ?? 0) > 0)) start++;
+    while (end > start && !((KD[s[end - 1]] ?? 0) > 0)) end--;
+    const last = out.at(-1);
+    if (last && start <= last.end + 1) last.end = Math.max(last.end, end);
+    else out.push({ start, end, kind: "membrane" });
+  }
+  return out;
 }
 
 /**
@@ -228,6 +247,84 @@ export function signalPeptide(seq) {
   else reasons.push("No -3/-1 small-residue pair was found after the hydrophobic stretch.");
   const found = charge > 0 && !!site;
   return { found, cleavage: site || null, hRegion: best ? { start: best.start + 1, end: best.start + best.len } : null, reasons };
+}
+
+// --- stability and charge, ProtParam's way ----------------------------------------------
+/**
+ * Guruprasad's dipeptide instability weights (DIWV), first residue by row, second by
+ * column in the order ACDEFGHIKLMNPQRSTVWY.
+ */
+const DIWV_ORDER = "ACDEFGHIKLMNPQRSTVWY";
+const DIWV = {
+  A: [1, 44.94, -7.49, 1, 1, 1, -7.49, 1, 1, 1, 1, 1, 20.26, 1, 1, 1, 1, 1, 1, 1],
+  C: [1, 1, 20.26, 1, 1, 1, 33.6, 1, 1, 20.26, 33.6, 1, 20.26, -6.54, 1, 1, 33.6, -6.54, 24.68, 1],
+  D: [1, 1, 1, 1, -6.54, 1, 1, 1, -7.49, 1, 1, 1, 1, 1, -6.54, 20.26, -14.03, 1, 1, 1],
+  E: [1, 44.94, 20.26, 33.6, 1, 1, -6.54, 20.26, 1, 1, 1, 1, 20.26, 20.26, 1, 20.26, 1, 1, -14.03, 1],
+  F: [1, 1, 13.34, 1, 1, 1, 1, 1, -14.03, 1, 1, 1, 20.26, 1, 1, 1, 1, 1, 1, 33.601],
+  G: [-7.49, 1, 1, -6.54, 1, 13.34, 1, -7.49, -7.49, 1, 1, -7.49, 1, 1, 1, 1, -7.49, 1, 13.34, -7.49],
+  H: [1, 1, 1, 1, -9.37, -9.37, 1, 44.94, 24.68, 1, 1, 24.68, -1.88, 1, 1, 1, -6.54, 1, -1.88, 44.94],
+  I: [1, 1, 1, 44.94, 1, 1, 13.34, 1, -7.49, 20.26, 1, 1, -1.88, 1, 1, 1, 1, -7.49, 1, 1],
+  K: [1, 1, 1, 1, 1, -7.49, 1, -7.49, 1, -7.49, 33.6, 1, -6.54, 24.64, 33.6, 1, 1, -7.49, 1, 1],
+  L: [1, 1, 1, 1, 1, 1, 1, 1, -7.49, 1, 1, 1, 20.26, 33.6, 20.26, 1, 1, 1, 24.68, 1],
+  M: [13.34, 1, 1, 1, 1, 1, 58.28, 1, 1, 1, -1.88, 1, 44.94, -6.54, -6.54, 44.94, -1.88, 1, 1, 24.68],
+  N: [1, -1.88, 1, 1, -14.03, -14.03, 1, 44.94, 24.68, 1, 1, 1, -1.88, -6.54, 1, 1, -7.49, 1, -9.37, 1],
+  P: [20.26, -6.54, -6.54, 18.38, 20.26, 1, 1, 1, 1, 1, -6.54, 1, 20.26, 20.26, -6.54, 20.26, 1, 20.26, -1.88, 1],
+  Q: [1, -6.54, 20.26, 20.26, -6.54, 1, 1, 1, 1, 1, 1, 1, 20.26, 20.26, 1, 44.94, 1, -6.54, 1, -6.54],
+  R: [1, 1, 1, 1, 1, -7.49, 20.26, 1, 1, 1, 1, 13.34, 20.26, 20.26, 58.28, 44.94, 1, 1, 58.28, -6.54],
+  S: [1, 33.6, 1, 20.26, 1, 1, 1, 1, 1, 1, 1, 1, 44.94, 20.26, 20.26, 20.26, 1, 1, 1, 1],
+  T: [1, 1, 1, 20.26, 13.34, -7.49, 1, 1, 1, 1, 1, -14.03, 1, -6.54, 1, 1, 1, 1, -14.03, 1],
+  V: [1, 1, -14.03, 1, 1, -7.49, 1, 1, -1.88, 1, 1, 1, 20.26, 1, 1, 1, -7.49, 1, 1, -6.54],
+  W: [-14.03, 1, 1, 1, 1, -9.37, 24.68, 1, 1, 13.34, 24.68, 13.34, 1, 1, 1, 1, -14.03, -7.49, 1, 1],
+  Y: [24.68, 1, 24.68, -6.54, 1, -7.49, 13.34, 1, 1, 1, 44.94, 1, 13.34, 1, -15.91, 1, -7.49, 1, -9.37, 13.34],
+};
+
+/**
+ * Instability index (Guruprasad et al. 1990): 10/L times the sum of the weights of
+ * every neighbouring pair. Over 40 suggests the protein is unstable in a test tube.
+ * An estimate from sequence alone. Pairs with a letter outside the twenty are skipped.
+ */
+export function instabilityIndex(seq) {
+  const s = cleanProtein(seq);
+  if (s.length < 2) return 0;
+  let sum = 0;
+  for (let i = 0; i < s.length - 1; i++) {
+    const row = DIWV[s[i]];
+    const j = DIWV_ORDER.indexOf(s[i + 1]);
+    if (row && j >= 0) sum += row[j];
+  }
+  return (10 / s.length) * sum;
+}
+
+/** Bjellqvist pK values, with the end groups set by the first and last residue. */
+const BJ_POS = { K: 10.0, R: 12.0, H: 5.98 };
+const BJ_NEG = { D: 4.05, E: 4.45, C: 9.0, Y: 10.0 };
+const BJ_NTERM = { A: 7.59, M: 7.0, S: 6.93, P: 8.36, T: 6.82, V: 7.44, E: 7.7 };
+const BJ_CTERM = { D: 4.55, E: 4.75 };
+
+/** Net charge at a pH with the Bjellqvist pK set (the ExPASy ProtParam method). */
+export function chargeBjellqvist(seq, ph) {
+  const s = cleanProtein(seq);
+  if (!s.length) return 0;
+  const n = {};
+  for (const c of s) n[c] = (n[c] || 0) + 1;
+  let q = 1 / (1 + 10 ** (ph - (BJ_NTERM[s[0]] ?? 7.5)));
+  q -= 1 / (1 + 10 ** ((BJ_CTERM[s.at(-1)] ?? 3.55) - ph));
+  for (const [c, pk] of Object.entries(BJ_POS)) q += (n[c] || 0) / (1 + 10 ** (ph - pk));
+  for (const [c, pk] of Object.entries(BJ_NEG)) q -= (n[c] || 0) / (1 + 10 ** (pk - ph));
+  return q;
+}
+
+/** The isoelectric point with the Bjellqvist pK set, by bisection. */
+export function pIBjellqvist(seq) {
+  const s = cleanProtein(seq);
+  if (!s.length) return 7;
+  let lo = 0;
+  let hi = 14;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (chargeBjellqvist(s, mid) > 0) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 // --- protease digest ------------------------------------------------------------------

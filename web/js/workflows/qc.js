@@ -18,7 +18,7 @@ const FASTA_RE = /\.(fasta|fa|fna|fas)(\.gz)?$/i;
 // GTDB R214 representative genomes (sourmash's gtdb-rs214-reps.k31 LCA database,
 // converted by tools/qc/make-gtdb-db.py). A mirror is a folder with the file and
 // a manifest.json ({ files: [{ path, size }] }), as for Bakta's database.
-const GTDB = {
+export const GTDB = {
   name: "gtdb-rs214-reps-k31",
   file: "gtdb-rs214-reps.k31.fgdb",
   bytes: 190889712,

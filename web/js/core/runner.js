@@ -427,7 +427,8 @@ function execute(step) {
     try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err)); }
     step.setState(ok ? "done" : "failed");
     // a tool's own page keeps its form on top: bring the results into view if it is showing
-    if (ok && !root.classList.contains("fixed-inputs") && root.isConnected) {
+    // (not when the finished run has just moved to a result tab of its own: that opens at its top)
+    if (ok && !root.classList.contains("fixed-inputs") && root.isConnected && !step.resultId) {
       $("#results", root)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }
     resolve({ ok, outputs });
@@ -551,6 +552,8 @@ function addBrowseButton(wf, downloads, outputs, inputs) {
 // --- reference databases ----------------------------------------------------------------
 /** Status and install controls for a workflow's database (wf.data). */
 const dataPanels = new Set(); // every panel's refresh, so an install shows everywhere
+/** Show every database panel as it now is (after an install made elsewhere). */
+export function refreshDataPanels() { for (const s of dataPanels) s(); }
 export function setupData(wf, root, onReady) {
   const panel = $("#data-panel", root);
   const state = $("#data-state", panel);

@@ -10,7 +10,8 @@ import { keepMax, setKeepMax } from "./core/store.js";
 import { BRAND } from "./core/brand.js";
 const PROJECT_FILE = new RegExp(`\\.(bioscry|${BRAND.ext})$`, "i");
 import * as project from "./core/project.js";
-import * as toolruns from "./core/toolruns.js";
+import * as results from "./core/results.js";
+import * as store from "./core/store.js";
 import { $, h, fill, icon, MARK, clock, plural, bp, toast, download, pref, dragHandle, keyLabel, isMac } from "./ui/dom.js";
 import { menu, closeMenu, dialog, confirm, ask, palette } from "./ui/overlay.js";
 import { workspace } from "./ui/workspace.js";
@@ -35,8 +36,10 @@ import { isOligo } from "./lib/oligos.js";
 import * as library from "./core/library.js";
 import { seqFileKind } from "./lib/seqio.js";
 import { pipelineView } from "./views/pipeline.js";
+import { pipelinesView } from "./views/pipelines.js";
 import { genomeView, genomeKnown, genomeTitle, genomeOpener, keyOfStep, setPending as setGenomePlace } from "./views/genome.js";
 import { exportDialog, importDialog } from "./views/project-file.js";
+import { resultsView, resultView, madeFromText } from "./views/results.js";
 import * as undo from "./core/undo.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
@@ -52,14 +55,14 @@ const TOOL_GROUPS = [
   if (rest.length) TOOL_GROUPS.push(["Other", rest]);
 }
 const toolById = (id) => TOOLS.find((w) => w.id === id);
-const PAGES = { pipeline: ["Pipeline", "flow"], compare: ["Compare", "compare"], variants: ["Compare variants", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
+const PAGES = { pipeline: ["Pipeline", "flow"], pipelines: ["Pipelines", "tool"], compare: ["Compare", "compare"], variants: ["Compare variants", "compare"], browser: ["Genome browser", "browser"], report: ["Project report", "report"],
   data: ["Databases & storage", "data"], about: ["Licences & references", "info"], start: ["Start", "start"],
   library: ["Library", "library"], cloning: ["Cloning", "clone"], align: ["Alignment", "align"], find: ["Find", "search"], oligos: ["Primers", "dna"],
-  protein: ["Protein", "protein"] };
+  protein: ["Protein", "protein"], results: ["Results", "folder"] };
 const VIEWS = { samples: samplesView, sample: sampleView, compare: compareView, variants: variantsCompareView, tool: toolView, browser: browserView, genome: genomeView,
-  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView, start: startView,
+  data: dataView, about: aboutView, report: reportView, pipeline: pipelineView, pipelines: pipelinesView, start: startView,
   library: libraryView, seq: seqEditView, cloning: cloningView, align: alignmentView, traces: tracesView, find: findView, oligos: oligosView,
-  protein: proteinView };
+  protein: proteinView, results: resultsView, result: resultView };
 const projectNow = project.projects.current();
 undo.forProject(projectNow.id);
 
@@ -89,11 +92,15 @@ const ws = workspace({ onFocus: (p) => front[p] && go(front[p].hash), onResized:
 const sideOf = (t) => t.pane || 0;
 /** The tab last in front on a side. */
 const latestIn = (p) => tabs.filter((t) => sideOf(t) === p).reduce((a, b) => (!a || (b.seen || 0) > (a.seen || 0) ? b : a), null);
+// A tab's element is a box: the trail to where it is in the project (crumbs), then the view.
 function mount(tab) {
-  tab.el = h("div.view.view-" + tab.route.name, { role: "tabpanel" });
+  const main = h("div.view.view-" + tab.route.name, { role: "tabpanel" });
+  tab.crumbs = h("nav.crumbs", { "aria-label": "Where this is in the project" });
+  tab.el = h("div.view-box", tab.crumbs, main);
   for (const ev of ["input", "change", "drop"]) tab.el.addEventListener(ev, () => keepTab(tab), true);
   ws.bodies[ws.shown() ? sideOf(tab) : 0].append(tab.el);
-  tab.view = VIEWS[tab.route.name](tab.el, tab.route) || {};
+  tab.view = VIEWS[tab.route.name](main, tab.route) || {};
+  renderCrumbs(tab);
 }
 /** Put each view on its tab's side and show the ones in front. */
 function placeViews() {
@@ -186,13 +193,14 @@ function parseRoute(hash = location.hash) {
   if (p[0] === "traces" && library.traceSets.some((t) => t.id === p[1])) return { name: "traces", id: p[1] };
   if (p[0] === "genome" && genomeKnown(p[1])) return { name: "genome", id: p[1] };
   if (p[0] === "protein") return { name: "protein", id: proteinKnown(p[1]) ? p[1] || "" : "" };
+  if (p[0] === "result" && results.get(p[1])) return { name: "result", id: p[1] };
   if (PAGES[p[0]]) return { name: p[0] };
   return { name: "samples" };
 }
 const tabIdOf = (r) => (r.name === "sample" ? "s:" + r.id : r.name === "tool" ? "tool:" + r.id
   : r.name === "report" && r.id ? "report:" + r.id : r.name === "seq" ? "seq:" + r.id
   : r.name === "align" && r.id ? "align:" + r.id : r.name === "traces" ? "trc:" + r.id : r.name === "genome" ? "g:" + r.id
-    : r.name === "protein" ? "prot:" + (r.id || "") : r.name);
+    : r.name === "protein" ? "prot:" + (r.id || "") : r.name === "result" ? "res:" + r.id : r.name);
 
 function go(hash) {
   if (location.hash !== hash) location.hash = hash;
@@ -215,6 +223,7 @@ function show(force = false) {
       const [gone] = tabs.splice(old, 1, tab);
       gone.view?.closed?.();
       gone.el?.remove();
+      sweepResultSteps();
     } else tabs.push(tab);
   }
   // already in sight, as it is (on the other side): only the focus moves there
@@ -254,6 +263,7 @@ function closeTab(tab) {
   if (closedTabs.length > 20) closedTabs.shift();
   tab.view?.closed?.();
   tab.el?.remove();
+  sweepResultSteps();
   // a side left without tabs goes; back to the tab that was in front before this one
   if (ws.st.two && !tabs.some((t) => sideOf(t) === sideOf(tab))) unsplit();
   if (tab === active) go(latestIn(ws.st.two ? sideOf(tab) : 0).hash);
@@ -283,11 +293,16 @@ function saveTabs() {
     // side by side: the other side's tabs, the tab in front on each side, and the splitter
     two, down, size, side: two ? open.filter((t) => sideOf(t) === 1).map((t) => t.hash) : [], front: front.map((t) => t?.hash || null) });
 }
+const sampleOf = (id) => project.samples.find((s) => s.id === id) || null;
+/** A result's name as shown (with its date when another has the same name). */
+const resultName = (rec) => results.displayName(rec, results.list);
 function tabTitle(t) {
   if (t.name === "samples") return "Samples";
-  if (t.name === "sample") return project.samples.find((s) => s.id === t.route.id)?.name || "Sample";
+  if (t.name === "sample") return sampleOf(t.route.id)?.name || "Sample";
   if (t.name === "tool") return toolById(t.route.id).name;
-  if (t.name === "report" && t.route.id) return `${project.samples.find((s) => s.id === t.route.id)?.name || "Sample"}: report`;
+  if (t.name === "report" && t.route.id) return `${sampleOf(t.route.id)?.name || "Sample"} · Report`;
+  if (t.name === "result") { const rec = results.get(t.route.id); return rec ? resultName(rec) : "Result"; }
+  if (t.name === "browser") return "Genome browser · your files";
   if (t.name === "seq") return library.sequences.find((x) => x.id === t.route.id)?.name || "Sequence";
   if (t.name === "align" && t.route.id) return library.alignments.find((a) => a.id === t.route.id)?.name || "Alignment";
   if (t.name === "traces") return library.traceSets.find((x) => x.id === t.route.id)?.name || "Sanger traces";
@@ -295,8 +310,22 @@ function tabTitle(t) {
   if (t.name === "protein") return proteinTitle(t.route.id);
   return PAGES[t.name][0];
 }
+/** The long form of a tab's title, for its tooltip. */
+function tabTip(t) {
+  if (t.name === "result") {
+    const rec = results.get(t.route.id);
+    return rec ? `${rec.name}\n${rec.toolName || rec.tool} · made from ${madeFromText(rec) || "files"} · ${results.shortDate(rec.when)}` : "Result";
+  }
+  if (t.name === "sample") { const s = sampleOf(t.route.id); return s ? `${s.name} · ${STATE_LABEL[sampleState(s)]}` : tabTitle(t); }
+  if (t.name === "tool") return `${toolById(t.route.id).name}: set up and run. Each finished run is kept under Results.`;
+  if (t.name === "browser") return "The genome browser, with files you opened yourself (a sample's genome opens in a tab of its own)";
+  return tabTitle(t);
+}
+const RESULT_ICON = { compare: "tree", phylo: "tree", wga: "compare", variants: "compare", pangenome: "compare", annotate: "dna", plasmids: "plasmid", amr: "report", quality: "report" };
+const resultIcon = (rec) => icon(RESULT_ICON[rec?.tool] || "tool");
 function tabIcon(t) {
   if (t.name === "sample") { const s = project.samples.find((x) => x.id === t.route.id); return s ? sampleDot(s) : null; }
+  if (t.name === "result") return resultIcon(results.get(t.route.id));
   if (t.name === "tool") return toolSteps[t.route.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : icon("tool");
   if (t.name === "seq") return icon(library.sequences.find((x) => x.id === t.route.id)?.circular ? "plasmid" : "dna");
   if (t.name === "traces") return icon("trace");
@@ -304,24 +333,245 @@ function tabIcon(t) {
   return icon(t.name === "samples" ? "samples" : PAGES[t.name][1]);
 }
 
+// --- where a page is: the trail above it ("<project> › Samples › ecoli › Annotation") -------------
+const WORKBENCH = ["compare", "browser", "variants", "find", "oligos", "cloning", "protein", "align"];
+function crumbsOf(t) {
+  const r = t.route;
+  const top = [projectNow.name, "#/start"];
+  const sampleTrail = (id, last) => { const s = sampleOf(id); return [top, ["Samples", "#/"], [s?.name || "Sample", `#/s/${id}`], last && [last]]; };
+  if (r.name === "start") return null;
+  if (r.name === "samples") return [top, ["Samples"]];
+  if (r.name === "sample") {
+    const s = sampleOf(r.id);
+    return sampleTrail(r.id, s && r.key && r.key !== "overview" ? project.stepDefs(s).find((d) => d.key === r.key)?.label || r.key : null);
+  }
+  if (r.name === "report" && r.id) return sampleTrail(r.id, "Report");
+  if (r.name === "result") return [top, ["Results", "#/results"], [results.get(r.id)?.name || "Result"]];
+  if (r.name === "results") return [top, ["Results"]];
+  if (r.name === "genome") {
+    const [kind, id, ...rest] = String(r.id).split(":");
+    if (kind === "s") return sampleTrail(id, rest.length ? genomeTitle(r.id).split(" · ").pop() : "Genome");
+    if (kind === "r") return [top, ["Results", "#/results"], [results.get(id)?.name || "Result", `#/result/${id}`], [rest.length ? rest.join(":") : "Genome"]];
+    return [top, ["Tools"], [toolById(id)?.name || id, `#/tool/${id}`], ["Genome"]];
+  }
+  if (r.name === "tool") return [top, ["Tools"], [toolById(r.id).name]];
+  if (r.name === "seq" || r.name === "traces" || (r.name === "align" && r.id)) return [top, ["Sequences", "#/library"], [tabTitle(t)]];
+  if (r.name === "library") return [top, ["Sequences"], ["Library"]];
+  if (WORKBENCH.includes(r.name)) return [top, ["Workbenches"], [PAGES[r.name][0]]];
+  if (r.name === "data" || r.name === "about") return [top, ["Resources"], [PAGES[r.name][0]]];
+  return [top, [PAGES[r.name]?.[0] || tabTitle(t)]];
+}
+function renderCrumbs(t) {
+  if (!t.crumbs) return;
+  const list = (crumbsOf(t) || []).filter(Boolean);
+  t.crumbs.hidden = !list.length;
+  const out = [];
+  list.forEach(([label, hash], i) => {
+    if (i) out.push(h("span.crumb-sep", { "aria-hidden": "true" }, "›"));
+    out.push(hash && i < list.length - 1 ? h("a.crumb", { href: hash }, label) : h("span.crumb" + (i === list.length - 1 ? ".here" : ""), label));
+  });
+  fill(t.crumbs, out);
+}
+
 // --- tool steps (one per tool, shared by its tab and "open with") ------------------------
 const toolSteps = {};
+const watching = new Map(); // a tool page's step -> what its runs are kept as: the tool id, or "compare"
 function toolStep(id) {
-  if (!toolSteps[id]) { toolSteps[id] = createStep(toolById(id)); toolruns.watch(id, toolSteps[id]); }
+  if (!toolSteps[id]) { toolSteps[id] = createStep(toolById(id)); watching.set(toolSteps[id], id); }
   return toolSteps[id];
 }
 let compareStep = null;
 function getCompareStep() {
-  if (!compareStep) { compareStep = createStep(WORKFLOWS.find((w) => w.id === "phylo"), { fromSample: false }); toolruns.watch("compare", compareStep); }
+  if (!compareStep) { compareStep = createStep(WORKFLOWS.find((w) => w.id === "phylo"), { fromSample: false }); watching.set(compareStep, "compare"); }
   return compareStep;
 }
-/** The comparison tools' finished runs, for reports and exports: { variants, tree } (steps, or null). */
-function reportTools() {
-  const ok = (st) => (st && st.state === "done" && st.ok !== false && st.outputs ? st : null);
-  return { variants: ok(toolSteps.variants), tree: ok(compareStep) || ok(toolSteps.phylo) };
+const kindName = (id) => (id === "compare" ? "Core-genome tree" : WORKFLOWS.find((w) => w.id === id)?.name || id);
+const wfOfResult = (rec) => WORKFLOWS.find((w) => w.id === (rec.tool === "compare" ? "phylo" : rec.tool));
+const resultHash = (rec) => `#/result/${results.uidOf(rec)}`;
+
+// --- saved results (core/results.js) -----------------------------------------------------------
+// A run that finishes on a tool's page (or the tree on the Compare page) is kept as a result,
+// and the tab it ran in becomes that result's tab: the step itself moves there, so nothing is
+// worked out or read again, and the tool gets a fresh form. A run that fails stays where it is.
+onStepChange((step) => {
+  const id = step && watching.get(step);
+  if (!id) return;
+  if (step.state === "running") step.ranHere = true;
+  if (step.state === "failed") step.ranHere = false;
+  if (step.state !== "done" || !step.ranHere || !step.ok || !step.outputs) return;
+  step.ranHere = false;
+  keepRun(id, step);
+});
+const resultSteps = new Map(); // uid -> { step, ready }: the results open now (made when a tab shows one)
+const saving = new Set(); // uids whose files are being stored
+function keepRun(id, step) {
+  const inputs = step.inputs || [];
+  const { rec, done } = results.add({ tool: id, toolName: kindName(id), inputs, origins: inputs.map((f) => project.originOf(f)),
+    outputs: step.outputs, ok: step.ok, seconds: step.seconds, snap: step.snap ?? null, values: step.values(),
+    sampleName: (sid) => sampleOf(sid)?.name || null });
+  const uid = results.uidOf(rec);
+  // the step is the result's now; the tool's page gets a fresh one
+  watching.delete(step);
+  if (id === "compare") compareStep = null; else delete toolSteps[id];
+  step.resultId = uid;
+  step.toolKey = null;
+  resultSteps.set(uid, { step, ready: Promise.resolve("") });
+  saving.add(uid);
+  done.then(() => { saving.delete(uid); sweepResultSteps(); refreshReportTools(); refreshStorage(); },
+    (err) => { saving.delete(uid); console.warn("result not kept:", err); toast(`${rec.name} could not be kept in this browser: ${err.message || err}`); });
+  const hash = resultHash(rec);
+  const from = tabs.find((t) => t.id === (id === "compare" ? "compare" : "tool:" + id));
+  if (from && (id !== "compare" || pref.get("compare.tab", "genes") === "tree")) replaceTab(from, hash);
+  else if (from) {
+    // (the Compare page is showing its gene table: the tree opens beside it)
+    tabs.splice(tabs.indexOf(from) + 1, 0, newTab(hash, sideOf(from)));
+    from.view?.update?.();
+    saveTabs(); renderChrome();
+    toast(`The tree is done: ${rec.name}`, { label: "Open", run: () => go(hash) });
+  } else toast(`Kept under Results: ${rec.name}`, { label: "Open", run: () => go(hash) });
 }
+function newTab(hash, pane = 0) {
+  const route = parseRoute(hash);
+  return { id: tabIdOf(route), name: route.name, route, hash, el: null, view: null, preview: false, seen: 0, pane };
+}
+/** Put another page in a tab's place (its position, its side, in front if it was). */
+function replaceTab(t, hash) {
+  const n = newTab(hash, sideOf(t));
+  n.seen = t.seen;
+  tabs.splice(tabs.indexOf(t), 1, n);
+  for (const p of [0, 1]) if (front[p] === t) front[p] = n;
+  const wasActive = active === t;
+  if (wasActive) { shownHash = null; go(hash); }
+  t.view?.closed?.();
+  t.el?.remove();
+  if (!wasActive) { placeViews(); saveTabs(); renderChrome(); }
+}
+/** The step that shows a result: made (and its stored files read) the first time it is asked for. */
+function resultStep(uid) {
+  if (resultSteps.has(uid)) return resultSteps.get(uid);
+  const rec = results.get(uid);
+  const wf = rec && wfOfResult(rec);
+  if (!wf) return { step: null, ready: Promise.resolve(rec ? "The tool that made this result is not in this version." : "This result is no longer in the project.") };
+  const step = createStep(wf, { fromSample: false });
+  step.resultId = uid;
+  const ready = (async () => {
+    if (!rec.outputs?.length) {
+      return rec.tooBig?.length ? `Its files (${rec.tooBig.map((f) => f.name).join(", ")}) were too large to keep in this browser. Run it again to see them.`
+        : "Nothing of this result was kept.";
+    }
+    const outputs = await results.outputsOf(rec);
+    if (!Object.keys(outputs).length) return "Its files are no longer in this browser's storage.";
+    const { files } = await inputsOf(rec);
+    await step.setFiles(files);
+    step.root.dataset.source = rec.inputs?.[0]?.name || "";
+    await step.revive({ outputs, ok: rec.ok, seconds: rec.seconds, snap: rec.snap, values: rec.values });
+    return "";
+  })();
+  const entry = { step, ready };
+  resultSteps.set(uid, entry);
+  return entry;
+}
+/** Let go of the steps of results no tab shows (a result's genome document counts). */
+function sweepResultSteps() {
+  for (const uid of [...resultSteps.keys()]) {
+    if (saving.has(uid)) continue;
+    const used = tabs.some((t) => (t.name === "result" && t.route.id === uid) || (t.name === "genome" && String(t.route.id).split(":").slice(0, 2).join(":") === "r:" + uid));
+    if (!used) resultSteps.delete(uid);
+  }
+}
+/** A result's input files, read again from where they are: its samples, another result, or its own copy. */
+async function inputsOf(rec) {
+  const files = [], missing = [];
+  const asFile = (b, name) => (b instanceof File && b.name === name ? b : new File([b], name, { lastModified: 0 }));
+  for (const i of rec.inputs || []) {
+    let f = null;
+    if (i.sampleId) { const s = sampleOf(i.sampleId); f = s ? project.fileFor(s, i) : null; }
+    if (!f && i.resultId) {
+      const src = results.get(i.resultId);
+      const b = src ? await store.getBlob(results.outKey(src, i.outName)) : null;
+      if (b) f = results.tagOrigin([asFile(b, i.name)], { resultId: i.resultId, outName: i.outName })[0];
+    }
+    if (!f && i.kept) { const b = await store.getBlob(results.inKey(rec, i.name)); if (b) f = asFile(b, i.name); }
+    if (f) files.push(f); else missing.push(i.name);
+  }
+  return { files, missing };
+}
+/** The tool's page again, with this result's files and settings, ready to run. */
+async function runAgain(rec) {
+  const id = rec.tool === "compare" ? null : rec.tool;
+  const step = id ? (toolById(id) ? toolStep(id) : null) : getCompareStep();
+  if (!step) return toast("The tool that made this result is not in this version.");
+  if (step.state === "running" || step.state === "queued") return toast(`${step.wf.name} is running. Wait for it to finish.`);
+  const { files, missing } = await inputsOf(rec);
+  if (id) go(`#/tool/${id}`);
+  else { pref.set("compare.tab", "tree"); go("#/compare"); active?.view?.showTree?.(); }
+  keepTab(active);
+  await step.setFiles(files);
+  const els = [];
+  for (const [k, v] of Object.entries(rec.values || {})) {
+    const el = step.root.querySelector("#" + CSS.escape(k));
+    if (!el || el.type === "file") continue;
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v;
+    els.push(el);
+  }
+  for (const el of els) el.dispatchEvent(new Event("change", { bubbles: true }));
+  if (missing.length) toast(`Not kept in this browser, so add ${missing.length === 1 ? "it" : "them"} again: ${missing.join(", ")}`);
+}
+async function renameResult(rec) {
+  const name = await ask({ title: "Rename result", label: "Name", value: rec.name, action: "Rename" });
+  if (name) results.rename(rec, name);
+}
+function deleteResults(list) {
+  const e = results.remove(list);
+  if (e) toast(list.length === 1 ? `Deleted ${list[0].name}` : `Deleted ${list.length} results`, { label: "Undo", run: () => undo.revert(e) });
+}
+/** Open a result on the other side of the split (splitting the window if need be). */
+function openBeside(rec) {
+  const was = active;
+  go(resultHash(rec));
+  keepTab(active);
+  const t = active;
+  if (ws.isNarrow() || t === was) return;
+  if (!ws.st.two) { ws.st.down = false; moveTab(t, 1); } else if (sideOf(t) === sideOf(was)) moveTab(t, 1 - sideOf(was));
+}
+/** What can be done with results: the sidebar's, the table's and the result page's menu. */
+function resultItems(list) {
+  const one = list.length === 1 ? list[0] : null;
+  return [
+    { label: "Open", key: "enter", disabled: !one, run: () => go(resultHash(one)) },
+    { label: "Open to the side", disabled: !one || ws.isNarrow(), run: () => openBeside(one) },
+    "-",
+    { label: "Rename…", key: "F2", disabled: !one, run: () => renameResult(one) },
+    { label: "Run again", disabled: !one, run: () => runAgain(one) },
+    "-",
+    { label: list.length > 1 ? `Delete ${list.length} results` : "Delete", key: "delete", run: () => deleteResults(list) },
+  ];
+}
+const resultMenu = (rec, at) => menu(at, resultItems([rec]));
+
+/**
+ * The comparison tools' last good results, for reports and exports: { variants, tree }, each
+ * shaped like a finished step ({ state, ok, outputs, inputs, values(), seconds, startedAt }), or null.
+ * Kept ready (their files are read when the latest result changes), as the report asks often.
+ */
+let reportCache = { variants: null, tree: null };
+let reportFor = "";
+async function refreshReportTools() {
+  const v = results.latest(results.list, "variants");
+  const t = results.latest(results.list, ["compare", "phylo"]);
+  const sig = `${v?.id || ""}|${t?.id || ""}`;
+  if (sig === reportFor) return;
+  reportFor = sig;
+  const like = async (rec) => (rec ? { wf: wfOfResult(rec), state: "done", ok: true, outputs: await results.outputsOf(rec),
+    inputs: (rec.inputs || []).map((i) => ({ name: i.name, size: i.size })), values: () => rec.values || {},
+    seconds: rec.seconds || 0, startedAt: rec.when || 0 } : null);
+  const next = { variants: await like(v), tree: await like(t) };
+  if (sig === reportFor) { reportCache = next; schedule(); }
+}
+const reportTools = () => reportCache;
 
 function routeOf(step) {
+  if (step.resultId) return `#/result/${step.resultId}`;
   if (step.owner) return `#/s/${step.owner.sample.id}/${step.owner.key}`;
   if (step === compareStep) return "#/compare";
   return `#/tool/${step.wf.id}`;
@@ -329,6 +579,7 @@ function routeOf(step) {
 function jobLabel(step) {
   const o = step.owner;
   if (o) return [project.stepDefs(o.sample).find((d) => d.key === o.key)?.label || step.wf.name, o.sample.name];
+  if (step.resultId) { const rec = results.get(step.resultId); return [rec?.toolName || step.wf.name, rec ? rec.name : "Results"]; }
   return [step === compareStep ? "Core-genome tree" : step.wf.name, step === compareStep ? "Compare" : "Tools"];
 }
 
@@ -345,14 +596,15 @@ function schedule() {
     for (const t of tabs.filter((x) => (x.name === "seq" && !library.sequences.some((r) => r.id === x.route.id))
       || (x.name === "align" && x.route.id && !library.alignments.some((r) => r.id === x.route.id))
       || (x.name === "traces" && !library.traceSets.some((r) => r.id === x.route.id)))) closeTab(t);
-    // a genome document goes with its sample
-    for (const t of tabs.filter((x) => x.name === "genome" && !genomeKnown(x.route.id))) closeTab(t);
+    // a genome document goes with its sample (or result); a deleted result takes its tab
+    for (const t of tabs.filter((x) => (x.name === "genome" && !genomeKnown(x.route.id)) || (x.name === "result" && !results.get(x.route.id)))) closeTab(t);
     renderChrome();
     for (const t of new Set([active, ...(ws.shown() ? front : [])])) t?.view?.update?.();
   }, 80);
 }
 project.subscribe(schedule);
 library.subscribe(schedule);
+results.subscribe(() => { schedule(); refreshReportTools(); });
 undo.subscribe(schedule);
 onStepChange(schedule);
 
@@ -365,75 +617,144 @@ function toggle(set, key, name) {
   renderChrome();
 }
 
+// --- the section rail: the few places a project has, always in view ---------------------------
+const RAIL = [
+  ["samples", "Samples", "sample", "#/", ["samples", "sample", "pipeline", "pipelines"], "Every sample in this project"],
+  ["results", "Results", "folder", "#/results", ["results", "result"], "Every saved result, with what it was made from"],
+  ["compare", "Compare", "tree", "#/compare", ["compare", "variants"], "Samples side by side, and a core-genome tree"],
+  ["sequences", "Sequences", "dna", "#/library", ["library", "seq", "traces", "align", "cloning", "oligos", "protein", "find"], "The sequence library, cloning, primers and alignments"],
+  ["tools", "Tools", "tool", "#/start", ["start", "tool", "browser", "genome"], "Tasks by what they are for, and every tool"],
+  ["report", "Report", "report", "#/report", ["report"], "The project report"],
+];
+/** The rail's section a route belongs to. */
+const railSection = (r) => (["data", "about"].includes(r.name) ? "data" : RAIL.find((x) => x[4].includes(r.name))?.[0] || "samples");
+function renderRail() {
+  const r = active?.route || { name: "samples" };
+  const busy = Object.values(toolSteps).some((st) => st.state === "running");
+  const btn = (label, ic, attrs, extra) => h("a.rail-btn", { title: attrs.title, ...attrs }, icon(ic), h("span", label), extra);
+  fill($("#siderail"),
+    RAIL.map(([id, label, ic, hash, names, title]) => btn(label, ic, { href: hash, title, "aria-current": names.includes(r.name) ? "page" : null },
+      id === "samples" && project.samples.some((s) => s.pipeline) ? h("span.dot", { "data-st": "running" }) : id === "tools" && busy ? h("span.dot", { "data-st": "running" }) : null)),
+    h("span.rail-space"),
+    btn("Data", "data", { href: "#/data", title: "Databases and storage", "aria-current": r.name === "data" || r.name === "about" ? "page" : null }),
+    h("button.rail-btn", { type: "button", title: `${navShown() ? "Hide" : "Show"} the navigator: every sample, result and tool as a list (${keyLabel("mod+B")})`,
+      "aria-pressed": String(navShown()), onclick: () => setNav(!navShown()) }, icon("side"), h("span", "List")));
+}
+
 function renderNav() {
   const r = active?.route || { name: "samples" };
   const twisty = (open, onclick) => h("button.twisty", { type: "button", "aria-expanded": String(open), "aria-label": open ? "Collapse" : "Expand",
     onclick: (e) => { e.preventDefault(); e.stopPropagation(); onclick(); } }, icon("chev"));
+  // (Tools starts closed: they are also in the Tools menu, on the Start page and in the command search)
+  const isOpen = (key) => (key === "tools" ? pref.get("nav.tools", false) : !collapsed.has(key));
+  const flip = (key) => { if (key === "tools") { pref.set("nav.tools", !isOpen("tools")); renderChrome(); } else toggle(collapsed, key, "nav.closed"); };
   const section = (key, label, extra, kids) => {
-    const open = !collapsed.has(key);
+    const open = isOpen(key);
     return h("div.tree-section",
-      h("div.tree-head", { onclick: () => toggle(collapsed, key, "nav.closed") }, twisty(open, () => toggle(collapsed, key, "nav.closed")),
-        h("span.tree-title", label), extra),
+      h("div.tree-head", { onclick: () => flip(key) }, twisty(open, () => flip(key)), h("span.tree-title", label), extra),
       open ? h("div.tree-kids", kids) : null);
   };
   const leaf = (hash, label, { ic, current, sub, cls = "", title, oncontextmenu, lead } = {}) => h("a.tree-item" + cls,
     { href: hash, title: title || null, "aria-current": current ? "page" : null, oncontextmenu },
     lead, ic, h("span.tree-label", label), sub);
+  const page = (name, hash = "#/" + name, extra = {}) => leaf(hash, extra.label || PAGES[name][0], { ic: icon(PAGES[name][1]), current: r.name === name && !r.id, ...extra });
+  const resultLeaf = (rec, cls = "") => leaf(resultHash(rec), resultName(rec), { cls, ic: resultIcon(rec),
+    title: `${rec.toolName || rec.tool} · made from ${madeFromText(rec) || "files"} · ${results.shortDate(rec.when)}`,
+    current: r.name === "result" && r.id === results.uidOf(rec),
+    oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, resultItems([rec])); } });
 
-  const samples = project.samples.map((s) => {
+  // a sample opens to its steps, then the results it is part of
+  const sampleNode = (s) => {
     const open = expanded.has(s.id);
-    const row = leaf(`#/s/${s.id}`, s.name, { cls: ".tree-sample", title: `${s.name} · ${STATE_LABEL[sampleState(s)]}`,
+    const row = leaf(`#/s/${s.id}`, s.name, { cls: ".tree-sample", title: `${s.name} · ${STATE_LABEL[sampleState(s)]} · pipeline: ${project.pipelineOf(s).name}`,
       current: r.name === "sample" && r.id === s.id && (!open || r.key === "overview"),
       lead: twisty(open, () => toggle(expanded, s.id, "nav.open")), ic: sampleDot(s),
       oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, sampleMenu([s])); } });
     if (!open) return row;
+    const used = results.usedIn(results.list, s.id);
     return [row, h("div.tree-steps", project.stepDefs(s).map((d) => {
       const st = project.statusOf(s, d.key);
       return leaf(`#/s/${s.id}/${d.key}`, d.label, { cls: ".tree-step", ic: h("span.dot", { "data-st": st }),
         current: r.name === "sample" && r.id === s.id && r.key === d.key });
-    }))];
-  });
+    }), used.length ? [h("div.tree-group.tree-used", "Used in"), used.slice(0, 8).map((rec) => resultLeaf(rec, ".tree-step")),
+      used.length > 8 ? h("a.tree-empty.tree-more", { href: `#/s/${s.id}` }, `${used.length - 8} more on its overview`) : null] : null)];
+  };
+  // samples with a group set sit under their group's heading; the others last
+  const groups = project.groups();
+  const folder = (name, list, key) => {
+    const open = !collapsed.has(key);
+    return [h("div.tree-item.tree-folder", { tabIndex: 0, role: "button", "aria-expanded": String(open), title: name ? `Group: ${name}` : "Samples with no group set",
+      onclick: () => toggle(collapsed, key, "nav.closed"),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(collapsed, key, "nav.closed"); } } },
+    twisty(open, () => toggle(collapsed, key, "nav.closed")), icon("folder"), h("span.tree-label", name || "No group"), h("span.count", String(list.length))),
+    open ? h("div.tree-in", list.map(sampleNode)) : null];
+  };
+  const samples = !project.samples.length ? h("p.tree-empty", "Drop FASTQ or FASTA files on the window.")
+    : !groups.length ? project.samples.map(sampleNode)
+      : [...groups.map((g) => folder(g, project.samples.filter((s) => s.meta?.group === g), "grp:" + g)),
+        (() => { const rest = project.samples.filter((s) => !s.meta?.group); return rest.length ? folder("", rest, "grp:") : null; })()];
 
-  fill($("#tree"),
-    section("samples", "Samples", [h("span.count", String(project.samples.length || "")),
-      h("button.icon-btn.mini", { type: "button", title: "Add files", "aria-label": "Add files",
-        onclick: (e) => { e.stopPropagation(); chooseFiles(); } }, icon("plus"))],
-    [leaf("#/start", "Start", { ic: icon("start"), current: r.name === "start", title: "What do you want to do? Tasks, and recent work" }),
+  const saved = results.newestFirst(results.list);
+  const busy = Object.values(toolSteps).map((st) => st.state);
+  const toolDot = busy.includes("running") ? "running" : busy.includes("queued") ? "queued" : null;
+  // the list is the section's own: what the rail has lit, with everything in it one click away
+  const sec = railSection(r);
+  const head = (label, extra) => h("div.tree-head.tree-top", h("span.tree-title", label), extra);
+  const group = (label) => h("div.tree-group", label);
+  const toolList = TOOL_GROUPS.map(([g, ids]) => {
+    const list = ids.map(toolById).filter(Boolean);
+    if (!list.length) return null;
+    return [group(g), list.map((w) => leaf(`#/tool/${w.id}`, w.name, { cls: ".tree-tool", title: w.sub,
+      current: r.name === "tool" && r.id === w.id,
+      sub: toolSteps[w.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : null }))];
+  });
+  const parts = {
+    samples: () => [
+      head("Samples", [h("span.count", String(project.samples.length || "")),
+        h("button.icon-btn.mini", { type: "button", title: "Add files", "aria-label": "Add files", onclick: () => chooseFiles() }, icon("plus"))]),
       leaf("#/", "All samples", { ic: icon("samples"), current: r.name === "samples" }),
-      samples.length ? samples : h("p.tree-empty", "Drop FASTQ or FASTA files on the window.")]),
-    section("analyses", "Analyses", null, [
-      leaf("#/pipeline", "Pipeline", { ic: icon("flow"), current: r.name === "pipeline" }),
-      leaf("#/compare", "Compare samples", { ic: icon("tree"), current: r.name === "compare" }),
-      leaf("#/variants", "Compare variants", { ic: icon("compare"), current: r.name === "variants" }),
-      leaf("#/browser", "Genome browser", { ic: icon("browser"), current: r.name === "browser" }),
-      leaf("#/report", "Project report", { ic: icon("report"), current: r.name === "report" && !r.id })]),
-    section("sequences", "Sequences", [h("span.count", String(library.sequences.length || "")),
-      h("button.icon-btn.mini", { type: "button", title: "Import sequences", "aria-label": "Import sequences",
-        onclick: (e) => { e.stopPropagation(); importSequences(); } }, icon("plus"))],
-    [leaf("#/library", "Library", { ic: icon("library"), current: r.name === "library" }),
-      leaf("#/find", "Find", { ic: icon("search"), current: r.name === "find" }),
-      // the lab's oligos have a book of their own; a hundred of them in the tree help nobody
+      samples,
+      group("Pipeline"),
+      page("pipeline", "#/pipeline", { label: "Pipeline board" }),
+      page("pipelines", "#/pipelines", { title: "The steps, assembler and settings a sample runs: the built-in pipelines and your own" })],
+    results: () => [
+      head("Results", h("span.count", String(saved.length || ""))),
+      page("results", "#/results", { label: "All results", title: "Every saved result, with what it was made from" }),
+      saved.length ? saved.slice(0, 60).map((rec) => resultLeaf(rec))
+        : h("p.tree-empty", "Each finished tool run is kept here, with the samples it was made from.")],
+    compare: () => [
+      head("Compare"),
+      page("compare", "#/compare", { label: "Compare samples", ic: icon("tree"), title: "Resistance genes side by side, and a core-genome tree" }),
+      page("variants"),
+      (() => { const made = saved.filter((rec) => ["compare", "phylo"].includes(rec.tool)); return made.length ? [group("Trees made"), made.slice(0, 30).map((rec) => resultLeaf(rec))] : null; })()],
+    sequences: () => [
+      head("Sequences", [h("span.count", String(library.sequences.length || "")),
+        h("button.icon-btn.mini", { type: "button", title: "Import sequences", "aria-label": "Import sequences", onclick: () => importSequences() }, icon("plus"))]),
+      page("library"),
+      // the lab's oligos have a book of their own; a hundred of them in the list help nobody
       ...(() => {
         const main = library.sequences.filter((x) => !isOligo(x));
         return [...main.slice(0, 40).map((x) => leaf(`#/seq/${x.id}`, x.name, { cls: ".tree-step", title: `${x.name} · ${bp(x.length)}`,
           ic: icon(x.circular ? "plasmid" : x.type === "protein" ? "protein" : "dna"), current: r.name === "seq" && r.id === x.id })),
         main.length > 40 ? h("p.tree-empty", `and ${main.length - 40} more in the library`) : null];
       })(),
-      leaf("#/oligos", "Primers", { ic: icon("dna"), current: r.name === "oligos" }),
-      leaf("#/cloning", "Cloning", { ic: icon("clone"), current: r.name === "cloning" }),
-      leaf("#/protein", "Protein", { ic: icon("protein"), current: r.name === "protein", title: "Mass, pI, hydropathy, peptides, motifs and a structure file" }),
-      leaf("#/align", "Alignment", { ic: icon("align"), current: r.name === "align" && !r.id }),
-      ...library.traceSets.map((x) => leaf(`#/traces/${x.id}`, x.name, { cls: ".tree-step", ic: icon("trace"), current: r.name === "traces" && r.id === x.id }))]),
-    section("tools", "Tools", null, TOOL_GROUPS.map(([g, ids]) => {
-      const list = ids.map(toolById).filter(Boolean);
-      if (!list.length) return null;
-      return [h("div.tree-group", g), list.map((w) => leaf(`#/tool/${w.id}`, w.name, { cls: ".tree-tool", title: w.sub,
-        current: r.name === "tool" && r.id === w.id,
-        sub: toolSteps[w.id]?.state === "running" ? h("span.dot", { "data-st": "running" }) : null }))];
-    })),
-    section("resources", "Resources", null, [
-      leaf("#/data", "Databases & storage", { ic: icon("data"), current: r.name === "data" }),
-      leaf("#/about", "Licences & references", { ic: icon("info"), current: r.name === "about" })]));
+      ...library.traceSets.map((x) => leaf(`#/traces/${x.id}`, x.name, { cls: ".tree-step", ic: icon("trace"), current: r.name === "traces" && r.id === x.id })),
+      group("Workbenches"),
+      page("find"), page("oligos"), page("cloning"),
+      page("protein", "#/protein", { title: "Mass, pI, hydropathy, peptides, motifs and a structure file" }),
+      page("align")],
+    tools: () => [
+      head("Tools"),
+      page("start", "#/start", { label: "What do you want to do?", title: "Tasks by what they are for, and recent work" }),
+      page("browser", "#/browser", { title: "Open your own files: BAM, VCF, GFF, FASTA" }),
+      toolList],
+    report: () => [
+      head("Report"),
+      page("report", "#/report"),
+      project.samples.length ? [group("One sample"), project.samples.map((s) => leaf(`#/report/${s.id}`, s.name, { ic: icon("report"), current: r.name === "report" && r.id === s.id }))] : null],
+    data: () => [head("Data"), page("data"), page("about")],
+  };
+  fill($("#tree"), h("div.tree-section", parts[sec]().flat(Infinity).filter(Boolean)));
 }
 
 // --- tab strip ---------------------------------------------------------------------------
@@ -448,7 +769,7 @@ function renderTabs() {
 }
 function renderStrip(strip, list, inFront) {
   fill(strip, list.map((t) => h("div.tab" + (t.preview ? ".preview" : ""), { role: "tab", "aria-selected": String(t === inFront), "data-tab": t.id,
-    title: tabTitle(t) + (t.preview ? " (double-click to keep it open)" : ""),
+    title: tabTip(t) + (t.preview ? " (double-click to keep it open)" : ""),
     onclick: () => { if (!tabDragged) go(t.hash); },
     ondblclick: () => keepTab(t),
     onpointerdown: (e) => dragTab(e, t),
@@ -661,8 +982,10 @@ onStepChange((step) => {
 });
 
 function renderChrome() {
+  renderRail();
   renderNav();
   renderTabs();
+  for (const t of tabs) if (t.el && !t.el.hidden) renderCrumbs(t);
   renderActivity();
   renderStatus();
   fill($("#project-name"), projectNow.name);
@@ -808,21 +1131,8 @@ function preferences() {
   buttons: [{ label: "Done", primary: true }] });
 }
 
-function pipelineSettings() {
-  const boxes = project.PIPELINE_STEPS.map((p) => h("label.check-row",
-    h("input", { type: "checkbox", checked: !project.settings.off.includes(p.id), value: p.id }),
-    h("div", h("span.label", p.label), h("p.hint", p.note))));
-  dialog({ title: "Pipeline settings", body: [
-    h("p.dialog-lede", `What "Run pipeline" does for every sample in ${projectNow.name}. A step that is turned off can still be run by hand from its page; steps that need a missing file or database are skipped either way.`),
-    h("div.check-rows", boxes)],
-  buttons: [{ label: "Cancel" }, { label: "Save", primary: true, run: () => {
-    const was = project.settings.off.slice();
-    const now = boxes.map((b) => b.querySelector("input")).filter((i) => !i.checked).map((i) => i.value);
-    const put = (off) => { project.settings.off = off.slice(); project.saveSettings(); };
-    put(now);
-    if (was.join() !== now.join()) undo.push({ label: "change pipeline settings", undo: () => put(was), redo: () => put(now) });
-  } }] });
-}
+/** What "Run pipeline" does: the pipelines, and which is this project's default (views/pipelines.js). */
+function pipelineSettings() { go("#/pipelines"); }
 
 function busyNote() {
   if (!currentStep() && !queued().length) return false;
@@ -848,7 +1158,7 @@ async function saveProjectFile(p = projectNow) {
 }
 /** Read a .bioscry file into a new project, then offer to open it. */
 async function importProjectFile(file) {
-  await importDialog(file, { open: openProject, current: projectNow, busy: busyNote,
+  await importDialog(file, { open: openProject, current: projectNow, busy: busyNote, stored: refreshStorage,
     reload: () => { location.hash = "#/"; location.reload(); } });
 }
 function chooseProjectFile() {
@@ -877,7 +1187,7 @@ function manageProjects() {
         if (p.id === projectNow.id && busyNote()) return;
         if (!(await confirm({ title: `Delete ${p.name}?`, text: "Its samples and results are removed from this browser. This cannot be undone.", action: "Delete", danger: true }))) return;
         await project.projects.remove(p.id);
-        if (p.id === projectNow.id) { location.hash = "#/"; location.reload(); } else render();
+        if (p.id === projectNow.id) { location.hash = "#/"; location.reload(); } else { render(); refreshStorage(); }
       } }, "Delete"))));
   }
   render();
@@ -940,8 +1250,9 @@ function openReport(list) {
 }
 function setNav(open) {
   if (narrow.matches) return setDrawer(open);
-  pref.set("nav.hidden", !open);
+  pref.set("nav.listHidden", !open);
   $("#app").classList.toggle("nav-hidden", !open);
+  renderRail();
 }
 
 const MENUS = {
@@ -993,10 +1304,12 @@ const MENUS = {
       { label: "Stop everything", disabled: !currentStep() && !queued().length, run: stopAllRuns },
       "-",
       { label: "Pipeline board", run: () => go("#/pipeline") },
-      { label: "Pipeline settings…", run: pipelineSettings },
+      { label: "Pipelines…", run: pipelineSettings },
     ];
   },
   Tools: () => [
+    { label: "Results", run: () => go("#/results") },
+    "-",
     { label: "Sequence library", run: () => go("#/library") },
     { label: "Protein", run: () => go("#/protein") },
     { label: "Cloning", run: () => go("#/cloning") },
@@ -1070,12 +1383,14 @@ function openPalette() {
       if (x.type === "protein") items.push({ group: "Sequences", label: `${x.name}: protein document`, hint: "mass, pI, hydropathy, peptides", run: () => go(`#/protein/${x.id}`) });
     }
     for (const x of library.traceSets) items.push({ group: "Sequences", label: x.name, hint: "Sanger traces", run: () => go(`#/traces/${x.id}`) });
+    for (const rec of results.newestFirst(results.list)) items.push({ group: "Results", label: resultName(rec), hint: `${rec.toolName || rec.tool} · ${results.shortDate(rec.when)}`, keywords: madeFromText(rec), run: () => go(resultHash(rec)) });
     items.push({ group: "Go to", label: "Sequence library", run: () => go("#/library") }, { group: "Go to", label: "Cloning", run: () => go("#/cloning") },
       { group: "Go to", label: "Alignment", run: () => go("#/align") },
       { group: "Go to", label: "Protein document", keywords: "protean mass pI hydropathy peptide digest motif helical wheel PDB structure antigenic", run: () => go("#/protein") });
-    items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
+    items.push({ group: "Go to", label: "All samples", run: () => go("#/") }, { group: "Go to", label: "Results", keywords: "saved runs history", run: () => go("#/results") }, { group: "Go to", label: "Compare samples", run: () => go("#/compare") },
       { group: "Go to", label: "Compare variants", keywords: "VCF SNP matrix distances", run: () => go("#/variants") },
-      { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Pipeline board", run: () => go("#/pipeline") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
+      { group: "Go to", label: "Genome browser", run: () => go("#/browser") }, { group: "Go to", label: "Pipeline board", run: () => go("#/pipeline") },
+      { group: "Go to", label: "Pipelines", hint: `Default: ${project.defaultPipeline().name}`, keywords: "pipeline steps settings assembler default import export", run: () => go("#/pipelines") }, { group: "Go to", label: "Project report", run: () => openReport(project.samples) });
     for (const w of TOOLS) items.push({ group: "Tools", label: w.name, hint: w.sub, run: () => go(`#/tool/${w.id}`) });
     items.push(...goalItems()); // (the Start page's tasks, each with its set-up)
     return items;
@@ -1138,7 +1453,7 @@ $("#cmd").addEventListener("click", openPalette);
 $("#cmd kbd").textContent = keyLabel("mod+K");
 $("#project-btn").addEventListener("click", (e) => menu(e.currentTarget, [
   ...project.projects.list().map((p) => ({ label: p.name, checked: p.id === projectNow.id, run: () => openProject(p.id) })),
-  "-", { label: "New project…", run: newProject }, { label: "Projects…", run: manageProjects }, { label: "Pipeline settings…", run: pipelineSettings }]));
+  "-", { label: "New project…", run: newProject }, { label: "Projects…", run: manageProjects }, { label: "Pipelines…", run: pipelineSettings }]));
 $("#prefs-btn").append(icon("gear"));
 $("#prefs-btn").addEventListener("click", preferences);
 $("#help-btn").append(icon("help"));
@@ -1161,12 +1476,14 @@ $("#act-log-save").addEventListener("click", () => {
   dragHandle($("#act-split"), () => $("#activity").offsetHeight, (h0, _dx, dy) => root.style.setProperty("--act-h", Math.max(110, Math.min(innerHeight - 220, h0 - dy)) + "px"),
     () => pref.set("activity.h", $("#activity").offsetHeight));
   $("#nav-split").addEventListener("dblclick", () => { root.style.setProperty("--nav-w", "248px"); pref.set("nav.w", 248); });
-  if (pref.get("nav.hidden", false)) $("#app").classList.add("nav-hidden");
+  if (pref.get("nav.listHidden", false)) $("#app").classList.add("nav-hidden");
   setActivity(actOpen, false);
 }
 
 // --- what the views use ------------------------------------------------------------------------
 Object.assign(app, { go, openReport, reportTools, chooseFiles, addFiles, loadExample, toolStep, getCompareStep, pipelineSettings, openPalette,
+  resultStep, releaseResult: sweepResultSteps, resultItems, resultMenu, runAgain, renameResult, deleteResults,
+  showCompare: (ids, tab) => { app.compareScope = ids; pref.set("compare.tab", tab); go("#/compare"); if (tab === "tree") active?.view?.showTree?.(); else active?.view?.showGenes?.(); },
   importSequences, openSample: (s, key) => go(`#/s/${s.id}${key && key !== "overview" ? "/" + key : ""}`), isDark });
 app.pages = Object.keys(PAGES); // (the Start page offers only the pages this copy has)
 app.refreshStorage = () => refreshStorage(); // (a view that stores more files asks the status bar to catch up)
@@ -1194,9 +1511,9 @@ hooks.fromSample = (btn, wf, add) => {
   if (annotated.length > 1 && wf.id === "pangenome") {
     items.unshift({ label: `Every annotated genome (${annotated.length})`, run: () => add(annotated.flatMap((x) => x.files)) }, "-");
   }
-  // (and what the other tools' own pages last made)
+  // (and the files of saved results this tool takes: read when picked)
   if (fromTools.length && items.length) items.push("-");
-  for (const x of fromTools) items.push({ label: `${x.tool} result: ${x.label}`, title: x.file.name, run: () => add([x.file]) });
+  for (const x of fromTools) items.push({ label: `${x.result}: ${x.label}`, title: x.name, run: async () => add([await x.file()]) });
   menu(btn, items);
 };
 
@@ -1222,15 +1539,27 @@ function resultFiles(wf, outputs, inputs = [], source = "") {
   }
   return out;
 }
-/** The other tool pages' last results this tool takes: [{ tool, label, file }]. */
+/**
+ * The files of saved results (other tools', newest first) this tool takes: [{ result, label, name, file() }].
+ * Only the records are read here; file() reads the one picked, tagged with the result it came from.
+ */
 function toolResultsFor(wf) {
   const kinds = project.takes(wf.id);
   const out = [];
-  for (const [id, step] of Object.entries(toolSteps)) {
-    if (id === wf.id || step.state !== "done" || !step.ok || !step.outputs) continue;
-    for (const r of resultFiles(step.wf, step.outputs, step.inputs || [], step.root.dataset.source)) {
-      if (r.kinds.some((k) => kinds.includes(k))) out.push({ tool: step.wf.name, label: r.label, file: r.file });
+  for (const rec of results.newestFirst(results.list)) {
+    if (rec.tool === wf.id || rec.ok === false) continue;
+    const from = rec.inputs?.[0]?.name || "";
+    const stem = from ? project.stemOf(from) : "";
+    for (const name of rec.outputs || []) {
+      const hit = RESULT_KINDS.find(([re]) => re.test(name));
+      if (!hit || !hit[1].some((k) => kinds.includes(k))) continue;
+      const given = !stem || name.includes(stem) ? name : `${stem}.${name}`;
+      out.push({ result: resultName(rec), label: name, name: given, file: async () => {
+        const b = await store.getBlob(results.outKey(rec, name));
+        return results.tagOrigin([new File([b], given, { lastModified: 0 })], { resultId: rec.id, outName: name })[0];
+      } });
     }
+    if (out.length >= 12) break;
   }
   return out;
 }
@@ -1327,7 +1656,9 @@ const wanted = location.hash;
 const savedTabs = pref.get("tabs." + projectNow.id, null);
 show(true);
 refreshStorage();
-Promise.all([project.restore(), library.restore()]).then(() => {
+// (a result names its samples: they are read first)
+const resultsRead = () => results.load({ toolName: kindName, match: (i) => project.matchOrigin(i), sampleName: (id) => sampleOf(id)?.name || null });
+Promise.all([project.restore().then(resultsRead), library.restore()]).then(() => {
   // the tabs that were open last time (their views are made when first shown), on their sides
   const saved = savedTabs;
   const side = new Set(saved?.side || []);
@@ -1348,12 +1679,12 @@ Promise.all([project.restore(), library.restore()]).then(() => {
   if (target !== location.hash) location.hash = target;
   shownHash = null;
   show(true);
-  toolruns.restore((id) => (id === "compare" ? getCompareStep() : toolById(id) ? toolStep(id) : null)).then(() => { renderTabs(); });
+  refreshReportTools();
 });
 
 // Local development only.
 if (["localhost", "127.0.0.1"].includes(location.hostname)) {
-  globalThis.bioscry = { project, go, jobs, tabs };
+  globalThis.bioscry = { project, go, jobs, tabs, results, resultSteps };
   globalThis.bioscryDebug = {
     showResults: (outputs, id = "flye", inputs = []) => {
       go(`#/tool/${id}`);

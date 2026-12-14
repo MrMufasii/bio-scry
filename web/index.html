@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bio-Scry</title>
   <meta name="description" content="Bio-Scry: bacterial genomics that runs entirely in your browser. Nothing is uploaded.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56' stroke='%2311161b' stroke-width='2.6'/%3E%3Cpath d='M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26' stroke='%23d9541f' stroke-width='2.6'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%2311161b'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56' stroke='%2317212c' stroke-width='2.6'/%3E%3Cpath d='M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26' stroke='%231f4fa8' stroke-width='2.6'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%2317212c'/%3E%3C/svg%3E">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/start.css">
   <link rel="stylesheet" href="css/wga.css">
+  <link rel="stylesheet" href="css/bench.css">
+  <link rel="stylesheet" href="css/isolate.css">
+  <link rel="stylesheet" href="css/comparison.css">
   <script src="config.js"></script>
   <script type="module" src="js/app.js"></script>
 </head>
@@ -35,6 +38,7 @@
         <button type="button" class="icon-btn" id="prefs-btn" title="Preferences" aria-label="Preferences"></button>
       </div>
     </header>
+    <nav class="siderail" id="siderail" aria-label="Sections"></nav>
     <aside class="nav" id="nav" aria-label="Navigator"><div class="tree" id="tree"></div></aside>
     <div class="split split-v" id="nav-split" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
     <section class="work">
@@ -108,15 +112,20 @@
         <input id="threads" type="number" min="1" max="64">
       </div>
 
+      <div class="field cap-field">
+        <label class="check"><input type="checkbox" id="cap-coverage" checked> <span><strong>Cap reads at 40x</strong> <small>recommended</small></span></label>
+        <p class="hint cap-note" id="cap-note"></p>
+      </div>
+
       <details class="field advanced">
         <summary>Advanced</summary>
         <label class="check"><input type="checkbox" id="meta"> Metagenome / uneven coverage (<code>--meta</code>)</label>
         <label class="check"><input type="checkbox" id="low-memory"> Low-memory mode <small>uses far less memory than Flye's 8 GB k-mer table; results can differ from standard Flye by a few bases</small></label>
         <label class="label" for="iterations">Polishing rounds</label>
         <input id="iterations" type="number" min="0" max="5" value="1">
-        <label class="label" for="asm-coverage">Coverage limit <small>(optional, <code>--asm-coverage</code>)</small></label>
+        <label class="label" for="asm-coverage">Your own coverage limit <small>(optional, <code>--asm-coverage</code>)</small></label>
         <input id="asm-coverage" type="number" min="1" step="1" placeholder="e.g. 40">
-        <p class="hint" id="asm-coverage-note">For very deep read sets: the first assembly uses only the longest reads up to this coverage, which is much faster and lighter. All reads are still used for the steps after it. Needs a genome size.</p>
+        <p class="hint" id="asm-coverage-note">For very deep read sets: the first assembly uses only the longest reads up to this coverage, which is much faster and lighter. All reads are still used for the steps after it. Needs a genome size. Untick "Cap reads at 40x" to use this.</p>
       </details>
 
       <div class="actions">
@@ -880,6 +889,7 @@
           <span class="gbt-resolved" id="gbt-resolved"></span>
           <span class="gbt-grow"></span>
           <button type="button" class="btn quiet" id="gbt-bookmark" title="Remember the region for this session">Bookmark</button>
+          <button type="button" class="btn quiet" id="gbt-fig" title="Save what is in view as a figure for a paper">Figure</button>
           <button type="button" class="btn quiet" id="gbt-svg" title="Save the browser picture as SVG">SVG</button>
           <button type="button" class="btn quiet" id="gbt-png" title="Save the browser picture as PNG">PNG</button>
         </div>

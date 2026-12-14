@@ -22,9 +22,10 @@ import { readSequenceFile } from "../lib/seqio.js";
 import { svgToString, svgToPng, inLightTheme } from "../lib/svgexport.js";
 import { proteinStats, cleanProtein, KD, AA_NAME } from "../lib/protein.js";
 import { SCALES, profile, eminiProfile, antigenicIndex, foldIndex, membraneSegments, signalPeptide,
-  digest, PROTEASES, MOTIFS, findPattern, prositeToRegex, helicalWheel, mz } from "../lib/protein-analysis.js";
+  digest, PROTEASES, MOTIFS, findPattern, prositeToRegex, helicalWheel, mz,
+  instabilityIndex, pIBjellqvist, chargeBjellqvist } from "../lib/protein-analysis.js";
 import { readStructure, looksLikeStructure, mainChain } from "../lib/structure.js";
-import { structureViewer, STYLES, COLOURINGS, viewerLegend } from "./protein-3d.js";
+import { structureViewer, STYLES, COLOURINGS, viewerLegend, PICK } from "./protein-3d.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs = {}, text) => {
@@ -118,9 +119,21 @@ export function proteinView(main, route) {
   const trackBar = h("div.pr-trackbar");
   const panelTabs = h("div.seg.pr-tabs", { role: "tablist" });
   const panel = h("div.pr-panel");
-  const head = h("div.doc-head", h("div", h("h1", { id: "pr-title" }, "Protein"), sub), actions);
+  const head = h("div.doc-head", h("div", h("h1.pr-title", "Protein"), sub), actions);
   const body = h("div.pr-body", h("section.pr-top", trackBar, tracksHost), h("section.pr-bottom", panelTabs, panel));
   fill(main, head, body);
+
+  // ctrl- or cmd-wheel zooms the tracks; Escape clears the selection; + and - zoom
+  tracksHost.addEventListener("wheel", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !seq.length) return;
+    e.preventDefault();
+    setScale(scale * (e.deltaY < 0 ? 1.25 : 0.8));
+  }, { passive: false });
+  tracksHost.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sel) { select(null); e.preventDefault(); }
+    else if (e.key === "+" || e.key === "=") { setScale(scale * 1.6); e.preventDefault(); }
+    else if (e.key === "-") { setScale(scale / 1.6); e.preventDefault(); }
+  });
 
   // dropping a file anywhere in the document opens it
   main.addEventListener("dragover", (e) => { e.preventDefault(); main.classList.add("pr-drop"); });
@@ -132,34 +145,12 @@ export function proteinView(main, route) {
     if (files.length) takeFiles(files);
   });
 
-  // --- loading -------------------------------------------------------------------------
-  const key = route?.id || "";
-  if (pending.has(key)) {
-    const p = pending.get(key);
-    name = p.name;
-    seq = p.seq;
-    origin = p.origin;
-    if (p.structure) setStructure(p.structure);
-    recompute();
-  } else if (key) {
-    const rec = library.sequences.find((s) => s.id === key);
-    if (rec) {
-      row = rec;
-      name = rec.name;
-      origin = rec.origin || "from the library";
-      library.fullSequence(rec).then((full) => {
-        seq = cleanProtein(full.type === "protein" ? full.seq : translate(full.seq, { table: 11 }));
-        if (full.type !== "protein") origin = "translated from " + rec.name;
-        recompute();
-        render();
-      });
-    }
-  }
-  recompute();
-  render();
-
   function recompute() {
     stats = seq ? proteinStats(seq) : null;
+    if (stats) {
+      stats.pIExpasy = pIBjellqvist(seq);
+      stats.instability = instabilityIndex(seq);
+    }
     peptides = seq ? digest(seq, { enzyme: protease, missed, minLength: minPeptide }) : [];
     motifHits = [];
     for (const m of MOTIFS) {
@@ -176,7 +167,7 @@ export function proteinView(main, route) {
   }
 
   // --- selection, shared by everything ---------------------------------------------------
-  function select(from, to, { fromTable = "" } = {}) {
+  function select(from, to, { fromTable = "", live = false } = {}) {
     if (from == null) sel = null;
     else {
       const a = Math.max(1, Math.min(seq.length, Math.round(from)));
@@ -184,9 +175,19 @@ export function proteinView(main, route) {
       sel = { from: Math.min(a, b), to: Math.max(a, b) };
       wheelFrom = sel.from;
     }
-    drawTracks();
-    renderPanel(fromTable);
+    drawSelection();
+    if (live) return;                    // mid-drag: the panel follows when the button is let go
     if (viewer && structure) viewer.setSelection(selectedResidueKeys());
+    if (tab === "structure") return;
+    // a range picked on the tracks shows its first peptide or motif in the table
+    const table = tab === "peptides" ? pepTable : tab === "motifs" ? motifTable : null;
+    if (table && !fromTable && panel.contains(table.el)) {
+      const list = tab === "peptides" ? peptides : motifHits;
+      const hit = sel && list.find((r) => r.start <= sel.to && r.end >= sel.from && !r.missed);
+      if (hit) table.reveal(hit);
+      return;
+    }
+    renderPanel(fromTable);
   }
   function selectedResidueKeys() {
     if (!sel || !structure) return [];
@@ -197,6 +198,7 @@ export function proteinView(main, route) {
   }
 
   // --- the tracks ------------------------------------------------------------------------
+  let fitted = false;
   function trackWidth() {
     return Math.max(320, Math.round(seq.length * scale) + 2);
   }
@@ -228,6 +230,11 @@ export function proteinView(main, route) {
       fill(trackBar);
       return;
     }
+    if (!fitted && tracksHost.clientWidth > 0) {
+      fitted = true;
+      const fit = (tracksHost.clientWidth - 4) / seq.length;
+      if (seq.length * scale < tracksHost.clientWidth - 4) scale = Math.min(16, fit);
+    }
     const W = trackWidth();
     const L = 0;
     const rows = TRACKS.filter((t) => shown.has(t.id));
@@ -235,8 +242,9 @@ export function proteinView(main, route) {
     const rulerH = 18;
     const lettersH = letters ? 16 : 0;
     const featureH = 20;
-    let y = rulerH + lettersH + featureH + 6;
-    const placed = rows.map((t) => { const at = y; y += t.h + 14; return { ...t, y: at }; });
+    const nameH = 16;                    // room for a track's name above it
+    let y = rulerH + lettersH + nameH + featureH + 4 + nameH;
+    const placed = rows.map((t) => { const at = y; y += t.h + nameH + 4; return { ...t, y: at }; });
     const H = y + 6;
     svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, class: "pr-svg", role: "img",
       "aria-label": "Analysis tracks along the protein" });
@@ -255,7 +263,11 @@ export function proteinView(main, route) {
       }
     }
     // signal peptide and membrane helices
-    const fy = rulerH + lettersH + 2;
+    const fy = rulerH + lettersH + nameH;
+    svg.append(svgEl("text", { x: 2, y: fy - 4, class: "pr-track-name" },
+      "Rule-based estimates: signal peptide (von Heijne 1985), membrane helices (Kyte & Doolittle 1982)"));
+    svg.append(svgEl("rect", { x: L, y: fy, width: W - L, height: featureH - 6, class: "pr-track-bg" }));
+    if (!signal?.found && !membrane.length) svg.append(svgEl("text", { x: L + 4, y: fy + 10, class: "pr-axis" }, "none found"));
     if (signal?.found) {
       svg.append(box(L, fy, 1, signal.cleavage, featureH - 6, "pr-signal", `Signal peptide by the von Heijne rule, cut after residue ${signal.cleavage}. A rule-based estimate.`));
     }
@@ -264,18 +276,39 @@ export function proteinView(main, route) {
     }
 
     for (const t of placed) {
-      svg.append(svgEl("text", { x: 2, y: t.y - 3, class: "pr-track-name" }, trackLabel(t.id)));
+      const name = svgEl("text", { x: 2, y: t.y - 4, class: "pr-track-name" }, trackLabel(t.id));
+      if (t.id === "struct") {
+        for (const [word, cls] of [["helix", "s1"], ["sheet", "s2"], ["turn", "s3"]]) {
+          name.append(svgEl("tspan", { class: "pr-key-" + cls, dx: 8 }, "\u25A0 " + word));
+        }
+      }
+      svg.append(name);
       svg.append(svgEl("rect", { x: L, y: t.y, width: W - L, height: t.h, class: "pr-track-bg" }));
       drawTrack(t, L, W);
     }
     // the selection, over everything
-    if (sel) {
-      svg.append(svgEl("rect", { x: L + (sel.from - 1) * scale, y: 0, width: Math.max(1.5, (sel.to - sel.from + 1) * scale),
-        height: H, class: "pr-sel" }));
-    }
+    selRect = svgEl("rect", { y: 0, height: H, class: "pr-sel" });
+    svg.append(selRect);
     fill(tracksHost, svg);
     fill(trackBar, trackControls());
+    drawSelection();
     bindTrackPointer(L);
+  }
+  /** Move the selection band and its note, without drawing the tracks again. */
+  let selRect = null;
+  let selNote = null;
+  function drawSelection() {
+    if (selRect) {
+      selRect.style.display = sel ? "" : "none";
+      if (sel) {
+        selRect.setAttribute("x", (sel.from - 1) * scale);
+        selRect.setAttribute("width", Math.max(1.5, (sel.to - sel.from + 1) * scale));
+      }
+    }
+    if (selNote) {
+      selNote.textContent = sel ? `Selected ${sel.from}-${sel.to} (${plural(sel.to - sel.from + 1, "residue")})` : "Drag across a track to select a range.";
+      selNote.classList.toggle("muted", !sel);
+    }
   }
   const box = (L, y, from, to, hh, cls, title) => {
     const g = svgEl("g");
@@ -286,9 +319,9 @@ export function proteinView(main, route) {
   };
   const trackLabel = (id) => ({
     hydro: SCALES[hydroScale].label + `, window ${hydroWindow}`,
-    struct: "Chou-Fasman propensity: helix, sheet, turn (propensity, not a fold)",
+    struct: "Chou-Fasman secondary-structure propensity (a propensity, not a fold):",
     disorder: `FoldIndex disorder, window ${disorderWindow} (below the line looks disordered)`,
-    antigen: "Antigenic index, Jameson-Wolf style",
+    antigen: "Antigenic index in the Jameson-Wolf style (a rough estimate: the GOR term is left out)",
     kolaskar: "Kolaskar-Tongaonkar antigenicity",
     emini: "Emini surface accessibility",
     motifs: "Motif hits",
@@ -365,10 +398,10 @@ export function proteinView(main, route) {
       if (e.button) return;
       svg.setPointerCapture(e.pointerId);
       from = at(e);
-      select(from, from);
+      select(from, from, { live: true });
     });
-    svg.addEventListener("pointermove", (e) => { if (from != null) select(from, at(e)); });
-    svg.addEventListener("pointerup", () => { from = null; });
+    svg.addEventListener("pointermove", (e) => { if (from != null) select(from, at(e), { live: true }); });
+    svg.addEventListener("pointerup", () => { if (from != null && sel) select(sel.from, sel.to); from = null; });
     svg.addEventListener("pointercancel", () => { from = null; });
     svg.addEventListener("dblclick", () => select(null));
   }
@@ -387,8 +420,7 @@ export function proteinView(main, route) {
       h("span.pr-space"),
       h("button.btn.mini", { type: "button", onclick: (e) => tracksMenu(e.currentTarget) }, "Tracks…"),
       zoomOut, zoomIn, fit,
-      sel ? h("span.pr-selnote", `Selected ${sel.from}-${sel.to} (${plural(sel.to - sel.from + 1, "residue")})`)
-        : h("span.pr-selnote.muted", "Drag across a track to select a range."),
+      (selNote = h("span.pr-selnote")),
     ];
   }
   function setScale(v) {
@@ -410,7 +442,7 @@ export function proteinView(main, route) {
       onclick: () => { tab = id; pref.set("protein.tab", id); renderTabs(); renderPanel(); } }, label)));
   }
   function renderPanel(fromTable = "") {
-    if (!seq.length && tab !== "structure") return fill(panel, emptyBox());
+    if (!seq.length && tab !== "structure") return fill(panel);
     if (tab === "summary") return renderSummary();
     if (tab === "peptides") return renderPeptides(fromTable);
     if (tab === "motifs") return renderMotifs(fromTable);
@@ -426,17 +458,18 @@ export function proteinView(main, route) {
         card("Length", `${s.length.toLocaleString()} residues`),
         card("Average mass", `${s.mass.toFixed(2)} Da`, (s.mass / 1000).toFixed(2) + " kDa"),
         card("Monoisotopic mass", `${s.monoisotopic.toFixed(3)} Da`),
-        card("Isoelectric point", s.pI.toFixed(2), "EMBOSS pK values"),
-        card("Charge at pH 7", s.chargeAt7.toFixed(2), `${s.positive} positive, ${s.negative} negative`),
+        card("Isoelectric point", s.pIExpasy.toFixed(2), `Bjellqvist pK values, as ProtParam; ${s.pI.toFixed(2)} with the EMBOSS set`),
+        card("Charge at pH 7", chargeBjellqvist(seq, 7).toFixed(2), `${s.positive} positive, ${s.negative} negative`),
         card("Extinction at 280 nm", s.extinction.reduced.toLocaleString() + " M⁻¹cm⁻¹",
-          s.extinction.hasAromatics ? `with cystines ${s.extinction.cystines.toLocaleString()}; A(1 g/l) ${s.absorbance.reduced.toFixed(3)}` : "no tryptophan or tyrosine: cannot be measured at 280 nm"),
-        card("GRAVY", s.gravy.toFixed(3), s.gravy > 0 ? "hydrophobic overall" : "hydrophilic overall"),
-        card("Aliphatic index", s.aliphatic.toFixed(2), "Ikai 1980")),
+          s.extinction.hasAromatics ? `all cysteines reduced; ${s.extinction.cystines.toLocaleString()} if paired as cystines. A(1 g/l) ${s.absorbance.reduced.toFixed(3)}, Pace et al. 1995` : "no tryptophan or tyrosine: cannot be measured at 280 nm"),
+        card("GRAVY", s.gravy.toFixed(3), s.gravy > 0 ? "hydrophobic overall (Kyte & Doolittle)" : "hydrophilic overall (Kyte & Doolittle)"),
+        card("Aliphatic index", s.aliphatic.toFixed(2), "Ikai 1980"),
+        card("Instability index", s.instability.toFixed(2), `${s.instability > 40 ? "over 40: may be unstable" : "under 40: likely stable"}. An estimate, Guruprasad et al. 1990`)),
       h("div.pr-two",
         h("section",
           h("h3", "Charge against pH"),
           chargeChart(),
-          h("p.muted", "The curve crosses zero at the isoelectric point. pK values are the EMBOSS set, which is what the rest of the app uses; ProtParam's Bjellqvist set gives a slightly lower pI for most proteins.")),
+          h("p.muted", "The curve crosses zero at the isoelectric point. pK values are the Bjellqvist set (Bjellqvist et al. 1993), as ExPASy ProtParam uses. A real protein's charge also depends on folding and modifications.")),
         h("section",
           h("h3", "What the rules say"),
           h("ul.pr-rules",
@@ -445,9 +478,7 @@ export function proteinView(main, route) {
             h("li", membrane.length ? `${plural(membrane.length, "possible membrane helix", "possible membrane helices")}: ${membrane.map((m) => `${m.start}-${m.end}`).join(", ")}.`
               : "No stretch passes the membrane-helix rule.",
             h("small", " Mean Kyte-Doolittle over 1.6 across a window of 19 (Kyte & Doolittle 1982). A rule of thumb: it also marks signal peptides and buried cores.")),
-            h("li", "Secondary structure here is Chou-Fasman propensity from residue tables, not a fold prediction."),
-            h("li", "The instability index is not computed: it needs the published dipeptide weight table, which is not included here."),
-            h("li", "Structure prediction is not offered. Folding a chain to useful accuracy needs a large model and far more memory than a browser has on an ordinary computer. Open a PDB or mmCIF file under Structure instead."))))
+            h("li", "Secondary structure here is Chou-Fasman propensity from residue tables (Chou & Fasman 1978), not a fold prediction. GOR is not included: its published tables are not reproduced here."))))
       ,
       h("section",
         h("h3", "Residues"),
@@ -478,7 +509,7 @@ export function proteinView(main, route) {
     for (const [ph, v] of vals) pts.push(`${px(ph).toFixed(1)},${py(v).toFixed(1)}`);
     g.append(svgEl("line", { x1: pad.l, x2: W - pad.r, y1: py(0), y2: py(0), class: "pr-zero" }));
     g.append(svgEl("polyline", { points: pts.join(" "), class: "pr-line s1", fill: "none" }));
-    const pi = stats.pI;
+    const pi = stats.pIExpasy;
     g.append(svgEl("line", { x1: px(pi), x2: px(pi), y1: pad.t, y2: H - pad.b, class: "pr-zero" }),
       svgEl("text", { x: px(pi) + 4, y: pad.t + 12, class: "pr-axis" }, `pI ${pi.toFixed(2)}`));
     for (const ph of [0, 2, 4, 6, 8, 10, 12, 14]) {
@@ -487,14 +518,7 @@ export function proteinView(main, route) {
     g.append(svgEl("text", { x: 4, y: py(0) - 3, class: "pr-axis" }, "0"));
     return g;
   }
-  function chargeAtPh(ph) {
-    const PK = { D: 3.65, E: 4.25, C: 8.37, Y: 10.46, H: 6.0, K: 10.53, R: 12.48 };
-    const c = stats.counts;
-    let q = 1 / (1 + 10 ** (ph - 8.6)) - 1 / (1 + 10 ** (3.6 - ph));
-    for (const a of "HKR") q += (c[a] || 0) / (1 + 10 ** (ph - PK[a]));
-    for (const a of "DECY") q -= (c[a] || 0) / (1 + 10 ** (PK[a] - ph));
-    return q;
-  }
+  const chargeAtPh = (ph) => chargeBjellqvist(seq, ph);
   function highlightResidue(letter) {
     const at = seq.indexOf(letter, sel ? sel.to : 0);
     const i = at >= 0 ? at : seq.indexOf(letter);
@@ -622,6 +646,7 @@ export function proteinView(main, route) {
           h("dt", "Hydrophobic moment"), h("dd", w.moment.toFixed(3)),
           h("dt", "Mean hydropathy"), h("dd", (text.length ? [...text].reduce((a, c) => a + (KD[c] ?? 0), 0) / text.length : 0).toFixed(2))),
         h("p.muted", "The moment is worked out on the Kyte-Doolittle scale (Eisenberg's method). A large moment with greasy residues on one side is the mark of an amphipathic helix."),
+        h("p.muted", "Orange: hydrophobic (Kyte-Doolittle over 1.5). Blue: hydrophilic (under -1.5). The line points to the hydrophobic face."),
         h("p.muted", "Select a range in the tracks to turn the wheel on it."))));
   }
 
@@ -638,6 +663,8 @@ export function proteinView(main, route) {
   let hiddenChains = new Set();
   let measureText = "";
   let measuring = false;
+  let viewerFor = null;
+  let infoEl = null;
 
   function setStructure(st) {
     structure = st;
@@ -663,17 +690,20 @@ export function proteinView(main, route) {
         h("h3", "Open a structure file"),
         h("p", "Drop a PDB or mmCIF file here, or choose one. The file is read in this browser and goes nowhere else."),
         h("div.toolbar", h("button.btn.primary", { type: "button", onclick: chooseFile }, "Choose a file…")),
-        h("p.muted", "Structure prediction is not offered. Folding a chain well enough to be worth looking at needs a large model and much more memory than a browser has on an ordinary computer, so this tab reads a file you already have.")));
+        h("p.muted", "Structure prediction is not offered: it needs far more memory than a browser has. Open a file you already have.")));
       return;
     }
     const styleSel = h("select", { "aria-label": "Style", onchange: (e) => { viewStyle = e.target.value; pref.set("protein.style", viewStyle); viewer?.setStyle(viewStyle); } },
       Object.entries(STYLES).map(([id, label]) => h("option", { value: id, selected: id === viewStyle }, label)));
-    const colourSel = h("select", { "aria-label": "Colour by", onchange: (e) => { viewColour = e.target.value; pref.set("protein.colour", viewColour); viewer?.setColouring(viewColour); drawLegend(); } },
+    const colourSel = h("select", { "aria-label": "Colour by", onchange: (e) => { viewColour = e.target.value; pref.set("protein.colour", viewColour); renderPanel(); } },
       Object.entries(COLOURINGS).map(([id, label]) => h("option", { value: id, selected: id === viewColour }, label)));
     fill(panel, h("div.pr-3d",
       h("div.pr-controls",
         h("label.field.inline", h("span.label", "Style"), styleSel),
         h("label.field.inline", h("span.label", "Colour by"), colourSel),
+        viewColour === "track" ? h("label.field.inline", h("span.label", "Track"), h("select", { "aria-label": "Track to colour by",
+          onchange: (e) => { colourTrack = e.target.value; pref.set("protein.colourTrack", colourTrack); renderPanel(); } },
+        Object.entries(COLOUR_TRACKS).map(([id, label]) => h("option", { value: id, selected: id === colourTrack }, label)))) : null,
         h("label.pr-check", h("input", { type: "checkbox", checked: showLigands, onchange: (e) => { showLigands = e.target.checked; pref.set("protein.ligands", showLigands); viewer?.setShow({ ligands: showLigands }); } }), h("span", "Ligands")),
         h("label.pr-check", h("input", { type: "checkbox", checked: showWaters, onchange: (e) => { showWaters = e.target.checked; pref.set("protein.waters", showWaters); viewer?.setShow({ waters: showWaters }); } }), h("span", "Waters")),
         h("button.btn.mini", { type: "button", onclick: (e) => chainMenu(e.currentTarget) }, "Chains…"),
@@ -682,42 +712,67 @@ export function proteinView(main, route) {
         h("button.btn.mini", { type: "button", onclick: savePngStructure }, "Save PNG"),
         h("button.btn.mini", { type: "button", onclick: chooseFile }, "Open another…")),
       viewHost, legend, info,
-      h("p.muted.pr-3d-note", `${structure.format} file ${structure.name || ""}: ${plural(structure.chains.length, "chain")}, ${structure.atoms.length.toLocaleString()} atoms, ${plural(structure.ligands.length, "ligand")}, ${structure.waters.length.toLocaleString()} waters. Structure prediction is not offered here; this is the file you opened.`)));
-    viewer = structureViewer(viewHost, {
-      KD,
-      onPick: (res) => {
-        if (!res) return;
-        const chain = structure.viewChain;
-        if (res.kind === "protein" && chain && res.chain === chain.id) select(res.index + 1 + (structure.offset || 0), res.index + 1 + (structure.offset || 0));
-        else toast(`${res.resName} ${res.resSeq} on chain ${res.chain}`);
-      },
-      onMeasure: (text) => { measureText = text || ""; info.textContent = measureText || "Pick two atoms to measure the distance between them."; },
-      trackColour: (res) => {
-        const by = trackColourMap();
-        return by.get(res.index + 1 + (structure.offset || 0)) || null;
-      },
-    });
-    viewer.setStructure(structure);
+      h("p.muted.pr-3d-note", `${structure.format} file ${structure.name || ""}: ${plural(structure.chains.length, "chain")}, ${structure.atoms.length.toLocaleString()} atoms, ${plural(structure.ligands.length, "ligand")}, ${structure.waters.length.toLocaleString()} waters.`)));
+    infoEl = info;
+    // the viewer lives on between renders of this panel, so the view keeps its turn and zoom
+    if (viewer && viewerFor === structure) viewHost.append(viewer.el);
+    else {
+      viewer?.destroy();
+      viewerFor = structure;
+      viewer = structureViewer(viewHost, {
+        KD,
+        onPick: (res) => {
+          if (!res) return;
+          const chain = structure.viewChain;
+          if (res.kind === "protein" && chain && res.chain === chain.id) select(res.index + 1 + (structure.offset || 0), res.index + 1 + (structure.offset || 0));
+          else toast(`${res.resName} ${res.resSeq} on chain ${res.chain}`);
+        },
+        onMeasure: (text) => { measureText = text || ""; if (infoEl) infoEl.textContent = measureText || "Pick two atoms to measure the distance between them."; },
+        trackColour: (res) => {
+          if (res.kind !== "protein" || res.chain !== structure.viewChain?.id) return null;
+          const by = trackColourMap();
+          return by.get(res.index + 1 + (structure.offset || 0)) || null;
+        },
+      });
+      viewer.setStructure(structure);
+      if (measuring) viewer.setMeasuring(true);
+    }
     viewer.setStyle(viewStyle);
     viewer.setColouring(viewColour);
     viewer.setShow({ waters: showWaters, ligands: showLigands, chains: structure.chains.filter((c) => !hiddenChains.has(c.id)).map((c) => c.id) });
+    viewer.redraw();
     viewer.setSelection(selectedResidueKeys());
     drawLegend();
     function drawLegend() {
-      fill(legend, viewerLegend(viewColour, structure).map(([label, colour]) => h("span.pr-key", h("i", { style: `background:${colour}` }), label)));
+      const keys = viewColour === "track" ? [[`${COLOUR_TRACKS[colourTrack]}: low`, "#3d7fd1"], ["high", "#d9541f"], ["chains not in the document", "#8b949e"]]
+        : viewerLegend(viewColour, structure);
+      fill(legend, [...keys, ["selected", PICK]].map(([label, colour]) => h("span.pr-key", h("i", { style: `background:${colour}` }), label)));
     }
   }
   /** Residue -> colour for "Analysis track" colouring, worked out once per setting. */
   let trackColours = null;
   let trackColoursFor = "";
+  let colourTrack = pref.get("protein.colourTrack", "hydro");
+  const COLOUR_TRACKS = { hydro: "Hydropathy", disorder: "Disorder", antigen: "Antigenic index", kolaskar: "Antigenicity (Kolaskar)", emini: "Surface (Emini)", flex: "Flexibility" };
+  function colourTrackValues() {
+    if (colourTrack === "disorder") return foldIndex(seq, disorderWindow);
+    if (colourTrack === "antigen") return antigenicIndex(seq, hydroWindow);
+    if (colourTrack === "kolaskar") return profile(seq, SCALES.kolaskar.table, 7);
+    if (colourTrack === "emini") return eminiProfile(seq, 6);
+    if (colourTrack === "flex") return profile(seq, SCALES.flex.table, SCALES.flex.window);
+    return profile(seq, SCALES[hydroScale].table, hydroWindow);
+  }
   function trackColourMap() {
-    const stamp = `${hydroScale}|${hydroWindow}|${seq.length}`;
+    const stamp = `${colourTrack}|${hydroScale}|${hydroWindow}|${disorderWindow}|${seq.length}`;
     if (trackColours && trackColoursFor === stamp) return trackColours;
-    const list = profile(seq, SCALES[hydroScale].table, hydroWindow);
+    const list = colourTrackValues();
     let lo = Infinity;
     let hi = -Infinity;
     for (const p of list) { if (p.value < lo) lo = p.value; if (p.value > hi) hi = p.value; }
-    trackColours = new Map(list.map((p) => [p.at, `hsl(${Math.round(210 - 190 * ((p.value - lo) / (hi - lo || 1)))} 60% 50%)`]));
+    // blue (low) to orange (high), as hex: the viewer shades colours by depth
+    const ramp = (f) => "#" + [[0x3d, 0xd9], [0x7f, 0x54], [0xd1, 0x1f]]
+      .map(([a, b]) => Math.round(a + (b - a) * f).toString(16).padStart(2, "0")).join("");
+    trackColours = new Map(list.map((p) => [p.at, ramp((p.value - lo) / (hi - lo || 1))]));
     trackColoursFor = stamp;
     return trackColours;
   }
@@ -780,7 +835,7 @@ export function proteinView(main, route) {
     if (blob) download(base + ".png", blob);
   }
   function tracksTsv() {
-    const lines = ["position\tresidue\t" + ["hydropathy", "helix", "sheet", "turn", "disorder", "antigenic", "kolaskar", "emini"].join("\t")];
+    const lines = ["position\tresidue\t" + [`${SCALES[hydroScale].label} (window ${hydroWindow})`, "helix", "sheet", "turn", "disorder", "antigenic", "kolaskar", "emini"].join("\t")];
     const map = (list) => new Map(list.map((p) => [p.at, p.value]));
     const hy = map(profile(seq, SCALES[hydroScale].table, hydroWindow));
     const he = map(profile(seq, SCALES.helix.table, SCALES.helix.window));
@@ -799,10 +854,11 @@ export function proteinView(main, route) {
   async function saveToLibrary() {
     const wanted = await ask({ title: "Save the protein", label: "Name", value: library.nextName(name), action: "Save" });
     if (!wanted) return;
+    // library features are 0-based and half-open; the ranges here are 1-based and inclusive
     const features = [];
-    if (signal?.found) features.push({ name: "signal peptide", type: "sig_peptide", start: 1, end: signal.cleavage, strand: 1, note: "von Heijne rule, a rule-based estimate" });
-    for (const m of membrane) features.push({ name: "possible membrane helix", type: "transmembrane", start: m.start, end: m.end, strand: 1, note: "Kyte-Doolittle window 19 over 1.6" });
-    for (const m of motifHits.slice(0, 500)) features.push({ name: m.label, type: "site", start: m.start, end: m.end, strand: 1, note: m.pattern });
+    if (signal?.found) features.push({ name: "signal peptide", type: "sig_peptide", start: 0, end: signal.cleavage, strand: 1, q: { note: "von Heijne rule, a rule-based estimate" } });
+    for (const m of membrane) features.push({ name: "possible membrane helix", type: "Region", start: m.start - 1, end: m.end, strand: 1, q: { note: "Kyte-Doolittle window 19 over 1.6" } });
+    for (const m of motifHits.slice(0, 500)) features.push({ name: m.label, type: "Site", start: m.start - 1, end: m.end, strand: 1, q: { note: m.pattern } });
     await library.addSequence({ name: wanted, type: "protein", seq, circular: false, features, description: origin },
       { origin: origin || "protein document" });
     toast(`${wanted} was added to the library.`);
@@ -811,6 +867,8 @@ export function proteinView(main, route) {
   function exportMenu(atEl) {
     menu(atEl, [
       { label: "Save the track values (.tsv)", disabled: !seq.length, run: () => download(`${safe(name)}-tracks.tsv`, tracksTsv()) },
+      { label: "Save the tracks as a figure…", disabled: !svg, run: () => import("../ui/figure.js").then(({ saveFigure }) =>
+        saveFigure({ key: "protein", name: `${safe(name)}-tracks`, title: name, render: () => svg })) },
       { label: "Save the tracks as SVG", disabled: !svg, run: () => saveSvg(svg, `${safe(name)}-tracks`) },
       { label: "Save the tracks as PNG", disabled: !svg, run: () => savePng(svg, `${safe(name)}-tracks`) },
       "-",
@@ -867,9 +925,10 @@ export function proteinView(main, route) {
 
   // --- putting it together ----------------------------------------------------------------
   function render() {
-    main.querySelector("#pr-title").textContent = name;
+    main.querySelector(".pr-title").textContent = name;
+    if (pending.has(key)) pending.get(key).name = name;   // the tab's title, next time the tabs are drawn
     sub.textContent = seq.length
-      ? `${seq.length.toLocaleString()} residues · ${(stats.mass / 1000).toFixed(2)} kDa · pI ${stats.pI.toFixed(2)}${origin ? " · " + origin : ""}`
+      ? `${seq.length.toLocaleString()} residues · ${(stats.mass / 1000).toFixed(2)} kDa · pI ${stats.pIExpasy.toFixed(2)}${origin ? " · " + origin : ""}`
       : "Paste a sequence, or drop a FASTA, PDB or mmCIF file.";
     fill(actions,
       h("button.btn.mini", { type: "button", onclick: pasteDialog }, "Paste…"),
@@ -880,6 +939,32 @@ export function proteinView(main, route) {
     drawTracks();
     renderPanel();
   }
+
+  // --- loading (last, once everything above exists) -------------------------------------------------------------------------
+  const key = route?.id || "";
+  if (pending.has(key)) {
+    const p = pending.get(key);
+    name = p.name;
+    seq = p.seq;
+    origin = p.origin;
+    if (p.structure) setStructure(p.structure);
+    recompute();
+  } else if (key) {
+    const rec = library.sequences.find((s) => s.id === key);
+    if (rec) {
+      row = rec;
+      name = rec.name;
+      origin = rec.origin || "from the library";
+      library.fullSequence(rec).then((full) => {
+        seq = cleanProtein(full.type === "protein" ? full.seq : translate(full.seq, { table: 11 }));
+        if (full.type !== "protein") origin = "translated from " + rec.name;
+        recompute();
+        render();
+      });
+    }
+  }
+  recompute();
+  render();
 
   return {
     update: render,

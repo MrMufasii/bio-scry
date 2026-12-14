@@ -9,7 +9,14 @@ import { dialog } from "../ui/overlay.js";
 import { fileSize } from "../core/runner.js";
 import { programsFor } from "../core/report.js";
 import * as archive from "../core/archive.js";
-import { BRAND } from "../core/brand.js";
+
+/** Free room the browser gives this site, in bytes, or null if it will not say. */
+export async function freeRoom() {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    return e?.quota ? Math.max(0, e.quota - (e.usage || 0)) : null;
+  } catch { return null; }
+}
 
 const PREF = "export.parts";
 const readInclude = () => ({ ...archive.DEFAULT_INCLUDE, ...(pref.get(PREF, null) || {}) });
@@ -25,6 +32,7 @@ function fileLines(list, limit = 6) {
 
 /** Choose what to save, then write the project to a file. */
 export async function exportDialog(p, { version = null } = {}) {
+  version ||= globalThis.BENCHTOP_CONFIG?.version || null;
   const note = toast(`Looking at ${p.name}…`, null, 600000);
   let plan;
   try { plan = await archive.plan(p.id); } catch (err) { note.remove(); return toast(String(err.message || err)); }
@@ -33,7 +41,7 @@ export async function exportDialog(p, { version = null } = {}) {
   const include = readInclude();
   const total = h("strong");
   const warn = h("p.hint");
-  const boxes = archive.PARTS.map((part) => {
+  const boxes = plan.parts.map((part) => {
     const box = h("input", { type: "checkbox", checked: include[part.id] !== false, onchange: () => { include[part.id] = box.checked; update(); } });
     return h("label.check-row", box,
       h("div", h("span.label", part.label, h("span.size", ` ${fileSize(part.bytes)}`)),
@@ -50,13 +58,16 @@ export async function exportDialog(p, { version = null } = {}) {
   const save = h("button.btn.primary", { type: "button", onclick: () => run() }, "Save to file…");
   const missing = plan.missing;
   const d = dialog({ title: `Save ${p.name}`, wide: true, body: [
-    h("p.dialog-lede", `One file with everything this project holds: the samples and their results, the library, the curation, the tool runs, the settings and the open tabs. It opens in ${BRAND.name} on any computer.`),
+    h("p.dialog-lede", `One file with everything this project holds: the samples and their results, the library, the curation, the tool runs, the settings and the open tabs. It opens on any computer, in any browser.`),
     h("div.check-rows", boxes),
     h("p.form-row", h("span.label", "In the file"), total),
     warn,
-    missing.length ? h("div", h("p.need", `${plural(missing.length, "file")} cannot go in: ${BRAND.name} never kept ${missing.length === 1 ? "it" : "them"}.`),
+    missing.length ? h("div", h("p.need", `${plural(missing.length, "file")} cannot go in: ${missing.length === 1 ? "it was" : "they were"} never kept in this browser.`),
       fileLines(missing),
-      h("p.hint", "The results made from them are in the file; the files themselves have to be added again. To carry them next time, turn on \"Keep a copy of the source files\" for the sample.")) : null,
+      h("p.hint", "The results made from them are in the file; the files themselves have to be added again."
+        + (missing.some((m) => m.what === "input" && plan.dump.records.some((r) => r.name === m.where))
+          ? " To carry a sample's own files next time, turn on \"Keep a copy of the source files\" on its page." : "")
+        + " Preferences sets the largest file kept.")) : null,
   ],
   buttons: [{ label: "Cancel" }] });
   d.el.querySelector(".dialog-foot").append(save);
@@ -88,14 +99,17 @@ export async function exportDialog(p, { version = null } = {}) {
  * Read a project file. `open(id)` opens a project; `current` is the open one;
  * `busy()` says a run is in progress (and tells the user so).
  */
-export async function importDialog(file, { open, current, busy, reload } = {}) {
+export async function importDialog(file, { open, current, busy, reload, stored } = {}) {
   let info;
   try { info = await archive.inspect(file); } catch (err) { return toast(String(err.message || err)); }
+  // warn before it would pass what the browser gives this site, rather than fail half way
+  const room = await freeRoom();
+  const tight = room != null && info.bytes > room;
   const date = when(info.exported);
   const parts = (info.manifest.parts || []).filter((x) => x.included && x.files);
   const body = [
     h("p.dialog-lede", `${plural(info.samples, "sample")}, ${fileSize(info.bytes)}${date ? `, saved on ${date}` : ""}.`
-      + (info.manifest.app?.name ? ` Made by ${info.manifest.app.name}${info.manifest.app.version ? " " + info.manifest.app.version : ""}.` : "")),
+      + (info.manifest.app?.version ? ` Saved with version ${info.manifest.app.version}.` : "")),
     parts.length ? h("p.hint", "In the file: " + parts.map((x) => `${x.label.toLowerCase()} (${fileSize(x.bytes)})`).join(", ") + ".") : null,
     info.left.length ? h("p.need", `${plural(info.left.length, "file")} ${info.left.length === 1 ? "was" : "were"} left out when this was saved: `
       + [...new Set(info.left.map((x) => x.part))].join(", ") + ".") : null,
@@ -103,6 +117,7 @@ export async function importDialog(file, { open, current, busy, reload } = {}) {
       fileLines(info.missing)) : null,
     info.damaged.length ? h("div", h("p.need", `${plural(info.damaged.length, "file")} listed in this project file ${info.damaged.length === 1 ? "is" : "are"} missing from it or the wrong size. The rest can still be read.`),
       fileLines(info.damaged)) : null,
+    tight ? h("p.need", `This needs ${fileSize(info.bytes)}, and this browser has about ${fileSize(room)} free for this site. Delete a project you no longer need, or free space on this computer, then try again.`) : null,
     h("p.hint", `Opening it as a new project changes nothing you have. Adding it to ${current?.name || "the open project"} keeps that project's own samples, tabs and settings; the samples from the file are added beside them.`),
   ];
   const finish = (what, result) => {
@@ -116,20 +131,24 @@ export async function importDialog(file, { open, current, busy, reload } = {}) {
     { label: "Cancel" },
     { label: `Add to ${current?.name || "this project"}`, run: async () => {
       if (busy?.()) return false;
+      if (tight) { toast("There is not enough room in this browser for it."); return false; }
       const bar = toast(`Adding ${info.name}…`, null, 600000);
       try {
         const out = await archive.mergeInto(current.id, file);
         bar.remove();
+        stored?.();
         toast(finish(`Added ${plural(out.samples, "sample")} to ${current.name}.`, out), { label: "Show them", run: () => reload?.() }, 20000);
-      } catch (err) { bar.remove(); toast("It could not be added: " + String(err.message || err)); }
+      } catch (err) { bar.remove(); stored?.(); toast("It could not be added: " + String(err.message || err)); }
     } },
-    { label: "Open as a new project", primary: true, run: async () => {
+    { label: "Open as a new project", primary: !tight, run: async () => {
+      if (tight) { toast("There is not enough room in this browser for it."); return false; }
       const bar = toast(`Reading ${info.name}…`, null, 600000);
       try {
         const out = await archive.importProject(file);
         bar.remove();
+        stored?.();
         toast(finish(`Read ${out.name}.`, out), { label: "Open it", run: () => open?.(out.id) }, 20000);
-      } catch (err) { bar.remove(); toast("It could not be read: " + String(err.message || err)); }
+      } catch (err) { bar.remove(); stored?.(); toast("It could not be read: " + String(err.message || err)); }
     } },
   ] });
   return d;

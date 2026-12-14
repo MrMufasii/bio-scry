@@ -10,6 +10,8 @@ import { parseBaktaSummary } from "../workflows/bakta.js";
 import * as store from "./store.js";
 import { sha256 } from "./hash.js";
 import * as undo from "./undo.js";
+import { tagOrigin, originOf as taggedOrigin } from "./results.js";
+import * as pipes from "./pipelines.js";
 
 const FASTQ_RE = /\.(fastq|fq)(\.gz)?$/i;
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
@@ -65,13 +67,14 @@ function recordRun(s, key, step) {
   const def = stepDefs(s).find((d) => d.key === key);
   s.history ||= [];
   s.history.push({ key, label: def?.label || key, wf: step.wf.id, tool: step.wf.name, at: Date.now(), seconds: step.seconds || 0,
-    ok: !!step.ok, stopped: !!step.stopped, values: step.values(),
+    ok: !!step.ok, stopped: !!step.stopped, values: step.ranValues || step.values(),
+    ...(step.ranUnder ? { pipeline: { id: step.ranUnder.id, name: step.ranUnder.name } } : {}),
     inputs: (step.inputs || []).map((f) => ({ name: f.name, size: f.size })) });
   if (s.history.length > HISTORY_MAX) s.history.splice(0, s.history.length - HISTORY_MAX);
 }
 
 function newSample(name) {
-  const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null,
+  const s = { id: String(nextId++), name, short: [], long: [], assembly: null, steps: {}, method: null, pipelineId: null,
     facts: {}, skipped: {}, pipeline: false, dropped: [], checksums: {}, history: [], meta: {}, keep: false };
   samples.push(s);
   return s;
@@ -266,7 +269,7 @@ export function setMeta(list, patch) {
 /** The groups in use, in alphabetical order. */
 export const groups = () => [...new Set(samples.map((s) => s.meta?.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
-// --- pipeline settings (per project) --------------------------------------------------
+// --- pipelines (core/pipelines.js) ------------------------------------------------------
 /** Steps a pipeline run can leave out. */
 export const PIPELINE_STEPS = [
   { id: "qc", label: "Read QC", note: "Trim and filter the reads, and check the species" },
@@ -277,10 +280,114 @@ export const PIPELINE_STEPS = [
   { id: "amr", label: "Resistance", note: "Resistance and virulence genes (AMRFinderPlus)" },
   { id: "plasmids", label: "Plasmids", note: "Plasmid reconstruction and typing (MOB-suite)" },
 ];
-export const settings = { off: [], ...store.projects.settings() };
+/**
+ * The project's own settings: `pipeline`, the id of its default pipeline, and `pipelines`, the
+ * copies it carries (core/pipelines.js carry). A project from before pipelines that had steps
+ * switched off gets a pipeline of its own with those steps off (pipelines.migrate).
+ */
+export const settings = (() => {
+  const { settings: s, changed: moved } = pipes.migrate(store.projects.settings());
+  if (moved) store.projects.saveSettings(s);
+  return s;
+})();
 export function saveSettings() { store.projects.saveSettings(settings); changed(); }
-/** Whether pipeline runs leave this step out. */
-export const isOff = (key) => settings.off.includes(key.startsWith("qc") ? "qc" : key);
+
+/** Every pipeline this project can use: { p, where: "built-in" | "saved" | "project" }. */
+export function pipelineList() {
+  const lib = store.pipelines.list();
+  return [...pipes.BUILT_IN.map((p) => ({ p, where: "built-in" })), ...lib.map((p) => ({ p, where: "saved" })),
+    ...(settings.pipelines || []).filter((p) => !lib.some((x) => x.id === p.id)).map((p) => ({ p, where: "project" }))];
+}
+export const pipelineById = (id) => pipes.lookup(id, store.pipelines.list(), settings);
+/** The project's default pipeline. */
+export const defaultPipeline = () => pipelineById(settings.pipeline) || pipes.BUILT_IN[0];
+/** The pipeline a sample runs: its own, else the project's default. */
+export const pipelineOf = (s) => (s?.pipelineId && pipelineById(s.pipelineId)) || defaultPipeline();
+/** Whether the sample's pipeline leaves this step out (the one question the rest asks). */
+export const isOff = (s, key) => !pipes.isOn(pipelineOf(s), key);
+/** How many samples use a pipeline (by their own choice, or as the default). */
+export const samplesUsing = (id) => samples.filter((s) => pipelineOf(s).id === id);
+
+/** Refresh the copies the project carries of the pipelines its samples use. */
+function carryPipelines() {
+  const next = pipes.carry(settings, store.pipelines.list(), samples.map((s) => s.pipelineId).filter(Boolean));
+  if (JSON.stringify(next) !== JSON.stringify(settings.pipelines || [])) { settings.pipelines = next; store.projects.saveSettings(settings); }
+}
+/** After a change of pipeline: the assembler may be another, and with it the assembly. */
+function pipelineChanged(list = samples) {
+  for (const s of list) {
+    if (!s.method) updateAssemblyFacts(s);
+    // the steps' forms show what they would run with now
+    for (const step of Object.values(s.steps)) applyPipeline(s, step);
+  }
+  carryPipelines();
+  changed();
+}
+
+/** Give samples a pipeline of their own (id), or back to the project's default (null). Undoable. */
+export function setSamplePipeline(list, id) {
+  list = [list].flat();
+  notBusy(list);
+  const before = list.map((s) => s.pipelineId || null);
+  const put = (ids) => { list.forEach((s, i) => { s.pipelineId = ids[i]; saveMeta(s); }); pipelineChanged(list); };
+  put(list.map(() => id || null));
+  if (before.every((x) => x === (id || null))) return;
+  undo.push({ label: (id ? "set pipeline" : "use the default pipeline") + (list.length > 1 ? ` of ${list.length} samples` : ""),
+    undo: () => { notBusy(list); put(before); }, redo: () => { notBusy(list); put(list.map(() => id || null)); } });
+}
+/** Make a pipeline the project's default. Undoable. */
+export function setDefaultPipeline(id) {
+  const was = settings.pipeline || pipes.DEFAULT_ID;
+  if (was === id) return;
+  const put = (x) => { if (x === pipes.DEFAULT_ID) delete settings.pipeline; else settings.pipeline = x; store.projects.saveSettings(settings); pipelineChanged(); };
+  put(id);
+  undo.push({ label: "change the default pipeline", undo: () => put(was), redo: () => put(id) });
+}
+
+/** Where a pipeline is kept and how to put a new version of it there. */
+function home(id) {
+  if (store.pipelines.list().some((p) => p.id === id)) {
+    return { list: () => store.pipelines.list(), put: (l) => store.pipelines.save(l) };
+  }
+  if ((settings.pipelines || []).some((p) => p.id === id)) {
+    return { list: () => settings.pipelines || [], put: (l) => { settings.pipelines = l; store.projects.saveSettings(settings); } };
+  }
+  return null;
+}
+/** Save a changed pipeline (not a built-in one) where it is kept. label: for Undo. */
+export function updatePipeline(p, label = "change pipeline") {
+  const where = home(p.id);
+  if (!where || pipes.isBuiltIn(p.id)) return;
+  const was = where.list().find((x) => x.id === p.id);
+  const now = pipes.copyOf(p);
+  if (pipes.sameContent(was, now) && !!was.local === !!now.local) return;
+  const put = (x) => { const w = home(x.id) || where; w.put(w.list().map((y) => (y.id === x.id ? x : y))); pipelineChanged(); };
+  put(now);
+  undo.push({ label, undo: () => put(was), redo: () => put(now) });
+}
+/** Keep a new pipeline in this browser (for every project). Undoable. Returns it. */
+export function addPipeline(p, label = "new pipeline") {
+  const now = pipes.copyOf(p);
+  delete now.local;
+  const put = () => { store.pipelines.save([...store.pipelines.list().filter((x) => x.id !== now.id), now]); pipelineChanged(); };
+  const take = () => { store.pipelines.save(store.pipelines.list().filter((x) => x.id !== now.id)); pipelineChanged(); };
+  put();
+  undo.push({ label, undo: take, redo: put });
+  return now;
+}
+/** Delete a pipeline (not a built-in one). Samples that use it keep a copy until they are given another. Undoable: returns the undo entry. */
+export function deletePipeline(id) {
+  const where = home(id);
+  if (!where || pipes.isBuiltIn(id)) return;
+  const list = where.list();
+  const i = list.findIndex((p) => p.id === id);
+  const was = list[i];
+  const take = () => { const w = home(id); if (w) w.put(w.list().filter((p) => p.id !== id)); pipelineChanged(); };
+  const put = () => { const l = where.list().filter((p) => p.id !== id); l.splice(Math.min(i, l.length), 0, was); where.put(l); pipelineChanged(); };
+  // (a saved pipeline still in use here stays with the project as its copy)
+  take();
+  return undo.push({ label: "delete pipeline", undo: put, redo: take });
+}
 
 export function renameSample(s, name) {
   name = name.trim().replace(/[\s/\\]+/g, "_");
@@ -334,7 +441,16 @@ export function methodsFor(s) {
   if (ids.length) ids.push("ref-asm");
   return ids.map((id) => ({ id, ...METHODS[id] }));
 }
-export const methodOf = (s) => (methodsFor(s).some((m) => m.id === s.method) ? s.method : methodsFor(s)[0]?.id) || null;
+/**
+ * The assembly method: the sample's own choice, else what its pipeline chooses for its kind of
+ * reads (if it fits them), else the usual one.
+ */
+export function methodOf(s) {
+  const fits = methodsFor(s);
+  if (fits.some((m) => m.id === s.method)) return s.method;
+  const want = pipes.methodFor(pipelineOf(s), pipes.kindOf(s));
+  return (want && fits.some((m) => m.id === want) ? want : fits[0]?.id) || null;
+}
 export function setMethod(s, id) {
   if (undo.isApplying()) notBusy([s]);
   const was = s.method;
@@ -375,6 +491,11 @@ export function getStep(s, key) {
   if (!s.steps[k]) {
     const step = createStep(def.wf, { fixedInputs: true });
     step.owner = { sample: s, key };
+    // what the user types into this step is theirs: the pipeline's settings leave it alone
+    step.touched = new Set();
+    const mark = (e) => { if (e.isTrusted && e.target.id) step.touched.add(e.target.id); };
+    step.root.addEventListener("input", mark, true);
+    step.root.addEventListener("change", mark, true);
     s.steps[k] = step;
   }
   return s.steps[k];
@@ -470,12 +591,48 @@ export async function prepare(s, key) {
   return step;
 }
 
+/**
+ * Put the settings of the sample's pipeline into a step's form, except what the user typed
+ * there. A setting the pipeline no longer holds goes back to what the form had before.
+ */
+function applyPipeline(s, step) {
+  if (step.state === "queued" || step.state === "running") return;
+  const want = pipes.settingsFor(pipelineOf(s), step.wf.id);
+  const was = (step.pipeWas ||= {});
+  const field = (id) => step.root.querySelector("form #" + CSS.escape(id));
+  const mine = (el) => step.touched?.has(el.id) || !!el.dataset.user;
+  const read = (el) => (el.type === "checkbox" ? el.checked : el.value);
+  const put = (el, v) => {
+    if (el.type === "checkbox" ? el.checked === !!v : el.value === String(v)) return;
+    if (el.type === "checkbox") el.checked = !!v; else el.value = String(v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  for (const id of Object.keys(was)) {
+    if (id in want) continue;
+    const el = field(id);
+    if (el && !mine(el)) put(el, was[id]);
+    delete was[id];
+  }
+  for (const [id, v] of Object.entries(want)) {
+    const el = field(id);
+    if (!el || el.type === "file" || mine(el)) continue;
+    if (!(id in was)) was[id] = read(el);
+    put(el, v);
+  }
+}
+
 /** Carry what earlier steps found into a step's settings (only into empty fields). */
 function prefill(s, key, step) {
+  // the pipeline's settings first: what follows fills only what is empty or untouched
+  applyPipeline(s, step);
   // settings that came with the sample (the example data's read type)
   const preset = s.presets?.[step.wf.id];
   if (preset && !step.presetDone) {
-    for (const [id, v] of Object.entries(preset)) { const el = step.root.querySelector("#" + id); if (el) el.value = v; }
+    for (const [id, v] of Object.entries(preset)) {
+      const el = step.root.querySelector("#" + id);
+      if (el) { el.value = v; step.touched?.add(id); } // (the sample's own: the pipeline leaves it)
+    }
     step.presetDone = true;
   }
   if (key === "assemble" && step.wf.id === "ref-asm" && s.reference) {
@@ -499,11 +656,20 @@ function prefill(s, key, step) {
   }
 }
 
-/** A finished step whose input has since changed (an earlier step was run again). */
+/**
+ * A finished step whose input has since changed (an earlier step was run again), or whose
+ * pipeline now holds other settings for it than when it ran.
+ */
 export function isStale(s, key) {
   const step = peekStep(s, key);
   if (!step || step.state !== "done" || step.ranSig == null) return false;
-  return sig(inputsFor(s, key) || []) !== step.ranSig;
+  return sig(inputsFor(s, key) || []) !== step.ranSig || settingsStale(s, key);
+}
+/** Whether a finished step ran with other settings than its pipeline now holds. */
+export function settingsStale(s, key) {
+  const step = peekStep(s, key);
+  if (!step?.ranUnder || step.state !== "done") return false;
+  return pipes.settingsChanged(step.ranUnder.settings || {}, pipes.settingsFor(pipelineOf(s), step.wf.id), step.ranValues || {});
 }
 
 /** Status of a step for display. */
@@ -550,7 +716,7 @@ export async function runPipeline(s, { only = null } = {}) {
         if (st !== "done") await idle(peekStep(s, def.key));
         continue;
       }
-      if (!only && isOff(def.key)) { s.skipped[def.key] = "Turned off in the pipeline settings"; changed(); continue; }
+      if (!only && isOff(s, def.key)) { s.skipped[def.key] = `Off in the pipeline "${pipelineOf(s).name}"`; changed(); continue; }
       const r = await runStep(s, def.key);
       if (r.cancelled || peekStep(s, def.key)?.stopped) break; // stopping a step stops the pipeline
     }
@@ -572,7 +738,7 @@ export async function pipelinePreview(s) {
   const out = [];
   for (const def of stepDefs(s)) {
     const st = statusOf(s, def.key);
-    if (st === "done" || st === "running" || st === "queued" || isOff(def.key)) continue;
+    if (st === "done" || st === "running" || st === "queued" || isOff(s, def.key)) continue;
     const step = getStep(s, def.key);
     await step.settled;
     out.push({ ...def, blocked: !step.dataReady ? "needs its database" : "" });
@@ -600,6 +766,8 @@ async function updateAssemblyFacts(s) {
   s.facts.assembly = {
     contigs: lengths.length, total: lengths.reduce((x, y) => x + y, 0), n50: nx(lengths, 0.5),
     largest: Math.max(0, ...lengths), source: assemblySource(s),
+    // (the largest pieces, longest first: what the samples page draws its ring from)
+    sizes: lengths.slice().sort((x, y) => y - x).slice(0, 24),
   };
   changed();
 }
@@ -652,7 +820,14 @@ async function updateFacts(s, key, step) {
 onStepChange((step) => {
   const o = step.owner;
   if (o) {
-    if (step.state === "running" && !step.sigTaken) { step.ranSig = sig(step.files); step.sigTaken = true; }
+    if (step.state === "running" && !step.sigTaken) {
+      step.ranSig = sig(step.files);
+      step.sigTaken = true;
+      // what it runs with, and under which pipeline (the form can change after)
+      const p = pipelineOf(o.sample);
+      step.ranValues = step.values();
+      step.ranUnder = { id: p.id, name: p.name, settings: pipes.settingsFor(p, step.wf.id) };
+    }
     if (step.state === "done" || step.state === "failed") {
       if (step.sigTaken) { step.sigTaken = false; recordRun(o.sample, o.key, step); updateFacts(o.sample, o.key, step); }
     }
@@ -704,11 +879,11 @@ function saveMeta(s) {
   for (const [slotKey, st] of Object.entries(s.steps)) {
     if (st.state !== "done" || !st.outputs) continue;
     steps[slotKey] = { ok: st.ok, seconds: st.seconds, ranSig: st.ranSig ?? null, snap: st.snap ?? null,
-      values: st.values(), outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= cap),
+      values: st.ranValues || st.values(), pipeline: st.ranUnder || null, outputs: Object.keys(st.outputs).filter((k) => st.outputs[k].size <= cap),
       // named here so a saved project can say what it could not carry
       tooBig: Object.keys(st.outputs).filter((k) => st.outputs[k].size > cap).map((k) => ({ name: k, size: st.outputs[k].size })) };
   }
-  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, facts: s.facts, presets: s.presets || null, files, steps, keep: !!s.keep,
+  store.saveSample({ id: s.id, name: s.name, notes: s.notes || "", method: s.method, pipelineId: s.pipelineId || null, facts: s.facts, presets: s.presets || null, files, steps, keep: !!s.keep,
     checksums: s.checksums || {}, history: s.history || [], meta: s.meta || {}, curation: s.curation || null })
     .catch((err) => console.warn("workspace not saved:", err));
 }
@@ -744,7 +919,7 @@ export async function restore() {
   for (const rec of recs) {
     try {
       nextId = Math.max(nextId, Number(rec.id) + 1);
-      const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method,
+      const s = { id: rec.id, name: rec.name, short: [], long: [], assembly: null, steps: {}, method: rec.method, pipelineId: rec.pipelineId || null,
         facts: rec.facts || {}, skipped: {}, pipeline: false, dropped: [], presets: rec.presets || undefined,
         notes: rec.notes || "", checksums: rec.checksums || {}, history: rec.history || [], meta: rec.meta || {}, curation: rec.curation || null,
         keep: !!rec.keep };
@@ -780,6 +955,8 @@ export async function restore() {
         await step.setFiles(inputsFor(s, key) || []);
         step.ranSig = hit.r.ranSig;
         await step.revive({ outputs: hit.outputs, ok: hit.r.ok, seconds: hit.r.seconds, snap: hit.r.snap, values: hit.r.values });
+        step.ranValues = hit.r.values || null;
+        step.ranUnder = hit.r.pipeline || null;
       };
       // the assemblies made with the other methods too, so switching back finds them
       const chosen = s.method;
@@ -792,8 +969,9 @@ export async function restore() {
     } catch (err) { console.warn("sample not restored:", rec.name, err); }
   }
   // (a sample stored before its assembly was summarised)
-  for (const s of samples) if (!s.facts.assembly && currentAssembly(s)) updateAssemblyFacts(s).catch(() => {});
+  for (const s of samples) if ((!s.facts.assembly || !s.facts.assembly.sizes) && currentAssembly(s)) updateAssemblyFacts(s).catch(() => {});
   for (const s of samples) hashFiles(s);
+  carryPipelines();
   changed();
 }
 
@@ -812,21 +990,53 @@ const KIND_LABEL = { short: "short reads", long: "long reads", assembly: "assemb
 export const takes = (wfId) => TAKES[wfId] || [];
 /** The tools that take a file of any of these kinds. */
 export const toolsTaking = (kinds) => Object.keys(TAKES).filter((id) => TAKES[id].some((k) => kinds.includes(k)));
-/** A sample's files of one kind ([] if it has none). */
+/** A sample's files of one kind ([] if it has none), tagged with where they came from (core/results.js). */
 export function filesOfKind(s, kind) {
-  if (kind === "short" || kind === "long") return s[kind].slice();
-  if (kind === "assembly") { const a = currentAssembly(s); return a ? [a] : []; }
+  const tag = (files, stepKey) => tagOrigin(files, { sampleId: s.id, stepKey, kind });
+  if (kind === "short" || kind === "long") return tag(s[kind].slice(), null);
+  if (kind === "assembly") {
+    const a = currentAssembly(s);
+    const src = assemblySource(s);
+    return a ? tag([a], src === "polished" ? "polish" : src && src !== "added" ? "assemble" : null) : [];
+  }
   if (kind === "genbank") {
     const ann = peekStep(s, "annotate");
     const name = doneOk(ann) && Object.keys(ann.outputs).find((k) => k.endsWith(".gbff"));
-    return name ? [cachedFile(s, "genbank", ann.outputs[name], s.name + ".gbff")] : [];
+    return name ? tag([cachedFile(s, "genbank", ann.outputs[name], s.name + ".gbff")], "annotate") : [];
   }
   if (kind === "gff3") {
     const ann = peekStep(s, "annotate");
     const name = doneOk(ann) && Object.keys(ann.outputs).find((k) => k.endsWith(".gff3"));
-    return name ? [cachedFile(s, "gff3", ann.outputs[name], s.name + ".gff3")] : [];
+    return name ? tag([cachedFile(s, "gff3", ann.outputs[name], s.name + ".gff3")], "annotate") : [];
   }
+  if (kind === "reference") return s.reference ? tag([s.reference], null) : [];
+  if (kind === "added") return s.assembly ? tag([s.assembly], null) : [];
   return [];
+}
+const ALL_KINDS = ["short", "long", "assembly", "genbank", "gff3", "reference", "added"];
+/** Which sample (and step) a file came from: { sampleId, stepKey, kind }, or null. */
+export function originOf(f) {
+  const o = taggedOrigin(f);
+  if (o) return o;
+  for (const s of samples) {
+    for (const kind of ["short", "long", "reference", "added"]) if (filesOfKind(s, kind).includes(f)) return { sampleId: s.id, stepKey: null, kind };
+  }
+  return null;
+}
+/** A sample's file as a result named it ({ name, size, kind }), read from the sample again; null if it is not there now. */
+export function fileFor(s, { name, size, kind }) {
+  const list = kind ? filesOfKind(s, kind) : ALL_KINDS.flatMap((k) => filesOfKind(s, k));
+  return list.find((f) => f.name === name && f.size === size) || (list.length === 1 && list[0].size === size ? list[0] : null);
+}
+/** The sample file with this name and size, for runs kept before results named their samples. */
+export function matchOrigin({ name, size }) {
+  for (const s of samples) {
+    for (const kind of ALL_KINDS) {
+      const f = filesOfKind(s, kind).find((x) => x.name === name && x.size === size);
+      if (f) return taggedOrigin(f);
+    }
+  }
+  return null;
 }
 /** What the samples can give a tool: [{ sample, kind, label, files }]. */
 export function sourcesFor(wfId) {

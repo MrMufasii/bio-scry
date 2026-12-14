@@ -10,6 +10,8 @@ import { h } from "../ui/dom.js";
 import { VDW, ELEMENT_COLOUR, bondsOf, distance } from "../lib/structure.js";
 
 const CHAIN_COLOURS = ["#3d7fd1", "#d9541f", "#1c8257", "#8064a2", "#b5890f", "#c5352b", "#2a9d9b", "#8a6d3b"];
+/** The picked residues: a colour no other scheme here uses. */
+export const PICK = "#f2c200";
 const SS_COLOUR = { helix: "#d9541f", sheet: "#3d7fd1", coil: "#8b949e" };
 /** Kyte-Doolittle, mapped blue (hydrophilic) to orange (hydrophobic). */
 function hydroColour(letter, KD) {
@@ -61,6 +63,7 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
 
   let st = null;
   let bonds = [];
+  let bonded = new Set();             // atoms that have at least one bond
   let style = "ribbon";
   let colouring = "chain";
   const show = { waters: false, ligands: true, chains: new Set() };
@@ -79,7 +82,7 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
 
   function atomColour(a) {
     const r = a.residue;
-    if (selection.size && r && selection.has(r.key)) return "#d9541f";
+    if (selection.size && r && selection.has(r.key)) return PICK;
     if (colouring === "chain") return r && r.kind === "ligand" ? (ELEMENT_COLOUR[a.element] || "#9aa3ad") : colourOfChain(a.chain);
     if (colouring === "ss") return r ? SS_COLOUR[r.ss] || SS_COLOUR.coil : SS_COLOUR.coil;
     if (colouring === "bfactor") {
@@ -115,11 +118,12 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
     return { w, hh, dpr };
   }
 
-  function paint() {
+  function paint({ opaque = false } = {}) {
     raf = 0;
     const { w, hh, dpr } = resize();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, hh);
+    if (opaque) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, hh); }   // a saved picture has a white ground
     if (!st || !st.atoms.length) {
       ctx.fillStyle = getComputedStyle(el).getPropertyValue("--ink-3") || "#888";
       ctx.font = "13px system-ui, sans-serif";
@@ -167,6 +171,7 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
     }
     if (style === "ribbon" || style === "backbone") drawTrace(byAtom, scale);
     if (style === "ribbon" || style === "backbone") drawSticks(byAtom, scale, true); // ligands keep their sticks
+    if (style !== "spheres") drawLoneAtoms(scale);
 
     // what is measured
     if (measurePair.length) {
@@ -189,6 +194,20 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** Atoms with no bond (waters, metal ions) as dots, or they would not show at all. */
+  function drawLoneAtoms(scale) {
+    for (const p of projected) {
+      if (bonded.has(p.a)) continue;
+      const kind = p.a.residue?.kind;
+      if (kind !== "water" && kind !== "ligand") continue;
+      const r = kind === "water" ? Math.max(1.5, scale * 0.25) : Math.max(2.5, (VDW[p.a.element] || 1.6) * scale * 0.4);
+      ctx.fillStyle = shade(kind === "water" ? (selection.size && selection.has(p.a.residue.key) ? PICK : "#d6453b") : atomColour(p.a), p.z, st.radius);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   const shade = (colour, z, radius) => mix("#111111", colour, 0.45 + 0.55 * ((z + radius) / (2 * radius || 1)));
@@ -263,7 +282,7 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
     // the picked residues get a ring, so they can be found in a crowded view
     if (selection.size) {
       ctx.lineWidth = 2;
-      ctx.strokeStyle = "#d9541f";
+      ctx.strokeStyle = PICK;
       for (const pts of pieces) for (const { p, r } of pts) {
         if (!selection.has(r.key)) continue;
         ctx.beginPath();
@@ -334,7 +353,7 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
       measurePair = measurePair.length >= 2 ? [p.a] : [...measurePair, p.a];
       if (measurePair.length === 2) {
         const [a, b] = measurePair;
-        onMeasure?.(`${label(a)} to ${label(b)}: ${distance(a, b).toFixed(2)} A`);
+        onMeasure?.(`${label(a)} to ${label(b)}: ${distance(a, b).toFixed(2)} Å`);
       } else onMeasure?.(null);
       redraw();
       return;
@@ -368,6 +387,8 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
       const forBonds = heavy ? st.atoms.filter((a) => a.residue?.kind === "ligand") : st.atoms;
       bonds = bondsOf(forBonds).map(([i, j]) => [where.get(forBonds[i]), where.get(forBonds[j])])
         .filter(([i, j]) => i != null && j != null);
+      bonded = new Set();
+      for (const [i, j] of bonds) { bonded.add(st.atoms[i]); bonded.add(st.atoms[j]); }
       if (heavy) { style = "ribbon"; hint.textContent = `${st.atoms.length.toLocaleString()} atoms: the ribbon is drawn, sticks and spheres are left off to keep it quick.`; }
       else hint.textContent = "";
       rot = identity();
@@ -402,8 +423,8 @@ export function structureViewer(host, { onPick, onMeasure, trackColour, KD } = {
     reset() { rot = identity(); zoom = 1; pan = { x: 0, y: 0 }; redraw(); },
     heavy: () => heavy,
     toPng() {
-      paint();
-      return new Promise((ok) => canvas.toBlob((b) => ok(b), "image/png"));
+      paint({ opaque: true });
+      return new Promise((ok) => canvas.toBlob((b) => { paint(); ok(b); }, "image/png"));
     },
     redraw,
     destroy() { ro?.disconnect(); cancelAnimationFrame(raf); el.remove(); },

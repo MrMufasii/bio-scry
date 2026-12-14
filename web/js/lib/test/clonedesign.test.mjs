@@ -276,3 +276,36 @@ test("oligo gives a tailed primer its two melting temperatures", () => {
   assert.ok(o.fullTm > o.annealTm);
   assert.ok(o.hairpin && o.selfDimer);
 });
+
+// --- what the cloning bench actually does with these ------------------------------------
+test("the overhangs a Golden Gate assembly ends up with are the ones checked for fidelity", () => {
+  // the same path the cloning bench takes: assemble, then read each piece's right-hand
+  // overhang and ask whether that set will sort itself out in one tube
+  const OH = ["AATG", "TTCT", "GCAA"];
+  const bsaI = "GGTCTCA";
+  const part = (i, payload) => rec("TT" + bsaI + OH[i] + payload + OH[(i + 1) % 3] + revcomp(bsaI) + "TT",
+    { name: "part " + (i + 1) });
+  const parts = [made(120, 31), made(140, 32), made(160, 33)].map((p, i) => part(i, p));
+  const { pieces } = goldenGate(parts, { enzyme: "BsaI" });
+  const check = overhangFidelity(pieces.map((p) => ({ name: p.name, overhang: p.right.overhang })));
+  assert.equal(pieces.length, 3);
+  assert.deepEqual(pieces.map((p) => p.right.overhang).sort(), [...OH].sort());
+  assert.equal(check.ok, true, JSON.stringify(check.problems));
+
+  // and a set with two parts ending the same way is refused, which is the warning shown
+  const clash = overhangFidelity([...pieces.map((p) => ({ name: p.name, overhang: p.right.overhang })),
+    { name: "part 4", overhang: OH[0] }]);
+  assert.ok(clash.problems.some((p) => p.kind === "same"), JSON.stringify(clash.problems));
+});
+
+test("TA cloning as the bench runs it: insert first, then the vector, and a protocol to match", () => {
+  const insert = taEnds(asFragment(rec(made(300, 41), { name: "insert" })), { base: "A" });
+  const vector = taEnds(asFragment(rec(made(2600, 42), { name: "pT" })), { base: "T" });
+  const joined = ligate([vector, insert], { circular: true, name: "pT insert" });
+  assert.equal(joined.circular, true);
+  assert.equal(joined.seq.length, 2600 + 300 + 2);
+  const steps = protocol({ method: "ta", parts: [insert, vector], product: joined });
+  assert.ok(steps.some((s) => /Taq/.test(s)), steps.join(" | "));
+  assert.ok(steps.some((s) => /either way round/.test(s)), steps.join(" | "));
+  assert.ok(steps.at(-1).includes(joined.seq.length.toLocaleString("en")));
+});

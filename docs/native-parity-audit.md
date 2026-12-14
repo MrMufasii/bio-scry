@@ -291,3 +291,82 @@ gap it was meant to explain is causes 1 and 3.
 5. If 2 and 3 are not enough for the largest runs, the fallback is a small
    native helper the page talks to. Not started, and not needed for bacterial
    genomes on a 16 GB PC by the numbers above.
+
+## Update, 10 December 2026: the disk file layer (OPFS), switched off
+
+An unfinished change added `web/js/engine/diskfs.js` (files in the browser's
+private file system, written through synchronous access handles) and
+`web/js/engine/diskfiles.js` (a tool's large files moved to disk as they grow,
+handed on as references, read back on demand), and wired the second into
+`tools.js`. It was never run end to end. What it was, as found:
+
+- **The part that saves memory was not connected.** Nothing called
+  `startDisk`, `patchFS` or `spill`, so no tool wrote to disk and no reference
+  was ever made. The only live changes were a rewritten reader for large inputs
+  (`lazyNode`, the same logic as before), reference checks that never matched,
+  and one real hazard: `applyChanges` now waited before writing a tool's files
+  into the driver's filesystem, while `pyenv.js` calls it without waiting, so a
+  Python driver could read a file before it was there.
+
+What changed:
+
+- **A switch, off by default.** `?disk=1` on the page or
+  `localStorage["bio.diskFiles"] = "1"` turns it on; tool hosts get it from their
+  own URL (`tool-host.js?disk=1`), because a worker's `location` is its script's,
+  not the page's. Off is the engine as it was before the layer: the old input
+  reader, no reference handling. A missing OPFS, sync access handle,
+  `FileReaderSync` or `localStorage` leaves it off.
+- `applyChanges` waits only when a file is on disk, so off (and on, with no
+  references) writes the files before it returns, as before; `pyenv.js` now
+  awaits it anyway.
+- `dev-autorun.js` records the size and SHA-256 of every download (`files`), so
+  two engine paths can be compared byte for byte.
+
+**Byte identity, off against `&disk=1`** (headless Chrome, `memtrace.mjs`, same
+inputs as above). Every result file is the same size in both; the ones that
+differ carry the wall clock and nothing else:
+
+| Workflow | Same bytes | Differ (why) |
+|---|---|---|
+| Read QC, Illumina | both `.qc.fastq.gz`, `fastp.json` | `fastp.html`, `qc.log` (fastp's "time used: 3/4 seconds") |
+| SPAdes, isolate | contigs, scaffolds, graph | `spades.log` (timestamps) |
+| Variants | BAM, BAI, raw VCF, consensus, aligned, `snps.tab`, html | `snps.vcf` (bcftools `Date=`), `snps.txt` (`DateTime`), `snps.log` |
+| Bakta | tsv, gff3, faa, ffn, txt | gbff, embl, json, svg (run date) |
+| Flye, 355 Mbp | assembly, graph, info | `flye.log` (timestamps) |
+
+**Time and memory, off against on** (memory for the run, as above):
+
+| Workflow | Off | On | 8 Dec |
+|---|---|---|---|
+| Read QC, Illumina | 1.53 GB, 6.0 s | 1.46 GB, 6.0 s | 1.55 GB, 4 s |
+| SPAdes, isolate | 2.46 GB, 70 s | 2.46 GB, 64 s | 2.44 GB, 48 s |
+| Variants | 1.73 GB, 26 s | 1.74 GB, 26 s | 1.83 GB, 19 s |
+| Bakta | 4.36 GB peak, 118 s | 4.45 GB peak, 118 s | 3.84 GB, 95 s |
+| Flye, 355 Mbp, 15 threads | 3.06 GB, 172 s | 3.06 GB, 178 s | 3.27 GB, 132 s |
+
+Off and on are the same within noise, as they must be: on changes nothing but
+the input reader. Bakta is shown as the whole peak because the off run
+installed the database first and started from a higher floor. Every run here
+is slower than on 8 December, off as much as on: other work was running on the
+Mac (it was not quiet), so these times are for the comparison only, not
+against native. The 1.29 Gbp Flye set is no longer on this machine; the
+355 Mbp set was the largest there.
+
+**Default: off in every browser** (Chrome, Edge, Firefox, Safari, on Windows
+and macOS), because on brings nothing yet. Only Chrome on macOS ran it.
+
+Still open, for the layer:
+
+- Connecting the spill: `startDisk` in `tool-host.js`; `patchFS` per instance,
+  with the spill done in its write (`expandFileStorage` is too late: MEMFS
+  writes into `node.contents` right after it); `takeRef` before
+  `ownedBytes`/`fileView`/`sharedView` read a node; and every page consumer of
+  `res.changed` (raven, snippy, phylo, qc, refasm, mafft, browser-tools) taking
+  a reference or a `File` instead of bytes. Then the comparison above again,
+  plus Polish and Phylogeny, where it should help most.
+- Firefox and Safari: whether a sync access handle takes a view of shared
+  WebAssembly memory (the code copies through a staging buffer, so it should
+  not matter), and Safari's OPFS quota for a multi-GB BAM.
+- The memory gaps listed on 8 December (Variants, Reference assembly, Read QC,
+  Plasmids, Bakta/DIAMOND, SPAdes read correction) are unchanged: each waits on
+  the spill above or on its own fix, and none was attempted in this round.

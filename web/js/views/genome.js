@@ -6,9 +6,11 @@
 //                             annotated), annotation, resistance hits and plasmid contigs
 //   s:<sample id>:<step key>  a step of a sample whose results are on another sequence
 //                             (reads placed on a reference): that step's browse files
-//   t:<tool id>               the last run of a tool on its own page: its browse files
+//   t:<tool id>               the run on a tool's own page: its browse files
 //   t:<tool id>:<file name>   a genome given to a tool on its own page (the resistance and
 //                             plasmid screens), with what the run found on it
+//   r:<result uid>            a saved result (core/results.js): its browse files
+//   r:<result uid>:<file>     a genome a saved result was made from, with what it found on it
 // Nothing is copied: the sources are the project's stored step outputs (or the tool run's
 // stored files), read again when the document opens. What the document remembers, per
 // project, is small: the place in view, the bookmarks, the track order, what was picked and
@@ -27,6 +29,7 @@ import { createGenomeBrowser } from "../browser/genome-browser.js";
 import { hitPlace, KINDS, genomeNameOf as amrGenomeName } from "../workflows/amr.js";
 import { contigAssignments, genomeNameOf as plasmidGenomeName } from "../workflows/plasmids.js";
 import { createCurator, statusText } from "./genome-curate.js";
+import * as results from "../core/results.js";
 
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa)(\.gz)?$/i;
 const wfById = (id) => WORKFLOWS.find((w) => w.id === id);
@@ -48,6 +51,11 @@ export function parseKey(key) {
     const wf = wfById(a);
     return wf ? { kind: "tool", wf, input: b || null } : null;
   }
+  if (kind === "r") {
+    const rec = results.get(a);
+    const wf = rec && wfById(rec.tool === "compare" ? "phylo" : rec.tool);
+    return wf ? { kind: "result", rec, uid: a, wf, input: b || null } : null;
+  }
   return null;
 }
 export const genomeKnown = (key) => !!parseKey(key);
@@ -57,10 +65,11 @@ export function genomeTitle(key) {
   const k = parseKey(key);
   if (!k) return "Genome";
   if (k.kind === "sample") {
-    if (!k.step) return k.sample.name;
-    return `${k.sample.name}: ${project.stepDefs(k.sample).find((d) => d.key === k.step)?.label || k.step}`;
+    if (!k.step) return `${k.sample.name} · Genome`;
+    return `${k.sample.name} · ${project.stepDefs(k.sample).find((d) => d.key === k.step)?.label || k.step}`;
   }
-  return k.input ? stem(k.input) : `${k.wf.name}: genome`;
+  if (k.kind === "result") return k.input ? `${stem(k.input)} · Genome` : `${k.rec.name} · Genome`;
+  return k.input ? `${stem(k.input)} · Genome` : `${k.wf.name} · Genome`;
 }
 
 /** The document a step's results open in, or null (the free browser then shows them). */
@@ -76,6 +85,7 @@ export function keyOfStep(step) {
     }
     return `s:${s.id}`;
   }
+  if (step.resultId) return `r:${step.resultId}`;
   return step.toolKey ? `t:${step.toolKey}` : null;
 }
 
@@ -89,11 +99,12 @@ export function genomeOpener(step, inputs = []) {
   if (step.owner) {
     const s = step.owner.sample;
     target = () => (project.currentAssembly(s) ? `s:${s.id}` : null);
-  } else if (step.toolKey) {
+  } else if (step.toolKey || step.resultId) {
+    // (asked when a row is opened: by then a finished run may have become a saved result)
     target = (name) => {
       const list = step.inputs?.length ? step.inputs : inputs;
       const f = list.find((x) => FASTA_RE.test(x.name) && (amrGenomeName(x.name) === name || plasmidGenomeName(x.name) === name));
-      return f ? `t:${step.toolKey}:${f.name}` : null;
+      return f ? `${step.resultId ? "r:" + step.resultId : "t:" + step.toolKey}:${f.name}` : null;
     };
   } else return null;
   const open = (name, region) => { const key = target(name); if (key) hooks.openGenome(key, region); };
@@ -151,18 +162,24 @@ function sourcesOf(key) {
       parts: ["Assembly", gff && "annotation", doneOk(amrStep) && "resistance and virulence", doneOk(plStep) && "plasmids"].filter(Boolean),
     };
   }
+  // (a saved result's step is made when it is first asked for, and read from storage)
+  const runStep = () => (k.kind === "result" ? app.resultStep(k.uid).step : app.toolStep(k.wf.id));
   if (k.kind === "sample" || !k.input) {
-    const step = k.kind === "sample" ? project.peekStep(k.sample, k.step) : app.toolStep(k.wf.id);
-    const label = k.kind === "sample" ? genomeTitle(key) : k.wf.name;
-    if (!step || !doneOk(step)) return { wait: `No results of ${label} to show yet.`, sig: [step?.outputs || null] };
+    const step = k.kind === "sample" ? project.peekStep(k.sample, k.step) : runStep();
+    const label = k.kind === "sample" ? genomeTitle(key) : k.kind === "result" ? k.rec.name : k.wf.name;
+    if (!step || !doneOk(step)) return { wait: k.kind === "result" && step ? `Opening ${label}…` : `No results of ${label} to show yet.`, sig: [step?.outputs || null] };
     const files = browseFiles(step.wf, step.outputs, step.inputs || []);
     if (!files.length) return { wait: `${label} has nothing to show in a genome browser.`, sig: [step.outputs] };
     return { files, sig: [step.outputs, ...(step.inputs || [])], parts: files.map((f) => f.name) };
   }
-  // a genome given to a tool on its own page
-  const step = app.toolStep(k.wf.id);
+  // a genome given to a tool on its own page, or that a saved result was made from
+  const step = runStep();
+  if (!step) return { wait: "This result is no longer in the project.", sig: [null] };
   const f = (step.inputs || []).find((x) => x.name === k.input) || step.files.find((x) => x.name === k.input);
-  if (!f) return { wait: `${k.input} is not open any more. Add it again on the ${k.wf.name} page to see it here.`, sig: [null] };
+  if (!f) {
+    return { wait: k.kind === "result" ? (doneOk(step) ? `${k.input} is not kept in this browser any more.` : `Opening ${k.rec.name}…`)
+      : `${k.input} is not open any more. Add it again on the ${k.wf.name} page to see it here.`, sig: [step.outputs || null] };
+  }
   const ran = doneOk(step) && (step.inputs || []).includes(f);
   return {
     files: [f], sig: [f, ran ? step.snap : null, ran ? step.outputs : null],

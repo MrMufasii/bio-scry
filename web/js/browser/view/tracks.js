@@ -223,6 +223,22 @@ export class FeatureTrack extends Track {
     const n = this.byChr.get(v.chr)?.lanes.length || 1;
     return PAD * 2 + n * ROW - (ROW - BODY);
   }
+  /** The kinds of feature in view and their colours, for a figure's legend: [{ label, colour }]. */
+  legendIn(v) {
+    const data = this.byChr.get(v.chr);
+    if (!data) return [];
+    const seen = new Map();
+    for (const f of data.all) {
+      if (f.start >= v.end) break;
+      if (f.end <= v.start || this.color || f.color) continue;
+      const type = f.type || "";
+      const label = type === "CDS" || type === "gene" || type === "mRNA" ? "Genes"
+        : type === "tRNA" || type === "tmRNA" ? "tRNA" : type === "rRNA" ? "rRNA" : /RNA/i.test(type) ? "Other RNA"
+          : featureColour(f, v.theme) === v.theme.feature.regulatory ? "Regulatory" : featureColour(f, v.theme) === v.theme.feature.mobile ? "Mobile elements" : "Other";
+      if (!seen.has(label)) seen.set(label, featureColour(f, v.theme));
+    }
+    return [...seen].map(([label, colour]) => ({ label, colour }));
+  }
   draw(g, v) {
     const t = v.theme, data = this.byChr.get(v.chr);
     if (!data) { g.text("Nothing on this sequence", v.width / 2, this.measure(v) / 2, t.ink3, t.font, "center"); return; }

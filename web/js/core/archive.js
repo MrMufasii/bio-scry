@@ -1,5 +1,5 @@
 // A project as one file (.bioscry): a plain .zip, uncompressed, holding project.json
-// (the samples, their steps, the library, the tool runs, the settings, the open tabs and
+// (the samples, their steps, the library, the saved results, the settings, the open tabs and
 // what each result was made with) and every stored file. It moves a project to another
 // browser or computer, and is a backup.
 //
@@ -15,6 +15,7 @@ import * as store from "./store.js";
 import { zip } from "../lib/zip.js";
 import { writeZip } from "../lib/zipstream.js";
 import { BRAND } from "./brand.js";
+import * as pipes from "./pipelines.js";
 
 const FORMAT = "bioscry-project";
 const VERSION = 2;
@@ -27,8 +28,8 @@ export const PARTS = [
   { id: "refs", label: "Reference genomes and databases", hint: "Reference genomes added to a sample or used to compare variants" },
   { id: "extras", label: "Intermediate files", hint: "Logs and working files kept beside the results" },
 ];
-/** What is ticked when nothing has been chosen before. */
-export const DEFAULT_INCLUDE = { inputs: true, results: true, refs: true, extras: false };
+/** What is ticked when nothing has been chosen before: everything, so the file shows what you saw. */
+export const DEFAULT_INCLUDE = { inputs: true, results: true, refs: true, extras: true };
 const EXTRA_RE = /\.(log|err|stderr|stdout)$/i;
 
 /**
@@ -39,7 +40,7 @@ export function partOf(key) {
   const k = String(key);
   if (/^(seq|aln|trc|asm):/.test(k)) return "core";
   if (k.startsWith("vcmp:")) return /:(fa|gff)$/.test(k) ? "refs" : "results";
-  const tool = /^tool:[^:]*:(in|out):(.*)$/.exec(k);
+  const tool = /^(?:tool|res):[^:]*:(in|out):(.*)$/.exec(k);
   if (tool) return tool[1] === "in" ? "inputs" : EXTRA_RE.test(tool[2]) ? "extras" : "results";
   const m = /^[^:]+:(in|out):(.*)$/.exec(k);
   if (m) {
@@ -56,6 +57,8 @@ export function isIncluded(key, include = DEFAULT_INCLUDE) {
 
 const isSample = (rec) => !store.isOther(rec.id);
 const isTool = (rec) => String(rec.id).startsWith("tool:");
+const PREFIX_RES = "res:";
+const isResult = (rec) => String(rec.id).startsWith(PREFIX_RES);
 
 /**
  * What this project holds that was never kept in the browser, named file by file:
@@ -73,10 +76,13 @@ export function missingOf(records, keys = null) {
       for (const [slot, st] of Object.entries(rec.steps || {})) {
         for (const f of st.tooBig || []) out.push({ what: "result", where: `${rec.name} · ${slot.split(":")[0]}`, name: f.name, size: f.size || 0, why: "too large to keep in the browser" });
       }
-    } else if (isTool(rec)) {
+    } else if (isTool(rec) || isResult(rec)) {
+      const where = isResult(rec) ? rec.name || rec.tool : rec.id.slice(5);
       for (const f of rec.inputs || []) {
-        if (f.kept === false) out.push({ what: "input", where: rec.id.slice(5), name: f.name, size: f.size || 0, why: "too large to keep in the browser" });
+        // (an input that came from a sample or another result is not a copy: it is there)
+        if (f.kept === false && !f.sampleId && !f.resultId) out.push({ what: "input", where, name: f.name, size: f.size || 0, why: "too large to keep in the browser" });
       }
+      for (const f of rec.tooBig || []) out.push({ what: "result", where, name: f.name, size: f.size || 0, why: "too large to keep in the browser" });
     }
   }
   return out;
@@ -99,14 +105,58 @@ export function toolsOf(records, programs = null) {
     } else if (isTool(rec)) {
       const wf = rec.id.slice(5);
       out.push({ where: wf, step: "tool page", wf, at: null, seconds: rec.seconds ?? null, ok: !!rec.ok, settings: rec.values || null, programs: ask(wf, rec.values) });
+    } else if (isResult(rec)) {
+      const wf = rec.tool === "compare" ? "phylo" : rec.tool;
+      out.push({ where: rec.name, step: "result", wf, at: rec.when || null, seconds: rec.seconds ?? null, ok: rec.ok !== false, settings: rec.values || null, programs: ask(wf, rec.values) });
     }
   }
   return out;
 }
 
+/**
+ * Everything stored for a project, its pipelines brought up to date: a copy it carries of a
+ * pipeline kept in this browser is the pipeline as it is now.
+ */
+async function dumpOf(id) {
+  const dump = await store.dumpProject(id);
+  return { ...dump, settings: freshCarried(dump.settings, store.pipelines.list()) };
+}
+/** The project settings with each carried copy replaced by the library's version of it. */
+export function freshCarried(settings, library) {
+  if (!settings?.pipelines?.length) return settings || {};
+  return { ...settings, pipelines: settings.pipelines.map((p) => (p.local ? p : pipes.copyOf(library.find((x) => x.id === p.id) || p))) };
+}
+
+/**
+ * The pipelines a project file carries, taken into this browser (core/pipelines.js adopt), and
+ * its settings and records pointing at them under the ids they have here. `withLocal`: the
+ * file's own pipelines too, and each sample given the file's default pipeline by name (when the
+ * samples join another project, whose default is its own).
+ * Returns { settings, records, added: [names] }.
+ */
+export function takePipelines({ settings = {}, records = [] }, { from, withLocal = false, library = store.pipelines.list(), save = (l) => store.pipelines.save(l) } = {}) {
+  const migrated = pipes.migrate(settings || {}).settings;
+  const { library: lib, map, added } = pipes.adopt(library, migrated.pipelines || [], { from, withLocal });
+  if (added.length) save(lib);
+  const to = (id) => (id && map[id]) || id || null;
+  const fileDefault = migrated.pipeline && migrated.pipeline !== pipes.DEFAULT_ID ? to(migrated.pipeline) : null;
+  const out = { ...migrated };
+  if (out.pipeline) out.pipeline = to(out.pipeline);
+  if (out.pipelines) {
+    out.pipelines = out.pipelines.map((p) => (map[p.id] && !p.local ? { ...pipes.copyOf(lib.find((x) => x.id === map[p.id])) } : p));
+  }
+  const recs = records.map((r) => {
+    if (store.isOther(r.id)) return r;
+    const own = to(r.pipelineId);
+    const id = own || (withLocal ? fileDefault : null);
+    return id === (r.pipelineId || null) ? r : { ...r, pipelineId: id };
+  });
+  return { settings: out, records: recs, added };
+}
+
 /** What saving this project would hold, part by part: for the dialog before it is written. */
 export async function plan(id) {
-  const dump = await store.dumpProject(id);
+  const dump = await dumpOf(id);
   const size = (f) => (f.blob?.size || 0);
   const parts = PARTS.map((p) => {
     const mine = dump.blobs.filter((b) => partOf(b.key) === p.id);
@@ -162,14 +212,14 @@ export const fileNameFor = (name) => String(name || "project").replace(/[^\w.-]+
  * Returns { manifest, bytes, how: "file" | "download", name }.
  */
 export async function save(p, { include = DEFAULT_INCLUDE, programs = null, app = {}, onProgress = null, dump = null } = {}) {
-  const data = dump || (await store.dumpProject(p.id));
+  const data = dump || (await dumpOf(p.id));
   const { manifest, entries, bytes } = pack(data, { name: p.name, include, programs, app });
   const name = fileNameFor(p.name);
   let handle = null;
   if (globalThis.showSaveFilePicker) {
     try {
       handle = await showSaveFilePicker({ suggestedName: name,
-        types: [{ description: `${BRAND.name} project`, accept: { "application/x-bioscry": ["." + BRAND.ext] } }] });
+        types: [{ description: "Project file", accept: { "application/x-bioscry": ["." + BRAND.ext] } }] });
     } catch (err) {
       if (err?.name === "AbortError") return null; // the user closed the picker
       handle = null; // no picker here after all: fall back to a download
@@ -196,7 +246,7 @@ async function storedEntries(file) {
   const tail = new DataView(await file.slice(file.size - tailSize).arrayBuffer());
   let at = -1;
   for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { at = i; break; }
-  if (at < 0) throw new Error(`This is not a ${BRAND.name} project file.`);
+  if (at < 0) throw new Error("This is not a project file.");
   const count = tail.getUint16(at + 10, true), size = tail.getUint32(at + 12, true), offset = tail.getUint32(at + 16, true);
   const cd = new DataView(await file.slice(offset, offset + size).arrayBuffer());
   const dec = new TextDecoder();
@@ -207,7 +257,7 @@ async function storedEntries(file) {
     const method = cd.getUint16(p + 10, true), bytes = cd.getUint32(p + 24, true);
     const n = cd.getUint16(p + 28, true), extra = cd.getUint16(p + 30, true), comment = cd.getUint16(p + 32, true), local = cd.getUint32(p + 42, true);
     const name = dec.decode(new Uint8Array(cd.buffer, p + 46, n));
-    if (method !== 0) throw new Error(`This file was not saved by ${BRAND.name} (it is a compressed .zip).`);
+    if (method !== 0) throw new Error("This is a compressed .zip, not a project file.");
     out.set(name, { local, bytes });
     p += 46 + n + extra + comment;
   }
@@ -228,12 +278,12 @@ async function storedEntries(file) {
 export async function inspect(file) {
   const entries = await storedEntries(file);
   const json = entries.get("project.json");
-  if (!json) throw new Error(`This is not a ${BRAND.name} project file.`);
+  if (!json) throw new Error("This is not a project file.");
   let manifest;
   try { manifest = JSON.parse(await json.text()); } catch { throw new Error("The project file is damaged: its list of contents cannot be read."); }
-  if (manifest.format !== FORMAT) throw new Error(`This is not a ${BRAND.name} project file.`);
+  if (manifest.format !== FORMAT) throw new Error("This is not a project file.");
   if (!Array.isArray(manifest.records) || !Array.isArray(manifest.files)) throw new Error("The project file is damaged: its list of contents is incomplete.");
-  if (manifest.version > VERSION) throw new Error(`This project file was saved by a newer ${BRAND.name}. Reload the page to update, then try again.`);
+  if (manifest.version > VERSION) throw new Error("This project file was saved by a newer version. Reload the page to update, then try again.");
   const damaged = manifest.files.filter((f) => { const e = entries.get(f.path); return !e || e.size !== f.size; })
     .map((f) => ({ key: f.key, name: f.name || f.key, size: f.size }));
   const left = manifest.version >= 2 ? (manifest.excluded || []) : (manifest.omitted || []).map((o) => ({ ...o, part: partOf(o.key) }));
@@ -273,28 +323,39 @@ export async function importProject(file, name) {
   const title = freeName(name || info.name);
   const p = store.projects.create(title);
   try {
-    await store.loadProject(p.id, { records: info.manifest.records, blobs: storedFiles(info),
-      settings: info.manifest.settings, prefs: info.manifest.prefs });
+    // its pipelines: those not known here are added to this browser's; one known under the same id with other contents is kept beside it
+    const { settings, records, added } = takePipelines({ settings: info.manifest.settings, records: info.manifest.records }, { from: title });
+    info.pipelines = added;
+    await store.loadProject(p.id, { records, blobs: storedFiles(info),
+      settings, prefs: info.manifest.prefs });
   } catch (err) {
     await store.projects.remove(p.id);
     throw err;
   }
-  return { id: p.id, name: title, samples: info.samples, missing: info.missing, left: info.left, damaged: info.damaged };
+  return { id: p.id, name: title, samples: info.samples, missing: info.missing, left: info.left, damaged: info.damaged, pipelines: info.pipelines || [] };
 }
 
 /**
  * Add a project file's samples and library to a project that is already here, giving them
  * new ids so nothing of the project's own is overwritten. The open tabs, the settings and
- * a tool's last run stay as they are; what was left as it was is listed in `kept`.
+ * a tool's last run (an older file's) stay as they are; what was left as it was is listed
+ * in `kept`. Saved results come along, pointing at their samples' new ids.
  * Returns { id, samples, renamed, kept, missing, left, damaged }.
  */
 export async function mergeInto(id, file) {
   const info = await inspect(file);
   const here = await store.dumpProject(id);
-  const { records, blobs, kept } = remapForMerge({ records: info.manifest.records, blobs: storedFiles(info) },
+  const took = takePipelines({ settings: info.manifest.settings, records: info.manifest.records }, { from: info.name || "the file", withLocal: true });
+  const { records, blobs, kept } = remapForMerge({ records: took.records, blobs: storedFiles(info) },
     { ids: here.records.map((r) => String(r.id)), keys: here.blobs.map((b) => String(b.key)) });
-  await store.loadProject(id, { records, blobs });
-  return { id, samples: records.filter(isSample).length, kept, missing: info.missing, left: info.left, damaged: info.damaged };
+  // the files first, then the records that show them: if it stops half way (no room left),
+  // the project looks as it did, with no sample pointing at files that are not there
+  try { await store.loadProject(id, { records: [], blobs }); } catch (err) {
+    for (const b of blobs) await store.dropBlob(b.key).catch(() => {});
+    throw err;
+  }
+  await store.loadProject(id, { records, blobs: [] });
+  return { id, samples: records.filter(isSample).length, kept, missing: info.missing, left: info.left, damaged: info.damaged, pipelines: took.added };
 }
 
 /**
@@ -310,8 +371,10 @@ export function remapForMerge({ records: incoming, blobs: files }, here) {
   const map = new Map(); // old id -> new id
   const records = [];
   const kept = [];
+  const results = [];
   for (const rec of incoming) {
     const old = String(rec.id);
+    if (isResult(rec)) { results.push(rec); continue; } // (below, once the samples have their new ids)
     if (isTool(rec)) { if (hereIds.has(old)) { kept.push(`the last run of ${old.slice(5)}`); continue; } records.push(rec); continue; }
     if (isSample(rec)) {
       const to = String(next++);
@@ -324,6 +387,22 @@ export function remapForMerge({ records: incoming, blobs: files }, here) {
     map.set(old, to);
     records.push({ ...rec, id: to });
   }
+  // a result: a new id if its own is taken, its files under that id, its samples' new ids
+  const rebase = new Map(); // the prefix its files are under -> the new one
+  const resId = new Map();
+  for (const rec of results) {
+    const old = String(rec.id);
+    const to = hereIds.has(old) ? `res:${(mint++).toString(36)}` : old;
+    resId.set(old, to);
+    rebase.set(String(rec.base || old), to);
+  }
+  for (const rec of results) {
+    const sid = (x) => (x == null ? x : map.get(String(x)) || String(x));
+    const { base, ...rest } = rec;
+    records.push({ ...rest, id: resId.get(String(rec.id)), sampleIds: (rec.sampleIds || []).map(sid),
+      inputs: (rec.inputs || []).map((i) => ({ ...i, ...(i.sampleId != null ? { sampleId: sid(i.sampleId) } : {}),
+        ...(i.resultId ? { resultId: resId.get(String(i.resultId)) || i.resultId } : {}) })) });
+  }
   const blobs = [];
   for (const b of files) {
     const key = String(b.key);
@@ -332,7 +411,9 @@ export function remapForMerge({ records: incoming, blobs: files }, here) {
       blobs.push(b);
       continue;
     }
-    if (key.startsWith("tool:")) { if (hereIds.has(key.split(":").slice(0, 2).join(":"))) continue; blobs.push(b); continue; }
+    const owned = key.split(":").slice(0, 2).join(":");
+    if (rebase.has(owned)) { blobs.push({ key: rebase.get(owned) + key.slice(owned.length), blob: b.blob }); continue; }
+    if (key.startsWith("tool:")) { if (hereIds.has(owned)) continue; blobs.push(b); continue; }
     // "<sample id>:in:…" or "<library id>/…" (a library id holds a colon of its own)
     const lib = /^((?:seq|aln|trc|asm):[^/]+)\//.exec(key);
     const owner = lib ? lib[1] : key.slice(0, key.indexOf(":"));

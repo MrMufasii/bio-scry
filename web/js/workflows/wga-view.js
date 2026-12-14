@@ -14,7 +14,7 @@ import { DEFAULTS } from "./wga.js";
 
 const BAR_H = 12, ROW_TOP = 17, ROW = ROW_TOP + BAR_H + 17, LEFT = 176, RIGHT = 14;
 const LIGHT = { ink: "#11161b", ink2: "#4a535d", ink3: "#7b8591", line: "#e2e5e9", line2: "#cdd2d8", surface: "#ffffff",
-  surface2: "#f3f4f6", accent: "#d9541f", fwd: "#2f6fb8", inv: "#cf7c10", uniq: "#8a46b8", gene: "#5d6b78", bar1: "#c9d0d8", bar2: "#aeb7c2" };
+  surface2: "#f3f4f6", accent: "#1f4fa8", fwd: "#2f6fb8", inv: "#cf7c10", uniq: "#8a46b8", gene: "#5d6b78", bar1: "#c9d0d8", bar2: "#aeb7c2" };
 const DARK = { fwd: "#5d98e3", inv: "#e9a446", uniq: "#b47ae0", gene: "#93a0ad", bar1: "#3a434d", bar2: "#4b5662" };
 const fmt = (n) => Math.round(n).toLocaleString();
 const pct = (x, d = 1) => (100 * x).toFixed(d);
@@ -919,6 +919,22 @@ export function mountView(root, host, data) {
     const { W, H } = figure(P);
     download("genome-comparison.svg", new Blob([P.svg(W, H)], { type: "image/svg+xml" }));
   }
+  async function saveFigureDialog() {
+    const { saveFigure } = await import("../ui/figure.js");
+    const pal = palette(true);
+    const W = Math.max(600, curW());
+    const lead = st.win[st.order[0]];
+    saveFigure({
+      key: st.mode === "dot" ? "wga-dot" : "wga",
+      name: st.mode === "dot" ? "genome-comparison-dotplot" : "genome-comparison",
+      title: "",
+      defaults: { legend: "below", column: "double", widthMm: 178, labelSize: "match" },
+      render: () => { const P = svgPainter(); const { W: w, H } = figure(P); return P.svg(w, H); },
+      // the bar is for the top genome; with genomes zoomed apart it is only a guide for the rest
+      scale: st.mode === "dot" || !lead ? null : { perPx: (lead.e - lead.s) / plotW(W), unit: "bp", left: LEFT },
+      legend: [{ label: "Same direction", colour: pal.fwd }, { label: "Inverted", colour: pal.inv }, { label: "Unique", colour: pal.uniq }],
+    });
+  }
   function exportPng() {
     const W = Math.max(600, curW());
     const H = st.mode === "dot" ? DOT.T + dotSize(W) + DOT.B : tracksHeight();
@@ -963,6 +979,7 @@ export function mountView(root, host, data) {
     const { menu } = await import("../ui/overlay.js");
     const tsv = (name, text) => () => download(name, new Blob([text()], { type: "text/tab-separated-values" }));
     menu(at, [
+      { label: "Save figure…", run: () => saveFigureDialog().catch((err) => toast(String(err.message || err))) },
       { label: "Figure as SVG", run: exportSvg },
       { label: "Figure as PNG", run: exportPng },
       "-",

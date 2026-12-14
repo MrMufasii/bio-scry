@@ -73,7 +73,7 @@ const dbVersion = (d) => {
 const SETTINGS = {
   qc: (v) => (v["qc-type"] === "short" ? [["minimum length", v["min-len"]], v["cut-right"] && ["sliding-window trimming", "on"]]
     : [["minimum length", v["min-len-long"]], v["keep-percent"] && ["keep best", v["keep-percent"] + " % of bases"], v["target-bases"] && ["target bases", v["target-bases"]], ["adapter trimming", v.porechop ? "on" : "off"]]),
-  flye: (v) => [["read type", String(v["read-type"] || "").replace(/^--/, "")], v["genome-size"] && ["genome size", v["genome-size"]], ["polishing iterations", v.iterations], v.meta && ["metagenome mode", "on"], v["asm-coverage"] && v["genome-size"] && !v.meta && ["coverage limit", v["asm-coverage"] + "x"]],
+  flye: (v) => [["read type", String(v["read-type"] || "").replace(/^--/, "")], v["genome-size"] && ["genome size", v["genome-size"]], ["polishing iterations", v.iterations], v.meta && ["metagenome mode", "on"], (v["cap-coverage"] ? 40 : v["asm-coverage"]) && v["genome-size"] && !v.meta && ["coverage limit", (v["cap-coverage"] ? 40 : v["asm-coverage"]) + "x"]],
   raven: (v) => [v.polish != null && ["polishing rounds", v.polish]],
   "short-asm": (v) => [["mode", String(v.mode || "").replace(/^--/, "")], v.kmers && ["k-mer sizes", v.kmers]],
   hybrid: (v) => [["mode", v["uni-mode"]], v["uni-no-rotate"] && ["rotation to dnaA", "off"]],
@@ -216,10 +216,12 @@ async function collect(s) {
 
   // methods
   d.methods = [];
+  d.pipelines = []; // the pipelines its finished steps ran under: [{ id, name }]
   for (const def of defs) {
     const st = done(def.key);
     if (!st) continue;
-    const v = st.values?.() || {};
+    if (st.ranUnder && !d.pipelines.some((p) => p.id === st.ranUnder.id)) d.pipelines.push({ id: st.ranUnder.id, name: st.ranUnder.name });
+    const v = st.ranValues || st.values?.() || {};
     const id = def.wf.id;
     let progs = (PROGRAMS[id]?.(v) || []).filter(Boolean);
     if (id === "qc" && s.facts.species && v.species) progs = [...progs, ...SPECIES];
@@ -232,7 +234,7 @@ async function collect(s) {
 }
 
 // --- charts ---------------------------------------------------------------------------------
-const INK = "#11161b", INK2 = "#4a535d", INK3 = "#7b8591", LINE = "#dfe3e8", ACCENT = "#d9541f";
+const INK = "#11161b", INK2 = "#4a535d", INK3 = "#7b8591", LINE = "#dfe3e8", ACCENT = /^#[0-9a-f]{3,8}$/i.test(BRAND.accent || "") ? BRAND.accent : "#1f4fa8";
 const niceStep = (span, n) => { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= raw); };
 const short = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + " Mb" : n >= 1e3 ? Math.round(n / 1e3) + " kb" : String(n));
 
@@ -512,6 +514,22 @@ ${d.plasmids.chromosome ? `<p class="cap">${nf(d.plasmids.chromosome)} bp were a
   return sec.join("\n");
 }
 
+/** Which pipeline the steps ran under, in one sentence ("" when no step recorded one). */
+function pipelineSentence(all) {
+  const by = new Map(); // id -> { name, samples }
+  for (const d of all.filter((x) => !x.virtual)) {
+    for (const p of d.pipelines || []) {
+      if (!by.has(p.id)) by.set(p.id, { name: p.name, samples: [] });
+      by.get(p.id).samples.push(d.name);
+    }
+  }
+  if (!by.size) return "";
+  const list = [...by.values()];
+  const one = all.filter((x) => !x.virtual).length === 1;
+  if (list.length === 1) return `<p>The steps ran under the pipeline “${esc(list[0].name)}”${one ? "" : list[0].samples.length === all.filter((x) => !x.virtual && x.pipelines?.length).length ? " for every sample" : ` for ${esc(list[0].samples.join(", "))}`}.</p>`;
+  return `<p>The steps ran under these pipelines: ${list.map((x) => `“${esc(x.name)}” (${esc(x.samples.join(", "))})`).join("; ")}.</p>`;
+}
+
 function methodsSection(all) {
   // one row per step and distinct choice of programs and settings; the samples that share it are named
   const rows = new Map(), refs = [], data = new Map();
@@ -535,6 +553,7 @@ function methodsSection(all) {
   const nReal = all.filter((d) => !d.virtual).length;
   return `<section class="methods"><h2>Methods</h2>
 <p>Every analysis ran in the web browser on the user's computer with ${esc(BRAND.name)}, which runs the programs below compiled to WebAssembly. No data left the computer.</p>
+${pipelineSentence(all)}
 ${table(["Step", "Programs", "Settings", ...(many ? ["Samples"] : [])], [...rows.values()].map((r) => [esc(r.label), r.progs, r.set || "defaults", ...(many ? [r.samples.length === nReal && !r.samples.includes("comparison") ? "all" : esc(r.samples.join(", "))] : [])]), "wide")}
 ${data.size ? `<h3>Reference data</h3>${table(["Database", "Version", "Terms"], [...data.values()].map(({ db, n }) => [`${esc(db.name)}<sup>${n.join(",")}</sup>`, esc(dbVersion(db)), esc(db.licence || "")]), "wide")}
 ${[...data.values()].some(({ db }) => /NC|non-commercial|academic/i.test(db.licence || "")) ? `<p class="cap">Some of these databases are free for academic and other non-commercial use only; commercial users need the provider's licence.</p>` : ""}` : ""}
@@ -583,7 +602,7 @@ html{background:#eceef1}
 body{margin:0;font:400 10.5pt/1.5 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .page{max-width:210mm;margin:18px auto;padding:16mm 16mm 14mm;background:#fff;box-shadow:0 1px 3px rgba(17,22,27,.12)}
 header.top{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding-bottom:10px;border-bottom:2px solid var(--ink)}
-.brand{font-weight:600;font-size:10pt;letter-spacing:-.01em;white-space:nowrap}.brand i{font-style:normal;color:var(--accent)}
+.brand{font-weight:600;font-size:10pt;letter-spacing:-.01em;white-space:nowrap}.brand i{font-style:normal;color:var(--accent)}.brand img{vertical-align:-5px;margin-right:6px;border-radius:4px}
 h1{margin:0;font-size:21pt;font-weight:600;letter-spacing:-.02em;line-height:1.15}
 .kicker{margin:0 0 3px;font-size:8.5pt;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 .meta{margin:8px 0 0;color:var(--ink2);font-size:9.5pt}
@@ -630,6 +649,18 @@ footer{margin-top:26px;padding-top:8px;border-top:1px solid var(--line);font-siz
  * The report of these samples as one HTML document.
  * One sample gives a sample report; several give a summary first, then a section each.
  */
+/** The name in the corner of a report: the app's own, or a branded build's logo and name. */
+async function brandMark() {
+  if (!BRAND.mark) return `<div class="brand">Bio<i>-</i>Scry</div>`;
+  let img = "";
+  try {
+    const blob = await (await fetch(BRAND.mark)).blob();
+    const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+    img = `<img src="${url}" alt="" width="22" height="22">`;
+  } catch { /* the name alone */ }
+  return `<div class="brand">${img}${esc(BRAND.name)}</div>`;
+}
+
 export async function buildReport(list, { projectName = project.projects.current().name, when = new Date(), tools = {} } = {}) {
   const all = [];
   for (const s of list) all.push(await collect(s));
@@ -650,7 +681,7 @@ export async function buildReport(list, { projectName = project.projects.current
   const date = when.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
   const title = one ? one.name : projectName;
   const body = `<header class="top"><div><p class="kicker">${one ? "Sample report" : "Project report"}</p><h1>${esc(title)}</h1>
-<p class="meta">${one ? `Project ${esc(projectName)} · ` : `${real.length} samples · `}${date}</p></div><div class="brand">Bio<i>-</i>Scry</div></header>
+<p class="meta">${one ? `Project ${esc(projectName)} · ` : `${real.length} samples · `}${date}</p></div>${await brandMark()}</header>
 ${one ? keyFigures(one) + sampleSections(one) : summarySection(real)}
 ${tree ? treeBlock(tree) : ""}${loose ? `<section class="compare">${variantsBlock(loose, "h2")}</section>` : ""}
 ${one ? "" : real.map((d, i) => `<section class="sample" id="s${i}"><h2>${esc(d.name)}</h2>${keyFigures(d)}${sampleSections(d)}</section>`).join("\n")}

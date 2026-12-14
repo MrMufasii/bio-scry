@@ -53,12 +53,21 @@ export function autorun({ go, toolStep, toolById }) {
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rows.join("\n")));
         digests[a.download] = { rows: rows.length, sha256: [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("") };
       }
+      // every download byte for byte (to compare two engine paths: &disk=1 against off)
+      const outFiles = {};
+      for (const a of root.querySelectorAll("a[download]")) {
+        try {
+          const buf = await (await fetch(a.href)).arrayBuffer();
+          const hash = await crypto.subtle.digest("SHA-256", buf);
+          outFiles[a.download] = { bytes: buf.byteLength, sha256: [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("") };
+        } catch (e) { outFiles[a.download] = { error: String(e) }; }
+      }
       const result = JSON.stringify({
         seconds: Math.round((Date.now() - t0) / 1000), heading: $("#progress h3", root).textContent,
         // when the run was started and ended, in seconds since 1970 (the tools' timing
         // lines use the same clock: their first tool's start minus this is the start-up)
         startedAt: t0 / 1000, endedAt: tEnd / 1000, marks: globalThis.bioMarks || [],
-        stages: lines, contigs: info, tools: globalThis.bioTimings || [], digests,
+        stages: lines, contigs: info, tools: globalThis.bioTimings || [], digests, files: outFiles,
         log: (globalThis.bioLog || []).filter((l) => !/^\d+ \$ /.test(l)).slice(0, 400),
         browser: navigator.userAgent, isolated: globalThis.crossOriginIsolated === true,
       });

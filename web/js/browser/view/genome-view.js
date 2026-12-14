@@ -212,6 +212,22 @@ export class GenomeView {
     const size = this._paint(g);
     return g.document(size.width, size.height, this.theme.bg);
   }
+  /**
+   * The tracks as a picture for "Save figure", in the colours of the theme in force now
+   * (the dialog switches to the light one first). Returns { svg, perPx, left, legend }.
+   */
+  figure() {
+    const was = this.theme;
+    this.theme = readTheme(this.root);
+    try {
+      const g = new SvgG();
+      const size = this._paint(g);
+      const v = this._viewport();
+      const legend = [];
+      for (const t of this._all) for (const it of t.legendIn?.(v) || []) if (!legend.some((x) => x.label === it.label)) legend.push(it);
+      return { svg: g.document(size.width, size.height, this.theme.bg), perPx: this.bpp, left: this.gutter, legend };
+    } finally { this.theme = was; }
+  }
   saveSvg(name = "genome-browser.svg") { download(new Blob([this.svg()], { type: "image/svg+xml" }), name); }
   async savePng(name = "genome-browser.png") {
     const scale = 2;

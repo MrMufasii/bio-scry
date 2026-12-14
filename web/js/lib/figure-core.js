@@ -68,6 +68,8 @@ export const DEFAULTS = {
   legend: "top-right",   // top-right | top-left | bottom-right | bottom-left | below | none
   scaleBar: true,
   support: true,         // trees: show the support values
+  palette: "light",      // light | screen: the light colours, or the ones on screen now
+  labelSize: "drawn",    // drawn | match: labels in the picture as drawn, or at the text size
   hidden: [],            // label text that is left out
   renames: {},           // label text -> what it says instead
 };
@@ -84,6 +86,10 @@ export function normalizeSettings(s = {}) {
   if (!["colour", "grey", "cb"].includes(out.colour)) out.colour = "colour";
   if (!["white", "none"].includes(out.background)) out.background = "white";
   if (!FONT_CHOICES.some((f) => f.id === out.font)) out.font = "sans";
+  if (!["light", "screen"].includes(out.palette)) out.palette = "light";
+  if (!["drawn", "match"].includes(out.labelSize)) out.labelSize = "drawn";
+  if (!["mm", "in"].includes(out.unit)) out.unit = "mm";
+  if (!["svg", "pdf", "png"].includes(out.format)) out.format = "svg";
   if (!Array.isArray(out.hidden)) out.hidden = [];
   if (!out.renames || typeof out.renames !== "object") out.renames = {};
   return out;
@@ -251,6 +257,66 @@ export function stripBackground(markup, width, height) {
   return markup.slice(0, m.index) + markup.slice(m.index + tag.length);
 }
 
+/**
+ * Put a literal value in for every CSS variable, so the file never depends on the app's
+ * stylesheet. lookup(name) gives the value or nothing; then the fallback is used, and
+ * a mid grey if there is none.
+ */
+export function resolveVars(markup, lookup, fallback = "#808080") {
+  const VAR = /var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g;
+  let out = String(markup);
+  for (let i = 0; i < 4 && out.includes("var("); i++) {
+    out = out.replace(VAR, (_, name, fb) => {
+      const v = lookup(name);
+      if (v != null && String(v).trim()) return String(v).trim();
+      return fb != null && fb.trim() ? fb.trim() : fallback;
+    });
+  }
+  return out;
+}
+
+// Letters of a sequence keep a fixed-width face; everything else takes the figure's own.
+const keepFace = (v) => /mono|courier|consol|menlo/i.test(v);
+/** Take out the typefaces the view wrote, so the one chosen for the figure is used. */
+export function unifyFonts(markup) {
+  return String(markup)
+    .replace(/\sfont-family\s*=\s*("[^"]*"|'[^']*')/gi, (whole, v) => (keepFace(v) ? whole : ""))
+    .replace(/\sstyle\s*=\s*"([^"]*)"/gi, (whole, raw) => {
+      // quoted family names come through as &quot;, whose ";" is not the end of a rule
+      const css = raw.replace(/&quot;/g, "'").replace(/&#39;|&apos;/g, "'");
+      const kept = css.split(";").filter((bit) => {
+        const m = /^\s*font-family\s*:(.*)$/i.exec(bit);
+        return !m || keepFace(m[1]);
+      }).join(";");
+      return kept.trim() ? ` style="${kept}"` : "";
+    });
+}
+
+/** Every font size written in the markup, as numbers in drawing units. */
+export function fontSizesIn(markup) {
+  const out = [];
+  for (const m of String(markup).matchAll(/font-size\s*(?:=\s*["']|:\s*)([\d.]+)(px|pt)?/gi)) {
+    const v = Number(m[1]) * (m[2] && m[2].toLowerCase() === "pt" ? 96 / 72 : 1);
+    if (v > 0) out.push(v);
+  }
+  return out;
+}
+/** The same markup with every font size multiplied by `factor`. */
+export function scaleFontSizes(markup, factor) {
+  if (!(factor > 0) || factor === 1) return markup;
+  return String(markup).replace(/(font-size\s*(?:=\s*["']|:\s*))([\d.]+)(px|pt)?/gi,
+    (_, head, v, unit) => head + r(Number(v) * factor, 3) + (unit || ""));
+}
+/** Every line drawn `factor` times as thick; a line with no width of its own gets one. */
+export function scaleStrokes(markup, factor) {
+  if (!(factor > 0) || factor === 1) return markup;
+  return String(markup)
+    .replace(/(stroke-width\s*(?:=\s*["']|:\s*))([\d.]+)(px)?/gi, (_, head, v, unit) => head + r(Number(v) * factor, 3) + (unit || ""))
+    .replace(/<(line|polyline|path)\b(?![^>]*stroke-width)([^>]*\sstroke\s*=\s*"(?!none)[^"]*"[^>]*?)(\/?)>/gi,
+      (_, tag, rest, close) => `<${tag}${rest} stroke-width="${r(factor, 3)}"${close}>`);
+}
+const median = (xs) => { const a = [...xs].sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : 0; };
+
 // --- the figure ------------------------------------------------------------------------------
 
 /** A round number near `n`, for a scale bar. */
@@ -275,7 +341,8 @@ const trim = (n) => String(Number(n.toFixed(2)));
  * The finished figure: the drawing at the size asked for, with its title, caption,
  * panel letter, legend and scale bar around it.
  *
- * drawing: { inner, width, height } from parseSvg; scale: { perPx, unit } or null;
+ * drawing: { inner, width, height } from parseSvg; scale: { perPx, unit, left? } or null, where
+ * left is where the measured part of the drawing starts, in drawing units;
  * legend: [{ label, colour }].
  */
 export function composeFigure({ drawing, settings, legend = [], scale = null, extra = "" }) {
@@ -291,17 +358,33 @@ export function composeFigure({ drawing, settings, legend = [], scale = null, ex
   if (s.background === "none") inner = stripBackground(inner, drawing.width, drawing.height);
   inner = applyLabels(inner, s);
   inner = recolour(inner, s.colour);
+  inner = unifyFonts(inner);
+  inner = scaleStrokes(inner, s.lineScale);
 
   const contentW = Math.max(1, W - 2 * M);
   const k = contentW / (drawing.width || 1);
+  if (s.labelSize === "match") {
+    // the most common label size, once the drawing is scaled, becomes the text size
+    const typical = median(fontSizesIn(inner));
+    if (typical > 0) inner = scaleFontSizes(inner, Math.min(4, Math.max(0.25, fs / (typical * k))));
+  }
   const contentH = (drawing.height || 1) * k;
 
   const titleLines = s.title ? wrapText(s.title, titleSize, contentW - (s.panel ? panelSize * 1.4 : 0)) : [];
   const capLines = s.caption ? wrapText(s.caption, capSize, contentW) : [];
   const headH = (s.panel || titleLines.length) ? Math.max(s.panel ? panelSize * 1.25 : 0, titleLines.length * titleSize * 1.3) + fs * 0.6 : 0;
+  // the scale bar goes under the drawing, so it never covers anything in it
+  let bar = null;
+  if (scale && s.scaleBar && scale.perPx > 0) {
+    const left = Number(scale.left) > 0 ? Math.min(scale.left, drawing.width * 0.8) : 0;
+    const dataLen = niceRound(scale.perPx * ((drawing.width || 1) - left) * 0.2);
+    const barW = (dataLen / scale.perPx) * k;
+    if (barW > 4 && barW < contentW) bar = { x: M + left * k, w: barW, label: scaleLabel(dataLen, scale.unit || "") };
+  }
+  const barH = bar ? fs * 2.4 : 0;
   const belowLegend = s.legend === "below" && legend.length ? fs * 1.6 : 0;
   const capH = capLines.length ? capLines.length * capSize * 1.35 + fs * 0.5 : 0;
-  const H = M + headH + contentH + belowLegend + capH + M;
+  const H = M + headH + contentH + barH + belowLegend + capH + M;
 
   const parts = [];
   if (s.background === "white") parts.push(`<rect x="0" y="0" width="${r(W)}" height="${r(H)}" fill="#ffffff"/>`);
@@ -315,26 +398,21 @@ export function composeFigure({ drawing, settings, legend = [], scale = null, ex
   }
   parts.push(`<g transform="translate(${r(M)} ${r(y)}) scale(${r(k, 5)})">${inner}</g>`);
 
-  if (scale && s.scaleBar && scale.perPx > 0) {
-    const want = scale.perPx * drawing.width * 0.2;
-    const dataLen = niceRound(want);
-    const barW = (dataLen / scale.perPx) * k;
-    if (barW > 4 && barW < contentW) {
-      const bx = M + fs, by = y + contentH - fs * 1.4, lw = Math.max(0.6, 1.2 * s.lineScale);
-      parts.push(`<g fill="${ink}" stroke="${ink}" stroke-width="${r(lw)}">`
-        + `<line x1="${r(bx)}" y1="${r(by)}" x2="${r(bx + barW)}" y2="${r(by)}"/>`
-        + `<line x1="${r(bx)}" y1="${r(by - fs * 0.35)}" x2="${r(bx)}" y2="${r(by + fs * 0.35)}"/>`
-        + `<line x1="${r(bx + barW)}" y1="${r(by - fs * 0.35)}" x2="${r(bx + barW)}" y2="${r(by + fs * 0.35)}"/>`
-        + `<text x="${r(bx + barW / 2)}" y="${r(by - fs * 0.6)}" font-size="${r(fs * 0.9)}" text-anchor="middle" stroke="none">`
-        + `${esc(scaleLabel(dataLen, scale.unit || ""))}</text></g>`);
-    }
+  if (bar) {
+    const bx = bar.x, barW = bar.w, by = y + contentH + fs * 1.9, lw = Math.max(0.6, 1.2 * s.lineScale);
+    parts.push(`<g fill="${ink}" stroke="${ink}" stroke-width="${r(lw)}">`
+      + `<line x1="${r(bx)}" y1="${r(by)}" x2="${r(bx + barW)}" y2="${r(by)}"/>`
+      + `<line x1="${r(bx)}" y1="${r(by - fs * 0.35)}" x2="${r(bx)}" y2="${r(by + fs * 0.35)}"/>`
+      + `<line x1="${r(bx + barW)}" y1="${r(by - fs * 0.35)}" x2="${r(bx + barW)}" y2="${r(by + fs * 0.35)}"/>`
+      + `<text x="${r(bx + barW + fs * 0.5)}" y="${r(by + fs * 0.32)}" font-size="${r(fs * 0.9)}" stroke="none">`
+      + `${esc(bar.label)}</text></g>`);
   }
 
   if (legend.length && s.legend !== "none") {
     const box = fs * 0.85, gap = fs * 0.45, lh = fs * 1.35;
     const wide = Math.max(...legend.map((it) => textWidth(it.label, fs))) + box + gap + fs * 0.8;
     let lx, ly;
-    if (s.legend === "below") { lx = M; ly = y + contentH + fs * 1.1; }
+    if (s.legend === "below") { lx = M; ly = y + contentH + barH + fs * 1.1; }
     else {
       const right = s.legend.endsWith("right");
       const bottom = s.legend.startsWith("bottom");
@@ -361,7 +439,7 @@ export function composeFigure({ drawing, settings, legend = [], scale = null, ex
   }
 
   if (capLines.length) {
-    const cy = y + contentH + belowLegend + fs * 0.5 + capSize;
+    const cy = y + contentH + barH + belowLegend + fs * 0.5 + capSize;
     capLines.forEach((line, i) => parts.push(
       `<text x="${r(M)}" y="${r(cy + i * capSize * 1.35)}" font-size="${r(capSize)}" fill="${ink}">${esc(line)}</text>`));
   }

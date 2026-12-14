@@ -4,7 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { toMm, fromMm, mmToPx, mmToPt, mmToUnits, unitsToMm, resolveColor, toGrey, toCbSafe,
   recolour, parseSvg, labelsIn, applyLabels, stripBackground, niceRound, scaleLabel,
-  wrapText, composeFigure, composePanels, normalizeSettings, DEFAULTS } from "../figure-core.js";
+  wrapText, composeFigure, composePanels, normalizeSettings, DEFAULTS, resolveVars, unifyFonts, fontSizesIn,
+  scaleFontSizes, scaleStrokes } from "../figure-core.js";
 import { svgToPdf, parseXml, parseTransform, mul, apply, arcToCubic, parsePath, stringWidth1000, toWinAnsi } from "../figure-pdf.js";
 
 const asText = (bytes) => Buffer.from(bytes).toString("latin1");
@@ -246,4 +247,88 @@ test("a serif figure asks the PDF for a serif font", () => {
   const f = composeFigure({ drawing: DRAWING, settings: { font: "serif" } });
   const pdf = asText(svgToPdf(f.svg, { widthMm: f.widthMm, heightMm: f.heightMm }));
   assert.ok(/\/F3 [\d.]+ Tf/.test(pdf), "it picked Times");
+});
+
+// --- standing apart from the app ----------------------------------------------------------------
+
+test("CSS variables become the colours they stand for", () => {
+  const theme = { "--ink": "#11161b", "--accent": " #d9541f " };
+  const out = resolveVars('<rect fill="var(--accent)"/><text style="fill:var(--ink)">a</text><line stroke="var(--gone, #ff0000)"/><line stroke="var(--gone)"/>',
+    (n) => theme[n]);
+  assert.ok(!out.includes("var("), out);
+  assert.ok(out.includes('fill="#d9541f"') && out.includes("fill:#11161b") && out.includes('stroke="#ff0000"') && out.includes('stroke="#808080"'));
+  assert.equal(resolveVars("var(--a)", (n) => ({ "--a": "var(--b)", "--b": "#000000" })[n]), "#000000", "a variable that names another is followed");
+});
+
+test("the chosen typeface replaces the view's, but sequence letters stay fixed width", () => {
+  const out = unifyFonts('<text font-family="IBM Plex Sans, sans-serif">a</text><text font-family="ui-monospace, Menlo">ACGT</text>'
+    + '<text style="font-family:Inter;fill:#000000">b</text><text style="font-family:Inter">c</text>');
+  assert.ok(!/Plex|Inter/.test(out), out);
+  assert.ok(out.includes("Menlo"), "the fixed-width face is kept");
+  assert.ok(out.includes('style="fill:#000000"'), "the rest of the style stays");
+  const quoted = unifyFonts('<text style="fill:#000000;font-family:&quot;IBM Plex Mono&quot;, Menlo;font-size:12px">A</text>'
+    + '<text style="font-family:&quot;IBM Plex Sans&quot;, sans-serif;font-size:12px">B</text>');
+  assert.ok(quoted.includes("font-family:'IBM Plex Mono', Menlo;font-size:12px"), quoted);
+  assert.ok(!quoted.includes("Plex Sans") && quoted.includes('style="font-size:12px">B'), quoted);
+  const f = composeFigure({ drawing: parseSvg('<svg viewBox="0 0 100 50"><text font-family="Segoe UI" font-size="10">x</text></svg>'), settings: { font: "serif" } });
+  assert.ok(!f.svg.includes("Segoe"));
+  assert.ok(f.svg.includes("Times"));
+});
+
+test("labels can be set to the figure's text size", () => {
+  const markup = '<text font-size="10">a</text><text font-size="10">b</text><text style="font-size:20px">c</text>';
+  assert.deepEqual(fontSizesIn(markup), [10, 10, 20]);
+  assert.deepEqual(fontSizesIn(scaleFontSizes(markup, 0.5)), [5, 5, 10]);
+  // a 200-unit drawing in a figure 85 mm wide is scaled up; matched labels come out at the text size
+  const drawing = parseSvg('<svg viewBox="0 0 200 100"><text x="1" y="10" font-size="10">Contig 1</text></svg>');
+  const f = composeFigure({ drawing, settings: { widthMm: 85, marginMm: 0, fontSize: 8, labelSize: "match" } });
+  const k = Number(/scale\(([\d.]+)\)/.exec(f.svg)[1]);
+  const size = Number(/<text x="1" y="10" font-size="([\d.]+)"/.exec(f.svg)[1]);
+  assert.ok(Math.abs(size * k - 8) < 0.05, `labels print at ${size * k}`);
+});
+
+test("line weight scales every line in the drawing", () => {
+  const out = scaleStrokes('<line x1="0" y1="0" x2="1" y2="1" stroke="#000000" stroke-width="1"/><path d="M0 0" stroke="#000000"/><rect style="stroke-width:2px"/>', 2);
+  assert.ok(out.includes('stroke-width="2"'));
+  assert.ok(/<path[^>]*stroke-width="2"/.test(out), "a line with no width gets one");
+  assert.ok(out.includes("stroke-width:4px"));
+  assert.equal(scaleStrokes("<line/>", 1), "<line/>");
+});
+
+test("odd palette and label size settings go back to the defaults", () => {
+  const s = normalizeSettings({ palette: "neon", labelSize: "huge", unit: "furlong", format: "gif" });
+  assert.equal(s.palette, "light");
+  assert.equal(s.labelSize, "drawn");
+  assert.equal(s.unit, "mm");
+  assert.equal(s.format, "svg");
+});
+
+test("the PDF honours boxes and clips, and moves text by em", () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><clipPath id="c1"><rect x="0" y="0" width="50" height="50"/></clipPath></defs>'
+    + '<g clip-path="url(#c1)"><rect x="0" y="0" width="80" height="80" fill="#ff0000"/></g>'
+    + '<svg x="20" y="30" width="40" height="10"><rect x="0" y="0" width="5" height="5" fill="#0000ff"/></svg>'
+    + '<text x="0" y="10" dy="0.5em" font-size="10">Hi</text></svg>';
+  const pdf = asText(svgToPdf(svg, { widthMm: 100 * 25.4 / 72 / 96 * 72, heightMm: 100 * 25.4 / 72 / 96 * 72 }));
+  assert.equal((pdf.match(/W n/g) || []).length, 2, "one clip for the clipPath, one for the inner box");
+  assert.ok(pdf.includes("(Hi) Tj"));
+});
+
+test("result bar charts are drawn again as SVG with their words as text", async () => {
+  const { barsSvg, splitSvg } = await import("../chart-figure.js");
+  const b = barsSvg([{ label: "Beta-lactam", frac: 0.5, text: "3", colour: "rgb(217, 84, 31)", note: "two genes", mark: 0.8 },
+    { label: "Tetracycline", frac: 0, text: "0" }]);
+  const d = parseSvg(b);
+  assert.ok(d.width > 0 && d.height > 0);
+  assert.deepEqual(labelsIn(d.inner), ["Beta-lactam", "3", "two genes", "Tetracycline", "0"]);
+  assert.ok(!b.includes("var(") && !/class=/.test(b));
+  const sp = splitSvg([{ label: "chromosome", frac: 0.9, colour: "#2f6fb8", key: "chromosome 4.8 Mb 90%" }, { label: "plasmids", frac: 0.1, colour: "#cf7c10", key: "plasmids 0.5 Mb 10%" }]);
+  assert.deepEqual(labelsIn(parseSvg(sp).inner), ["chromosome 4.8 Mb 90%", "plasmids 0.5 Mb 10%"]);
+  const f = composeFigure({ drawing: parseSvg(sp), settings: { colour: "grey" } });
+  assert.ok(!f.svg.includes("#2f6fb8"), "the colour mode reaches redrawn charts");
+});
+
+test("the scale bar can start where the measured part of the drawing starts", () => {
+  const drawing = parseSvg('<svg viewBox="0 0 1000 100"><rect x="0" y="0" width="10" height="10" fill="#000000"/></svg>');
+  const at = (left) => Number(/<line x1="([\d.]+)"/.exec(composeFigure({ drawing, settings: { marginMm: 0 }, scale: { perPx: 10, unit: "bp", left } }).svg)[1]);
+  assert.ok(at(200) > at(0) + 50, "the bar moved right");
 });

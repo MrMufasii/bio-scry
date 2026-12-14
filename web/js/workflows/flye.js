@@ -80,7 +80,9 @@ flye_fast.install()
     if (values.meta) args.push("--meta");
     if (values.iterations !== "") args.push("-i", String(values.iterations));
     // (the form refuses a coverage limit without a genome size or with --meta, as Flye does)
-    if (values["asm-coverage"] && values["genome-size"] && !values.meta) args.push("--asm-coverage", String(values["asm-coverage"]));
+    // the 40x cap is on unless unticked; unticked, the user's own limit (or none) applies
+    const limit = values["cap-coverage"] ? SUGGESTED : values["asm-coverage"];
+    if (limit && values["genome-size"] && !values.meta) args.push("--asm-coverage", String(limit));
     return args;
   },
 
@@ -91,21 +93,32 @@ flye_fast.install()
     const size = root.querySelector("#genome-size"), meta = root.querySelector("#meta");
     const note = root.querySelector("#asm-coverage-note");
     const usual = note.textContent;
+    const cap = root.querySelector("#cap-coverage"), capNote = root.querySelector("#cap-note");
     const state = { bases: 0, check: null }; // per form: the workflow also runs as a pipeline step
     forms.set(root, state);
     const check = () => {
+      const capped = !!cap?.checked;
+      cov.disabled = capped; // the cap decides while it is ticked
+      if (capNote) {
+        const off = capped && (meta.checked || !genomeBases(size.value));
+        capNote.classList.toggle("warn", off);
+        capNote.textContent = !capped ? "No cap. Set your own coverage limit under Advanced, or leave it empty to use every read."
+          : meta.checked ? "Not applied in metagenome mode: every read is used."
+          : !genomeBases(size.value) ? `Enter a genome size (e.g. 5m) for the cap to apply. Without one, every read is used.`
+          : `The first assembly uses the longest reads up to ${SUGGESTED}x of the genome, which is much faster and lighter. All reads are still used for the steps after it. Untick to set your own coverage.`;
+      }
       cov.setCustomValidity(!cov.value ? "" : meta.checked ? "A coverage limit can't be used with metagenome mode."
         : !genomeBases(size.value) ? "A coverage limit needs a genome size (e.g. 5m)." : "");
       if (cov.validationMessage) cov.closest("details").open = true; // (a browser can't point at a control in a closed section)
       const depth = genomeBases(size.value) ? state.bases / genomeBases(size.value) : 0;
       note.textContent = usual;
-      if (!genomeBases(size.value) && state.bases > DEEP * 5e6 && !cov.value && !meta.checked) {
+      if (!capped && !genomeBases(size.value) && state.bases > DEEP * 5e6 && !cov.value && !meta.checked) {
         // no genome size to judge by: past 100x of a 5 Mb genome, say what the limit needs
         note.textContent = `These reads hold roughly ${(state.bases / 1e9).toFixed(1)} Gb, far more than a bacterial genome needs. `
           + `Enter the genome size above (e.g. 5m) and a coverage limit of ${SUGGESTED} here to make the first assembly much faster; all reads are still used for the steps after it.`;
         cov.closest("details").open = true;
       }
-      if (depth > DEEP && !cov.value && !meta.checked) {
+      if (!capped && depth > DEEP && !cov.value && !meta.checked) {
         note.textContent = `These reads are roughly ${Math.round(depth / 10) * 10}x this genome, far more than the first assembly needs. `;
         const use = document.createElement("button");
         use.type = "button"; use.className = "link"; use.textContent = `Use a coverage limit of ${SUGGESTED}`;
@@ -115,7 +128,8 @@ flye_fast.install()
       }
     };
     state.check = check;
-    for (const el of [cov, size, meta]) { el.addEventListener("input", check); el.addEventListener("change", check); }
+    cap?.addEventListener("change", () => { if (!cap.checked) { cov.closest("details").open = true; cov.focus(); } });
+    for (const el of [cov, size, meta, cap].filter(Boolean)) { el.addEventListener("input", check); el.addEventListener("change", check); }
     check();
   },
 

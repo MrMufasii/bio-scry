@@ -175,7 +175,7 @@ const SHARE_DRIVER_FILE = 1 << 20;
 export function driverBytes(FS, path) {
   // A file that already lives on disk travels as the reference it is: no copy,
   // and nothing of it in memory on either side.
-  const ref = DF.takeRef(FS, path);
+  const ref = DF.diskOn() ? DF.takeRef(FS, path) : null;
   if (ref) return ref;
   const size = FS.stat(path).size;
   return size >= SHARE_DRIVER_FILE ? sharedView(FS, path) : FS.readFile(path);
@@ -221,7 +221,10 @@ export function fileStamp(FS, path) {
  */
 export async function applyChanges(hostFS, changed, sync) {
   // Files the tool left on disk: opened here, read as this driver asks for them.
-  const files = await DF.openRefs(changed.map(([, d]) => d));
+  // Only then is there anything to wait for: without them the files are in the
+  // driver's filesystem when this returns, as before (pyenv.js calls it without
+  // waiting, and its driver may read them at once).
+  const files = changed.some(([, d]) => DF.isRef(d)) ? await DF.openRefs(changed.map(([, d]) => d)) : null;
   for (const [path, data, key] of changed) {
     mkdirTree(hostFS, dirname(path));
     // (the bytes came in a message: the driver's now, kept without a copy)
@@ -394,7 +397,8 @@ function endHost(h) {
 function newHost(pipe = false, first = false) {
   const i = hostCount++;
   mark("host " + i + " start");
-  const worker = new Worker(new URL("./tool-host.js", import.meta.url),
+  // (the disk layer's switch travels in the URL: a worker's location is its own)
+  const worker = new Worker(new URL("./tool-host.js" + (DF.diskOn() ? "?disk=1" : ""), import.meta.url),
     { type: "module", name: pipe ? "tool-host-pipe-" + i : first ? "tool-host" : "tool-host-" + i });
   const h = { worker, busy: 0, inputs: new Set(), pipe, first, threads: new Map(), i };
   worker.onmessage = (e) => {
@@ -1010,7 +1014,8 @@ const canReadLazily = typeof FileReaderSync === "function";
 /** Place `file` at `path` as a read-only file whose bytes are read on demand
  * (the same reader serves files that live in the browser's storage: diskfiles.js). */
 function lazyFile(FS, path, file) {
-  return DF.lazyNode(FS, path, file);
+  // (with the disk layer off, the default, the reader this engine had before it)
+  return DF.diskOn() ? DF.lazyNode(FS, path, file) : lazyFileOld(FS, path, file);
 }
 function lazyFileOld(FS, path, file) {
   const node = FS.mknod(path, 0o100444, 0); // a regular MEMFS file, read-only

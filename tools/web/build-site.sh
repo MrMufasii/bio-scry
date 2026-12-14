@@ -66,7 +66,7 @@ fi
     echo "// written by tools/web/build-site.sh"
     echo "globalThis.BENCHTOP_CONFIG = {"
     if [ -z "$BRAND" ]; then echo "  legal: true,"
-    else echo "  brand: { name: \"$BRAND_NAME\", slug: \"$BRAND_SLUG\", ext: \"$BRAND_EXT\", site: \"$BRAND_SITE\", mark: \"brand/$BRAND_MARK\"${BRAND_NOTICE:+, notice: [\"$BRAND_NOTICE\", \"$BRAND_NOTICE_FULL\"]} },"; fi
+    else echo "  brand: { name: \"$BRAND_NAME\", slug: \"$BRAND_SLUG\", ext: \"$BRAND_EXT\", site: \"$BRAND_SITE\", mark: \"brand/$BRAND_MARK\"${BRAND_ACCENT:+, accent: \"$BRAND_ACCENT\"}${BRAND_NOTICE:+, notice: [\"$BRAND_NOTICE\", \"$BRAND_NOTICE_FULL\"]} },"; fi
     [ -n "${SOURCE_URL:-}" ] && echo "  sourceUrl: \"$SOURCE_URL\","
     if [ -n "${DATA_BASE:-}" ]; then
         B="${DATA_BASE%/}"

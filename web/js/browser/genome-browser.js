@@ -328,6 +328,10 @@ export function createGenomeBrowser({ doc = false, tools = null } = {}) {
         isCds && { label: "Copy protein translation", run: tryCopy(async () => translate(await basesOf(r, item)).replace(/\*$/, ""), "the protein") },
         "-",
         { label: "Open in sequence editor", title: "Add this stretch to the sequence library and open it", run: () => toSeqEditor(r, item).catch((e) => toast(String(e.message || e))) },
+        isCds && { label: "Open as a protein document", title: "Mass, pI, hydropathy, peptides and motifs of the translation",
+          run: () => Promise.all([basesOf(r, item), import("../views/protein.js")])
+            .then(([dna, m]) => m.openProteinFromCds({ name: nameOf(item, r) || locText(r), dna, origin: `translated from ${locText(r)}` }))
+            .catch((e) => toast(String(e.message || e))) },
         { label: "Add bookmark", run: bookmark(r, nameOf(item, r)) },
       ]);
       return;

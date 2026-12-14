@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as archive from "../archive.js";
 import { writeZip } from "../../lib/zipstream.js";
+import { PREF_KEYS } from "../store.js";
 
 const blobOf = (text) => new Blob([text]);
 
@@ -129,7 +130,7 @@ test("write a project, read it back, and everything is there", async () => {
 });
 
 test("a file that is not a project, and one that was damaged", async () => {
-  await assert.rejects(() => archive.inspect(new Blob(["not a zip at all"])), /not a .* project file/);
+  await assert.rejects(() => archive.inspect(new Blob(["not a zip at all"])), /not a project file/);
   const dump = synthetic();
   const { entries } = archive.pack(dump, { name: "Ward A" });
   const file = await writeToBlob(entries);
@@ -164,4 +165,73 @@ test("a project that is too large for one file is refused before anything is wri
   const dump = synthetic();
   dump.blobs.push({ key: "1:out:assemble:flye:huge.fasta", blob: { size: 4.2e9, name: null, type: "" } });
   assert.throws(() => archive.pack(dump, { name: "Ward A" }), /over 4 GB/);
+});
+
+test("by default everything goes in, logs too", () => {
+  const dump = synthetic();
+  const { manifest } = archive.pack(dump, { name: "Ward A" });
+  assert.equal(manifest.excluded.length, 0);
+  assert.equal(manifest.files.length, dump.blobs.length);
+  assert.ok(manifest.parts.every((p) => p.included));
+});
+
+test("a tool result too large to keep is named as missing", () => {
+  const dump = synthetic();
+  dump.records.find((r) => r.id === "tool:amr").tooBig = [{ name: "hits.bam", size: 700 << 20 }];
+  const { manifest } = archive.pack(dump, { name: "Ward A" });
+  const m = manifest.missing.find((x) => x.name === "hits.bam");
+  assert.ok(m, "named");
+  assert.equal(m.what, "result");
+  assert.equal(m.where, "amr");
+});
+
+test("the open tabs, the split, the genome view, the variant list and figure settings travel", () => {
+  for (const k of ["tabs", "genome", "recent", "vcmp", "figure"]) assert.ok(PREF_KEYS.includes(k), k);
+});
+
+test("the file name keeps only safe characters", () => {
+  assert.match(archive.fileNameFor("Ward A / run 2"), /^Ward_A_run_2\.\w+$/);
+});
+
+test("a project file carries its pipelines; opened elsewhere, they are taken in without losing one", async () => {
+  const dump = synthetic();
+  const mine = { id: "pA", name: "Ward routine", note: "", steps: ["qc", "assemble", "quality"], method: { long: "raven" }, settings: { qc: { "min-len": "50" } } };
+  dump.settings = { pipeline: "pA", pipelines: [mine, { id: "pL", name: "This project's pipeline", steps: ["qc"], local: true }] };
+  dump.records[0].pipelineId = "pL";
+  // saving puts the library's current version of a carried pipeline in the file
+  const edited = { ...mine, steps: ["qc", "assemble"] };
+  assert.deepEqual(archive.freshCarried(dump.settings, [edited]).pipelines[0].steps, ["qc", "assemble"]);
+  assert.ok(archive.freshCarried(dump.settings, [edited]).pipelines[1].local, "the project's own is left as it is");
+  const { entries } = archive.pack(dump, { name: "Ward A" });
+  const info = await archive.inspect(await writeToBlob(entries));
+  assert.deepEqual(info.manifest.settings.pipelines.map((p) => p.id), ["pA", "pL"]);
+  assert.equal(info.manifest.records[0].pipelineId, "pL");
+
+  // another computer that has never seen it: added, ids as they were
+  let saved = null;
+  const fresh = archive.takePipelines({ settings: info.manifest.settings, records: info.manifest.records }, { from: "Ward A", library: [], save: (l) => { saved = l; } });
+  assert.deepEqual(saved.map((p) => p.id), ["pA"]);
+  assert.equal(fresh.settings.pipeline, "pA");
+  assert.equal(fresh.records[0].pipelineId, "pL", "a sample on the project's own pipeline keeps it");
+
+  // a computer where pA was changed since: both kept, the file's under a new id and a clear name
+  const here = [{ ...mine, steps: ["qc"] }];
+  const both = archive.takePipelines({ settings: info.manifest.settings, records: info.manifest.records }, { from: "Ward A", library: here, save: (l) => { saved = l; } });
+  assert.equal(saved.length, 2);
+  const theirs = saved.find((p) => p.id !== "pA");
+  assert.equal(theirs.name, "Ward routine (from Ward A)");
+  assert.deepEqual(theirs.steps, ["qc", "assemble", "quality"]);
+  assert.equal(both.settings.pipeline, theirs.id, "the project's default follows its own version");
+  assert.deepEqual(saved.find((p) => p.id === "pA").steps, ["qc"], "the one here is untouched");
+
+  // its samples added to another project: they keep running the file's way
+  const merged = archive.takePipelines({ settings: info.manifest.settings, records: info.manifest.records }, { from: "Ward A", withLocal: true, library: [mine], save: (l) => { saved = l; } });
+  const local = saved.find((p) => p.name === "Pipeline of Ward A");
+  assert.ok(local);
+  assert.equal(merged.records[0].pipelineId, local.id);
+
+  // an old project file with steps switched off: its own pipeline, as its default
+  const old = archive.takePipelines({ settings: { off: ["annotate"] }, records: [] }, { from: "Old", library: [], save: () => {} });
+  const p = old.settings.pipelines.find((x) => x.id === old.settings.pipeline);
+  assert.ok(p.local && !p.steps.includes("annotate"));
 });

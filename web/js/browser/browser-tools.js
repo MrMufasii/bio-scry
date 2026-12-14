@@ -1012,6 +1012,19 @@ const api = {
     onClick("#gbt-go", "Going", async () => { const t = await getTarget(); if ($("#gbt-region").value.trim()) await goTo(t, false); });
     $("#gbt-use-view").addEventListener("click", () => { region.value = ""; T.selectedName = ""; updateResolved(); status(""); });
     onClick("#gbt-bookmark", "Adding a bookmark", () => addBookmark(""));
+    onClick("#gbt-fig", "Saving the picture", async () => {
+      // this panel's own browser: with several genomes open, T points at the last one wired
+      const b = getBrowser();
+      if (!b?.figure) throw new Error("Nothing to save yet.");
+      const [{ saveFigure }, { inLightTheme }] = await Promise.all([import("../ui/figure.js"), import("../lib/svgexport.js")]);
+      const first = inLightTheme(() => b.figure());
+      const loc = b.locus?.();
+      // in a genome document the document's name is the title; the plain browser has none
+      const title = root?.closest(".view")?.querySelector(".doc-head h1")?.textContent?.trim() || "";
+      saveFigure({ key: "genome", name: [title, loc ? `${loc.chr}_${loc.start + 1}-${loc.end}` : ""].filter(Boolean).join("-") || "genome", title,
+        defaults: { legend: "below", column: "double", widthMm: 178, labelSize: "match" },
+        render: () => b.figure().svg, scale: { perPx: first.perPx, unit: "bp", left: first.left }, legend: first.legend });
+    });
     onClick("#gbt-svg", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.saveSvg) throw new Error("Nothing to save yet."); b.saveSvg("genome-browser.svg"); });
     onClick("#gbt-png", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.savePng) throw new Error("Nothing to save yet."); await b.savePng("genome-browser.png"); });
 

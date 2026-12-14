@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { proteinStats, mass, hydropathy, KD } from "../protein.js";
 import { profile, eminiProfile, foldIndex, antigenicIndex, membraneSegments, signalPeptide,
   digest, cutSites, prositeToRegex, findPattern, helicalWheel, runsOver, mz,
-  HOPP, CF_HELIX, CF_SHEET, EMINI_DELTA } from "../protein-analysis.js";
+  HOPP, CF_HELIX, CF_SHEET, EMINI_DELTA, instabilityIndex, pIBjellqvist, chargeBjellqvist } from "../protein-analysis.js";
 
 const near = (a, b, eps) => assert.ok(Math.abs(a - b) < eps, `${a} is not within ${eps} of ${b}`);
 
@@ -170,4 +170,23 @@ test("runs over a cut-off are found with their ends", () => {
   assert.deepEqual(runsOver(list, 3, 3), [{ start: 3, end: 5 }]);
   assert.deepEqual(runsOver(list, 3, 4), []);
   assert.deepEqual(runsOver(list, 3, 2, { below: true }), [{ start: 1, end: 2 }, { start: 6, end: 7 }]);
+});
+
+// Hen egg-white lysozyme, mature chain (UniProt P00698, residues 19-147). ExPASy
+// ProtParam: 14313.14 Da, pI 9.32, extinction 37470 / 37970, instability 16.09,
+// GRAVY -0.472, aliphatic index 65.12.
+const LYSOZYME = "KVFGRCELAAAMKRHGLDNYRGYSLGNWVCAAKFESNFNTQATNRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIPCSALLSSDITASVNCAKKIVSDGNGMNAWVAWRNRCKGTDVQAWIRGCRL";
+
+test("lysozyme and ubiquitin match ProtParam's pI and instability index", () => {
+  near(pIBjellqvist(LYSOZYME), 9.32, 0.01);
+  near(pIBjellqvist(UBIQUITIN), 6.56, 0.01);
+  near(chargeBjellqvist(UBIQUITIN, pIBjellqvist(UBIQUITIN)), 0, 1e-6);
+  near(instabilityIndex(LYSOZYME), 16.09, 0.01);
+  near(instabilityIndex(UBIQUITIN), 36.06, 0.01);
+  const s = proteinStats(LYSOZYME);
+  near(s.mass, 14313.14, 0.05);
+  assert.equal(s.extinction.reduced, 37470);
+  assert.equal(s.extinction.cystines, 37970);
+  near(s.gravy, -0.472, 0.001);
+  near(s.aliphatic, 65.12, 0.01);
 });

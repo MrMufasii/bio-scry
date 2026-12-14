@@ -9,23 +9,17 @@ import { h, fill, download, toast, pref } from "./dom.js";
 import { dialog } from "./overlay.js";
 import { inLightTheme, svgToString } from "../lib/svgexport.js";
 import { COLUMNS, DPI_CHOICES, FONT_CHOICES, DEFAULTS, normalizeSettings, parseSvg, labelsIn,
-  composeFigure, composePanels, fontCss, toMm, fromMm, mmToPx, unitsToMm } from "../lib/figure-core.js";
+  composeFigure, composePanels, fontCss, toMm, fromMm, mmToPx, unitsToMm, resolveVars } from "../lib/figure-core.js";
 import { svgToPdf } from "../lib/figure-pdf.js";
 
 // --- what a project remembers ------------------------------------------------------------------
 
-let projectId = "default";
-(async () => {
-  try {
-    const mod = await import("../core/project.js");
-    projectId = mod.projects?.current?.()?.id || "default";
-  } catch { /* the figure dialog still works without a project */ }
-})();
-
-const prefKey = () => `figure.${projectId}`;
-function loadSettings(key) {
+// The open project is read each time, so switching projects switches the settings too.
+const prefKey = () => `figure.${pref.get("project", "default") || "default"}`;
+function loadSettings(key, defaults = {}) {
   const all = pref.get(prefKey(), {}) || {};
-  return normalizeSettings({ ...(all.all || {}), ...(all[key] || {}), title: "", caption: "", panel: "" });
+  // a view's own starting choices count until this kind of figure has been saved once
+  return normalizeSettings({ ...(all.all || {}), ...(all[key] ? {} : defaults), ...(all[key] || {}), title: "", caption: "", panel: "" });
 }
 function saveSettings(key, s) {
   const all = pref.get(prefKey(), {}) || {};
@@ -69,22 +63,31 @@ function availableFonts() {
 
 // --- making the drawing -----------------------------------------------------------------------
 
-/** The view's picture as markup with real colours in it, taken in the light theme. */
-function drawingOf(spec, opts) {
-  return inLightTheme(() => {
+/**
+ * The view's picture as markup with real colours in it: taken in the light theme unless
+ * the screen's own colours were asked for, with every CSS variable written out.
+ */
+function drawingOf(spec, opts, palette = "light") {
+  const take = () => {
     const got = spec.render(opts);
-    if (typeof got === "string") return parseSvg(got);
     if (!got) throw new Error("There is nothing to save yet.");
-    let holder = null;
-    try {
-      if (!got.isConnected) {
-        holder = h("div", { style: "position:fixed;left:-10000px;top:0;visibility:hidden" });
-        holder.append(got);
-        document.body.append(holder);
-      }
-      return parseSvg(svgToString(got, { background: null, padding: 0 }));
-    } finally { holder?.remove(); }
-  });
+    let text;
+    if (typeof got === "string") text = got;
+    else {
+      let holder = null;
+      try {
+        if (!got.isConnected) {
+          holder = h("div", { style: "position:fixed;left:-10000px;top:0;visibility:hidden" });
+          holder.append(got);
+          document.body.append(holder);
+        }
+        text = svgToString(got, { background: null, padding: 0 });
+      } finally { holder?.remove(); }
+    }
+    const root = getComputedStyle(document.documentElement);
+    return parseSvg(resolveVars(text, (name) => root.getPropertyValue(name)));
+  };
+  return palette === "screen" ? take() : inLightTheme(take);
 }
 
 const safeName = (s) => String(s || "figure").replace(/[^\w.() -]+/g, "_").slice(0, 60) || "figure";
@@ -125,10 +128,11 @@ async function svgToPngBlob(svgText, widthMm, heightMm, dpi, background) {
  *   legend,         [{ label, colour }]
  *   scale,          { perPx, unit } for a scale bar, or nothing
  *   tree,           true if the support-value choice should be offered
+ *   defaults,       settings to start with until this kind of figure is saved once
  * }
  */
 export function saveFigure(spec) {
-  const s = loadSettings(spec.key || "figure");
+  const s = loadSettings(spec.key || "figure", spec.defaults);
   if (spec.title) s.title = spec.title;
   if (spec.caption) s.caption = spec.caption;
   const legend = spec.legend || [];
@@ -161,7 +165,7 @@ export function saveFigure(spec) {
   const later = () => { clearTimeout(timer); timer = setTimeout(update, 120); };
 
   function rebuildDrawing() {
-    drawing = drawingOf(spec, { support: s.support, scaleBar: s.scaleBar });
+    drawing = drawingOf(spec, { support: s.support, scaleBar: s.scaleBar }, s.palette);
     labels = labelsIn(drawing.inner);
     for (const k of Object.keys(s.renames)) if (!labels.includes(k)) delete s.renames[k];
     s.hidden = s.hidden.filter((k) => labels.includes(k));
@@ -210,6 +214,9 @@ export function saveFigure(spec) {
       h("div.fig-row",
         line("Colours", pick([["colour", "Colour"], ["grey", "Greyscale"], ["cb", "Colour-blind safe"]], s.colour, (v) => { s.colour = v; later(); })),
         line("Background", pick([["white", "White"], ["none", "See-through"]], s.background, (v) => { s.background = v; later(); }))),
+      h("div.fig-row",
+        line("Palette", pick([["light", "Light"], ["screen", "As on screen"]], s.palette, (v) => { s.palette = v; drawing = null; later(); })),
+        line("Labels in the picture", pick([["drawn", "As drawn"], ["match", "At the text size"]], s.labelSize, (v) => { s.labelSize = v; later(); }))),
       h("div.fig-group",
         line("Title", textInput(s.title, (v) => { s.title = v; later(); })),
         line("Caption", textArea(s.caption, (v) => { s.caption = v; later(); })),
@@ -220,7 +227,9 @@ export function saveFigure(spec) {
       h("div.fig-group",
         scale || spec.treeScale ? check("Show a scale bar", s.scaleBar, (v) => { s.scaleBar = v; if (spec.treeScale) drawing = null; later(); }) : null,
         spec.tree ? check("Show support values", s.support, (v) => { s.support = v; drawing = null; later(); }) : null),
-      labelBox);
+      labelBox,
+      kept.length ? h("div.fig-group", h("button.btn.quiet", { type: "button", onclick: () => openComposer() },
+        `Combine kept figures (${kept.length})…`)) : null);
     renderLabels();
   }
 
@@ -282,6 +291,7 @@ export function saveFigure(spec) {
     kept.push({ id: `${Date.now()}-${kept.length}`, label: s.panel || String.fromCharCode(65 + kept.length),
       title: s.title || spec.title || spec.name || "Figure", svg: built.svg, widthMm: built.widthMm, heightMm: built.heightMm });
     toast(`Kept for a multi-panel figure (${kept.length} so far)`, { label: "Combine…", run: () => openComposer() });
+    renderControls();
     return false;
   }
 
@@ -306,7 +316,9 @@ export function saveFigure(spec) {
 /** Put two or more kept figures together in a grid and save them as one file. */
 export function openComposer() {
   const chosen = new Set(kept.map((f) => f.id));
-  const opts = { columns: 2, widthMm: 178, gapMm: 4, format: "svg", dpi: 300, background: "white", labels: true };
+  const opts = { columns: 2, widthMm: 178, gapMm: 4, format: "svg", dpi: 300, background: "white", labels: true,
+    ...(pref.get(prefKey(), {})?.panels || {}) };
+  const remember = () => pref.set(prefKey(), { ...(pref.get(prefKey(), {}) || {}), panels: { ...opts } });
   const preview = h("div.fig-preview");
   const note = h("p.fig-note");
   const list = h("div.fig-panel-list");
@@ -351,12 +363,16 @@ export function openComposer() {
         h("div.fig-row",
           h("label.field.fig-field", h("span.label", "Gap (mm)"), numberInput(opts.gapMm, 0, 40, (v) => { opts.gapMm = v; update(); }, 0.5)),
           h("label.field.fig-field", h("span.label", "Save as"), selectInput([["svg", "SVG (vector)"], ["pdf", "PDF (vector)"], ["png", "PNG (picture)"]], opts.format, (v) => { opts.format = v; }))),
+        h("div.fig-row",
+          h("label.field.fig-field", h("span.label", "Resolution"), selectInput(DPI_CHOICES.map((d) => [String(d), `${d} dpi`]), String(opts.dpi), (v) => { opts.dpi = Number(v); })),
+          h("label.field.fig-field", h("span.label", "Background"), selectInput([["white", "White"], ["none", "See-through"]], opts.background, (v) => { opts.background = v; update(); }))),
         h("label.check", checkbox(opts.labels, (v) => { opts.labels = v; update(); }), "Letter each panel"))),
     buttons: [
       { label: "Close" },
       { label: "Forget the kept figures", run: () => { clearKeptFigures(); chosen.clear(); renderList(); update(); return false; } },
       { label: "Save", primary: true, run: async () => {
         if (!built) { toast("Pick two or more figures."); return false; }
+        remember();
         try {
           if (opts.format === "svg") download("figure-panels.svg", new Blob([built.svg], { type: "image/svg+xml" }));
           else if (opts.format === "pdf") download("figure-panels.pdf", new Blob([svgToPdf(built.svg, { widthMm: built.widthMm, heightMm: built.heightMm, title: "Figure" })], { type: "application/pdf" }));

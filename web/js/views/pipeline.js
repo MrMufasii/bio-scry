@@ -4,7 +4,8 @@ import { h, fill, icon, clock, plural, toast, STATUS } from "../ui/dom.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
 import { missing } from "../core/runner.js";
-import { runPipelines, stopSample, sampleDot, dataText } from "./common.js";
+import { menu } from "../ui/overlay.js";
+import { runPipelines, stopSample, sampleDot, dataText, sampleMenu, choosePipeline, pipelineText } from "./common.js";
 
 /** The board's columns: [id, label, the step keys that fall in it]. */
 const COLUMNS = [
@@ -24,11 +25,11 @@ export function flow(s, { compact = false } = {}) {
   const node = (d) => {
     const st = project.statusOf(s, d.key);
     const step = project.peekStep(s, d.key);
-    const off = project.isOff(d.key) && st !== "done";
+    const off = project.isOff(s, d.key) && st !== "done";
     const sub = st === "running" ? `${step.stage || "starting"} · ${clock(step.seconds)}`
       : st === "done" ? clock(step.seconds)
         : st === "skipped" ? s.skipped[d.key] : st === "waiting" ? project.waitingOn(s, d.key) || STATUS[st]
-          : st === "failed" && step?.stopped ? "Stopped" : off ? "Off in the pipeline" : STATUS[st] || "";
+          : st === "failed" && step?.stopped ? "Stopped" : off ? "Off in this pipeline" : STATUS[st] || "";
     return h("a.flow-node", { href: `#/s/${s.id}/${d.key}`, "data-st": st, "data-off": off ? "" : null, title: `${d.label}: ${sub || STATUS[st] || st}` },
       h("span.dot", { "data-st": st }), h("span.flow-label", d.label), compact ? null : h("span.flow-sub", sub));
   };
@@ -63,17 +64,17 @@ export function pipelineView(main) {
 
   function update() {
     const list = project.samples;
-    const states = list.map((s) => project.stepDefs(s).filter((d) => !project.isOff(d.key)).map((d) => project.statusOf(s, d.key))); // steps turned off do not count
+    const states = list.map((s) => project.stepDefs(s).filter((d) => !project.isOff(s, d.key)).map((d) => project.statusOf(s, d.key))); // steps turned off do not count
     const complete = states.filter((sts) => sts.length && sts.every((x) => x === "done")).length;
     const partial = states.filter((sts) => sts.includes("skipped")).length;
     const seconds = list.reduce((a, s) => a + project.stepDefs(s).reduce((b, d) => { const st = project.peekStep(s, d.key); return b + (st?.state === "done" ? st.seconds || 0 : 0); }, 0), 0);
     const running = list.filter(project.isBusy).length;
-    const todo = list.filter((s) => !s.pipeline && project.stepDefs(s).some((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)) && !project.isOff(d.key)));
-    const off = project.PIPELINE_STEPS.filter((p) => project.settings.off.includes(p.id));
+    const todo = list.filter((s) => !s.pipeline && project.stepDefs(s).some((d) => !["done", "running", "queued"].includes(project.statusOf(s, d.key)) && !project.isOff(s, d.key)));
+    const def = project.defaultPipeline();
     fill(sub, list.length ? [`${complete} of ${plural(list.length, "sample")} complete`, partial ? ` · ${partial} with skipped steps` : "", running ? ` · ${running} running or queued` : "", seconds ? ` · ${clock(seconds)} of computing so far` : "",
-      off.length ? [` · turned off: ${off.map((p) => p.label).join(", ")}`] : "", "."] : "Each sample's steps, side by side.");
+      ` · default pipeline: `, h("a", { href: "#/pipelines" }, def.name), "."] : "Each sample's steps, side by side.");
     fill(actions,
-      h("button.btn", { type: "button", onclick: () => app.pipelineSettings() }, "Pipeline settings"),
+      h("a.btn", { href: "#/pipelines", title: "The steps, assembler and settings each pipeline uses" }, "Pipelines"),
       running ? h("button.btn", { type: "button", onclick: () => list.forEach(stopSample) }, icon("stop"), "Stop all") : null,
       h("button.btn.primary", { type: "button", disabled: !todo.length || missing.length > 0, onclick: () => runPipelines(todo) }, icon("play"),
         todo.length && todo.length < list.length ? `Run ${plural(todo.length, "unfinished sample")}` : "Run all pipelines"));
@@ -89,7 +90,7 @@ export function pipelineView(main) {
       return h("td", defs.map((d) => {
         const st = project.statusOf(s, d.key);
         const step = project.peekStep(s, d.key);
-        const off = project.isOff(d.key) && st !== "done";
+        const off = project.isOff(s, d.key) && st !== "done";
         const text = st === "running" ? clock(step.seconds) : st === "done" ? clock(step.seconds) : st === "failed" && step?.stopped ? "stopped"
           : off ? "off" : st === "waiting" ? "waiting" : st === "ready" ? "to run" : (STATUS[st] || st).toLowerCase();
         const why = st === "skipped" ? s.skipped[d.key] : st === "waiting" ? project.waitingOn(s, d.key) : st === "done" ? s.facts.notes?.[d.key] : st === "running" ? step.stage : "";
@@ -102,8 +103,10 @@ export function pipelineView(main) {
         const n = list.reduce((a, s) => a + project.stepDefs(s).filter((d) => keys.includes(d.key) && RUNNABLE.has(project.statusOf(s, d.key)) && !project.waitingOn(s, d.key)).length, 0);
         return h("th", h("span", label), n ? h("button.link", { type: "button", title: `Run ${label} for the ${plural(n, "sample")} ready for it`, onclick: () => runColumn(keys, label) }, `Run ${n}`) : null);
       }), h("th.board-act"))),
-      h("tbody", list.map((s) => h("tr",
-        h("th", h("a", { href: `#/s/${s.id}` }, sampleDot(s), h("span.board-name", s.name)), h("small", [s.meta?.group, dataText(s)].filter(Boolean).join(" · "))),
+      h("tbody", list.map((s) => h("tr", { oncontextmenu: (e) => { e.preventDefault(); menu({ x: e.clientX, y: e.clientY }, sampleMenu([s])); } },
+        h("th", h("a", { href: `#/s/${s.id}` }, sampleDot(s), h("span.board-name", s.name)), h("small", [s.meta?.group, dataText(s)].filter(Boolean).join(" · "),
+          // a sample with a pipeline of its own says which (click to change)
+          pipelineText(s) ? h("button.tag.pipe-tag", { type: "button", title: `Pipeline: ${pipelineText(s)}. Click to change`, disabled: project.isBusy(s), onclick: () => choosePipeline([s]) }, pipelineText(s)) : null)),
         used.map(([, , keys]) => cell(s, keys)),
         h("td.board-act", s.pipeline || project.isBusy(s)
           ? h("button.btn.quiet", { type: "button", title: `Stop ${s.name}`, "aria-label": `Stop ${s.name}`, onclick: () => stopSample(s) }, icon("stop"))

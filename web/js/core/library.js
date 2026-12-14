@@ -59,6 +59,42 @@ export async function addSequence(rec, { folder = "", origin = "", tags = [], co
   return row;
 }
 
+/**
+ * Add several sequences as one step, which Undo takes back together: a designed set of
+ * primers, or a product and the primers that make it. `label` is what Undo says it does.
+ * Returns the rows added.
+ */
+export async function addSequences(list, { label = "add to the library", ...opts } = {}) {
+  const rows = [];
+  for (const rec of list) rows.push(await addSequence(rec, opts));
+  if (!rows.length) return rows;
+  let gone = false;
+  const take = () => {
+    for (const row of rows) {
+      const i = sequences.indexOf(row);
+      if (i >= 0) sequences.splice(i, 1);
+      store.hide(row.id);
+    }
+    changed();
+  };
+  const back = () => {
+    for (const row of rows) if (!sequences.includes(row)) { store.unhide(row.id); sequences.push(row); }
+    changed();
+  };
+  undo.push({ label,
+    undo: take,
+    redo: back,
+    drop: () => {
+      if (gone) return;
+      gone = true;
+      for (const row of rows) {
+        if (sequences.includes(row)) continue;
+        store.drop(row.id).catch((err) => console.warn("not deleted:", err));
+      }
+    } });
+  return rows;
+}
+
 /** Change a sequence: any of its details, and its letters and features together. */
 export async function updateSequence(id, patch) {
   const row = sequences.find((s) => s.id === id);

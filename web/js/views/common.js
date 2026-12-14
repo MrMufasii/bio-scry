@@ -1,7 +1,7 @@
 // Pieces several views share: a sample's state, its chips, its menu.
 import { buildReport } from "../core/report.js";
 import { h, toast, download, plural, STATUS } from "../ui/dom.js";
-import { ask } from "../ui/overlay.js";
+import { ask, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
 import * as undoStack from "../core/undo.js";
@@ -57,6 +57,41 @@ export async function setGroup(list) {
     label: known.length ? `Group (in use: ${known.slice(0, 6).join(", ")}${known.length > 6 ? "…" : ""}). Leave empty for none` : "Group, e.g. an outbreak, a ward or a batch", value: now.length === 1 ? now[0] : "", action: "Set", allowEmpty: true });
   if (name == null) return;
   project.setMeta(list, { group: name });
+}
+
+/** The pipeline a sample runs, in words: "Assembly only" (or "Full, the project's default"). */
+export function pipelineText(s, { always = false } = {}) {
+  const p = project.pipelineOf(s);
+  if (s.pipelineId && project.pipelineById(s.pipelineId)) return p.name;
+  return always ? `${p.name} (the project's default)` : "";
+}
+
+/** Choose the pipeline of one or several samples (or the project's default for them). Undoable. */
+export function choosePipeline(list) {
+  if (!list.length) return;
+  const busy = list.filter(project.isBusy);
+  if (busy.length) return toast(`${busy[0].name} is running. Stop it first.`);
+  const own = new Set(list.map((s) => (s.pipelineId && project.pipelineById(s.pipelineId) ? s.pipelineId : "")));
+  const now = own.size === 1 ? [...own][0] : null;
+  const def = project.defaultPipeline();
+  const name = "pipe-" + Math.random().toString(36).slice(2);
+  const row = (id, label, note) => h("label.check-row",
+    h("input", { type: "radio", name, value: id, checked: now === id }),
+    h("div", h("span.label", label), note ? h("p.hint", note) : null));
+  const body = [
+    h("p.dialog-lede", list.length > 1 ? `${list.length} samples: ${list.slice(0, 4).map((s) => s.name).join(", ")}${list.length > 4 ? "…" : ""}.` : `What "Run pipeline" does for ${list[0].name}. Steps that have run stay as they are.`),
+    h("div.check-rows.pipe-choice",
+      row("", `The project's default (${def.name})`, "Follows the default when it changes."),
+      project.pipelineList().map(({ p }) => row(p.id, p.name, p.note))),
+    h("p.hint", h("a", { href: "#/pipelines", onclick: () => d.close() }, "Edit pipelines")),
+  ];
+  const d = dialog({ title: list.length > 1 ? `Pipeline for ${list.length} samples` : `Pipeline for ${list[0].name}`, body, buttons: [
+    { label: "Cancel" },
+    { label: "Use", primary: true, run: () => {
+      const picked = d.el.querySelector(`input[name="${name}"]:checked`);
+      if (!picked) return false;
+      try { project.setSamplePipeline(list, picked.value || null); } catch (err) { toast(String(err.message || err)); }
+    } }] });
 }
 
 /** The fields for a sample's details, saved as they are changed. */
@@ -126,6 +161,7 @@ export function sampleMenu(list) {
     one && { label: "Add files…", run: () => app.chooseFiles(one) },
     one && { label: "Rename…", key: "F2", run: () => renameSample(one) },
     { label: list.length > 1 ? `Set the group of ${list.length} samples…` : "Set group…", run: () => setGroup(list) },
+    { label: list.length > 1 ? `Pipeline for ${list.length} samples…` : "Pipeline…", disabled: list.some(project.isBusy), run: () => choosePipeline(list) },
     list.length > 1 && { label: "Merge into one sample", title: "The selected samples are one isolate: put their files together",
       disabled: list.some(project.isBusy), run: () => project.mergeSamples(list[0], list.slice(1)) },
     "-",

@@ -87,7 +87,7 @@ export class PageClient {
     if (input) transfer.push(input.buffer);
     const opts = { ...this.toolOpts, cwd: cwd || undefined };
     const res = await this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer);
-    applyChanges(this.FS, res.changed, this.sync);
+    await applyChanges(this.FS, res.changed, this.sync); // (waits only for files on disk)
     return { code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order };
   }
 
@@ -110,8 +110,8 @@ export class PageClient {
     const pipe = createPipe();
     const opts = { ...this.toolOpts, cwd: cwd || undefined, pipeOut: pipe };
     const done = this.request("tool", { name, args: argv, stdin: input, bundle, env: this.env, opts }, transfer)
-      .then((res) => {
-        applyChanges(this.FS, res.changed, this.sync);
+      .then(async (res) => {
+        await applyChanges(this.FS, res.changed, this.sync);
         return { code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order };
       });
     done.catch(() => {}); // (biobridge waits on it after reading; not unhandled meanwhile)
@@ -147,7 +147,7 @@ export class PageClient {
     });
     const results = await this.request("tool-pipe", { stages: msgs }, transfer);
     if (!results) return null;
-    for (const res of results) applyChanges(this.FS, res.changed, this.sync);
+    for (const res of results) await applyChanges(this.FS, res.changed, this.sync);
     return results.map((res) => ({ code: res.code, stdout: res.stdout, stderr: res.stderr, order: res.order }));
   }
 

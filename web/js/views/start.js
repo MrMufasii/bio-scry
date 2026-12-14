@@ -18,6 +18,7 @@ import { guessReadType } from "../lib/reads.js";
 import { seqFileKind, readSequenceFile } from "../lib/seqio.js";
 import { sampleDot, dataChips, viewGenome } from "./common.js";
 import { genomeKnown, genomeTitle } from "./genome.js";
+import * as databases from "../core/databases.js";
 
 const wfById = (id) => WORKFLOWS.find((w) => w.id === id && !w.mount);
 const hasPage = (name) => (app.pages || []).includes(name);
@@ -196,7 +197,7 @@ export function startView(main) {
   fill(main, h("div.start",
     h("div.doc-head", h("div", h("h1", "What do you want to do?"),
       h("p.step-sub", "Pick a task. It asks for the files it needs, starts with sensible settings and shows where the results appear."))),
-    h("div.start-body", list, h("aside.start-side", input, zone, recent))));
+    h("div.start-body", list, h("aside.start-side", input, zone, databases.card(h), recent))));
 
   function renderGoals() {
     const gs = goals();
@@ -575,7 +576,7 @@ function setup(goal, given = []) {
       const step = app.toolStep(goal.wf);
       const files = toolFiles();
       lines.push(`Run ${step.wf.name} (${step.wf.sub}) on ${plural(files.length, "file")}: ${files.map((f) => f.name).join(", ")}.`);
-      lines.push("Results appear on its page; progress shows in Activity.");
+      lines.push("Progress shows in Activity. When it finishes, the result opens in its own tab and is kept under Results, with the samples it was made from.");
       step.settled.then(() => {
         if (!step.dataReady) fill(later, h("div.callout", h("div", h("strong", "This tool needs its database."), " Install it first."), h("a.btn", { href: "#/data", onclick: () => d.close() }, "Databases & storage")));
       });

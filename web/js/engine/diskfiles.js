@@ -16,6 +16,15 @@
 //
 // The same reader serves plain input Files (lazyNode), so inputs and
 // disk-backed files read through one piece of code.
+//
+// STATUS (10 Dec 2026, docs/native-parity-audit.md): 1 is not connected.
+// Nothing calls startDisk, patchFS or spill, so no tool writes to disk yet and
+// 2 and 3 never see a reference. Connecting it needs: startDisk in tool-host.js,
+// patchFS per instance with the spill check in its write (not in
+// expandFileStorage: MEMFS writes into node.contents right after it), takeRef
+// before ownedBytes/fileView/sharedView read a node, and every page consumer of
+// res.changed (raven, snippy, phylo, qc, refasm, mafft, browser-tools) taking a
+// reference. Until then the switch below stays off.
 
 import * as disk from "./diskfs.js";
 
@@ -29,18 +38,31 @@ export function sizeOf(d) {
   return isRef(d) ? d.size : (d?.length || 0);
 }
 
-// How large a file must grow before it moves to disk. Small files are faster in
-// memory and cost little; the ones worth moving are the alignments, read sets
-// and assemblies. ?disk=0 keeps everything in memory (the path before this);
-// ?diskmin=<MB> moves the threshold, for measuring.
+// The switch. OFF by default (10 Dec 2026): the spill side (patchFS, spill,
+// takeRef) is not connected to the tool hosts yet and has never run end to end,
+// so the engine keeps the in-memory path it had before this file. It is turned
+// on only by ?disk=1 on the page or localStorage "bio.diskFiles" = "1"; tool
+// hosts get it from their own URL (tools.js: newHost adds ?disk=1), because a
+// worker's location is its script's, not the page's. Anything missing (OPFS,
+// sync access handles, FileReaderSync, localStorage) leaves it off.
+// ?diskmin=<MB> moves the spill threshold, for measuring.
 const params = new URLSearchParams(globalThis.location?.search || "");
-const DISK_OFF = params.get("disk") === "0";
+function switchedOn() {
+  if (params.get("disk") === "1") return true;
+  if (params.get("disk") === "0") return false;
+  try { return globalThis.localStorage?.getItem("bio.diskFiles") === "1"; } catch (_) { return false; }
+}
+const DISK_OFF = !switchedOn();
 const MIN = Math.max(1 << 20, Number(params.get("diskmin") || 0) * (1 << 20) || (64 << 20));
 export function diskMin() {
   return MIN;
 }
 export function diskOff() {
   return DISK_OFF;
+}
+/** Is the switch on (the layer may still be unavailable here: see diskReady). */
+export function diskOn() {
+  return !DISK_OFF;
 }
 
 /** Start the disk layer for this worker (memoised); resolves to whether it is there. */

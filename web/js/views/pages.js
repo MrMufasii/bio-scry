@@ -7,14 +7,17 @@ import { genomeBrowser } from "../browser/genome-browser.js";
 import * as datastore from "../engine/datastore.js";
 import { qc } from "../workflows/qc.js";
 import { setupData } from "../core/runner.js";
+import * as databases from "../core/databases.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 export const browserHost = h("div.browser-host");
 
 export function toolView(main, r) {
-  const step = app.toolStep(r.id);
+  // (a finished run moves to a result tab of its own; the page then shows the tool's fresh form)
+  let step = app.toolStep(r.id);
   fill(main, step.root);
-  return { primary: () => step.submit(), primaryLabel: () => `Run ${step.wf.name}` };
+  const update = () => { const now = app.toolStep(r.id); if (now !== step) { step = now; fill(main, step.root); } };
+  return { update, shown: update, primary: () => step.submit(), primaryLabel: () => `Run ${step.wf.name}` };
 }
 
 export function browserView(main) {
@@ -28,7 +31,7 @@ export function dataView(main) {
   const list = h("div.data-list");
   fill(main, h("div.doc-head", h("div", h("h1", "Databases & storage"),
     h("p.step-sub", "Some tools need a reference database. Each is downloaded once and kept in this browser's storage on this computer; nothing is uploaded."))),
-  usage, list);
+  usage, databases.card(h, { title: "All of them at once" }), list);
   const showUsage = () => datastore.quota().then(({ quota, usage: used }) => {
     usage.textContent = quota ? `Using ${(used / 1e9).toFixed(1)} GB of the ${(quota / 1e9).toFixed(0)} GB this browser allows.` : "";
   }, () => { usage.textContent = ""; });

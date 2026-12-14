@@ -208,7 +208,8 @@ export function arcToCubic(x1, y1, rx, ry, rotDeg, large, sweep, x2, y2) {
 // --- the writer ----------------------------------------------------------------------------------
 
 const INHERIT = ["fill", "stroke", "stroke-width", "stroke-opacity", "fill-opacity", "opacity",
-  "font-size", "font-family", "font-weight", "text-anchor", "stroke-linecap", "stroke-linejoin", "stroke-dasharray"];
+  "font-size", "font-family", "font-weight", "text-anchor", "stroke-linecap", "stroke-linejoin", "stroke-dasharray",
+  "dominant-baseline"];
 
 function styleOf(node, parent) {
   const st = { ...parent };
@@ -243,6 +244,8 @@ export function svgToPdf(svgText, { widthMm, heightMm, title = "Figure" } = {}) 
 
   const out = [];
   const alphas = new Map();
+  CLIPS = new Map();
+  collectClips(svg);
   // page space has y going up, so flip once here and the rest can use the drawing's own numbers
   out.push(`${r(sx, 5)} 0 0 ${r(-sy, 5)} ${r(vb.length === 4 ? -vb[0] * sx : 0, 4)} ${r(ph + (vb.length === 4 ? vb[1] * sy : 0), 4)} cm`);
   out.push("1 J 1 j");
@@ -258,18 +261,72 @@ function find(node, name) {
   return null;
 }
 
+// clipPath elements by id, for the document being written
+let CLIPS = new Map();
+function collectClips(node) {
+  for (const k of node.kids) {
+    if (k.name.toLowerCase() === "clippath" && k.attrs.id) CLIPS.set(k.attrs.id, k);
+    collectClips(k);
+  }
+}
+
+/** Start a clip for `kid` if it has one; returns true when a "Q" must close it. */
+function beginClip(kid, name, M, out) {
+  const a = kid.attrs;
+  // a nested <svg> is a box: its corner is the new origin and nothing shows outside it
+  if (name === "svg") {
+    const w = n(a.width), h = n(a.height);
+    if (!(w > 0) || !(h > 0) || a.overflow === "visible") return false;
+    out.push("q");
+    emitPath(shapeSegments("rect", { x: n(a.x), y: n(a.y), width: w, height: h }), M, out);
+    out.push("W n");
+    return true;
+  }
+  const ref = /url\(\s*#([^)\s]+)\s*\)/.exec(String(a["clip-path"] || ""));
+  const clip = ref && CLIPS.get(ref[1]);
+  if (!clip) return false;
+  const segs = [];
+  for (const c of clip.kids) {
+    const cm = c.attrs.transform ? parseTransform(c.attrs.transform) : null;
+    const got = shapeSegments(c.name.toLowerCase(), c.attrs);
+    if (got) segs.push({ got, cm });
+  }
+  if (!segs.length) return false;
+  out.push("q");
+  for (const { got, cm } of segs) emitPath(got, cm ? mul(M, cm) : M, out);
+  out.push("W n");
+  return true;
+}
+
 function walk(node, ctm, parentStyle, out, alphas) {
   for (const kid of node.kids) {
     const name = kid.name.toLowerCase();
     if (name === "defs" || name === "clippath" || name === "title" || name === "desc" || name === "style" || name === "metadata" || name === "mask") continue;
-    const st = styleOf(kid, parentStyle);
     const M = kid.attrs.transform ? mul(ctm, parseTransform(kid.attrs.transform)) : ctm;
-    if (name === "g" || name === "svg" || name === "a" || name === "switch") { walk(kid, M, st, out, alphas); continue; }
+    const clipped = beginClip(kid, name, M, out);
+    try { drawKid(kid, name, M, parentStyle, out, alphas); } finally { if (clipped) out.push("Q"); }
+  }
+}
+
+function drawKid(kid, name, M, parentStyle, out, alphas) {
+  {
+    const st = styleOf(kid, parentStyle);
+    if (name === "svg") {
+      const a = kid.attrs;
+      let inner = mul(M, [1, 0, 0, 1, n(a.x), n(a.y)]);
+      const vb = String(a.viewBox || "").trim().split(/[\s,]+/).map(Number);
+      if (vb.length === 4 && vb[2] > 0 && vb[3] > 0 && n(a.width) > 0 && n(a.height) > 0) {
+        inner = mul(inner, [n(a.width) / vb[2], 0, 0, n(a.height) / vb[3], -vb[0] * (n(a.width) / vb[2]), -vb[1] * (n(a.height) / vb[3])]);
+      }
+      walk(kid, inner, st, out, alphas);
+      return;
+    }
+    if (name === "g" || name === "a" || name === "switch") { walk(kid, M, st, out, alphas); return; }
     const paint = paintOf(st, M, alphas);
-    if (name === "text" || name === "tspan") { drawText(kid, M, st, out, alphas); continue; }
+    if (name === "text" || name === "tspan") { drawText(kid, M, st, out, alphas); return; }
     const segs = shapeSegments(name, kid.attrs);
-    if (!segs || !segs.length) continue;
-    if (!paint.fill && !paint.stroke) continue;
+    if (!segs || !segs.length) return;
+    if (!paint.fill && !paint.stroke) return;
     out.push("q");
     if (paint.gs) out.push(`/${paint.gs} gs`);
     if (paint.fill) out.push(`${paint.fill} rg`);
@@ -364,7 +421,7 @@ function drawText(node, M, st, out, alphas) {
     const size = n(stx["font-size"], 10);
     const f = pickFont(stx);
     const x = n(el.attrs.x, parentEl ? n(parentEl.attrs.x) : 0) + n(el.attrs.dx);
-    const y = n(el.attrs.y, parentEl ? n(parentEl.attrs.y) : 0) + n(el.attrs.dy);
+    const y = n(el.attrs.y, parentEl ? n(parentEl.attrs.y) : 0) + emLength(el.attrs.dy, size) + baselineShift(stx["dominant-baseline"], size);
     const anchor = stx["text-anchor"] || "start";
     const w = (stringWidth1000(toWinAnsi(text), f.bold) / 1000) * size;
     const ox = anchor === "middle" ? -w / 2 : anchor === "end" ? -w : 0;
@@ -389,6 +446,19 @@ function drawText(node, M, st, out, alphas) {
     out.push("ET");
     out.push("Q");
   }
+}
+/** A length that may be written in em, as SVG text often moves itself by "0.35em". */
+function emLength(v, size) {
+  if (v == null || v === "") return 0;
+  const s = String(v).trim();
+  return /em$/.test(s) ? n(s) * size : n(s);
+}
+/** How far down the text sits for a dominant-baseline other than the usual one. */
+function baselineShift(v, size) {
+  const b = String(v || "").trim();
+  if (b === "central" || b === "middle") return size * 0.35;
+  if (b === "hanging" || b === "text-before-edge") return size * 0.8;
+  return 0;
 }
 function textOf(node) {
   let s = unescapeXml(node.text || "");

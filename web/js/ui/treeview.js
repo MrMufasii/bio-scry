@@ -49,10 +49,17 @@ async function copyText(text) {
  *  fileName: base name for saved files
  *  onRoot(side): the rooting changed (and once at the start): null for the midpoint, else the
  *    tip names on one side of the chosen root
- * Returns { select(names, add), selected(), order(), destroy() }.
+ *  annotate: columns drawn to the right of the tip labels, in the same picture, so they stay
+ *    lined up with the tips when zooming, scrolling and saving: { width, top, head(ctx), tip(ctx) }.
+ *    width and top: the pixels they take beside the labels and above the first tip.
+ *    head({ x, top, forExport }): SVG elements for the strip above the tips (x: where the columns start).
+ *    tip({ name, names, y, row, labelEnd, x, forExport }): SVG elements for one row (name: the tip, or
+ *    null for a collapsed clade; names: its tips; row: the row height; labelEnd: where its label ends).
+ * Returns { select(names, add), selected(), order(), redraw(), saveFigure(), destroy() }.
  */
 export function treeView(host, tree, { tools = null, highlight = null, sampleFor = () => null, onSelect = () => {},
-  onOrder = () => {}, onRoot = () => {}, fileName = "tree", go = (hash) => { location.hash = hash; } } = {}) {
+  onOrder = () => {}, onRoot = () => {}, fileName = "tree", go = (hash) => { location.hash = hash; }, annotate = null } = {}) {
+  const topH = () => annotate?.top || 0;   // (read on every draw: the caller may change it, then redraw())
   const tipNames = leaves(tree).map((t) => t.name);
   const prefKey = "tree.view." + hashOf(keyOf(tipNames));
   const saved = pref.get(prefKey, {}) || {};
@@ -195,15 +202,16 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
     const maxLen = Math.max(4, ...rows.map((r) => rowLabel(r).length));
     const labelW = Math.min(320, maxLen * CHAR + 18);
     const viewW = forExport ? 760 : Math.max(360, view.clientWidth - 2);
-    const plotW = Math.max(160, viewW - 2 * PAD - labelW) * (forExport ? 1 : kx);
+    const annW = annotate?.width || 0;
+    const plotW = Math.max(160, viewW - 2 * PAD - labelW - (forExport ? 0 : annW)) * (forExport ? 1 : kx);
     const row = forExport ? ROW : ROW * ky;
     const maxDepth = disp._far || 0;
     const maxH = disp._h || 1;
     const x = (n) => PAD + (opts.lengths ? (maxDepth ? (n._d / maxDepth) * plotW : 0) : ((maxH - n._h) / maxH) * plotW);
     const farX = (n) => PAD + (opts.lengths ? (maxDepth ? (n._far / maxDepth) * plotW : 0) : plotW);
     const scaleH = opts.lengths && maxDepth > 0 ? 34 : 0;
-    return { labelW, plotW, row, x, farX, maxDepth, W: PAD * 2 + plotW + labelW, H: PAD * 2 + rows.length * row + scaleH,
-      labels: row >= 11 };
+    return { labelW, plotW, row, x, farX, maxDepth, W: PAD * 2 + plotW + labelW + annW, H: PAD * 2 + topH() + rows.length * row + scaleH,
+      labels: row >= 11, annX: PAD + plotW + labelW };
   }
 
   function render(target, forExport = false) {
@@ -211,7 +219,7 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
     const { x, row } = G;
     // y of every node: rows for the visible ones, the middle of the children above them
     (function ys(n) {
-      if (n._row != null && rows[n._row] === n) { n._y = PAD + n._row * row + row / 2; return; }
+      if (n._row != null && rows[n._row] === n) { n._y = PAD + topH() + n._row * row + row / 2; return; }
       for (const c of n.children) ys(c);
       n._y = (n.children[0]._y + n.children[n.children.length - 1]._y) / 2;
     })(disp);
@@ -242,6 +250,11 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
           }
           g.append(el("text", { x: lx + 8, y: n._y + 4, class: "tip-label" + (n.name === highlight && tip ? " ref" : "") }, label));
         }
+        if (annotate?.tip) {
+          const extra = annotate.tip({ name: tip ? n.name : null, names: n._tips, y: n._y, row, x: G.annX, forExport,
+            labelEnd: G.labels ? lx + 12 + label.length * CHAR : lx + 6 });
+          if (extra) g.append(...[].concat(extra).filter(Boolean));
+        }
       } else {
         const ys = n.children.map((c) => c._y);
         const y1 = Math.min(...ys), y2 = Math.max(...ys);
@@ -258,6 +271,10 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
       return g;
     }
     target.append(nodeG(disp, x(disp)));
+    if (annotate?.head) {
+      const extra = annotate.head({ x: G.annX, top: PAD + topH(), forExport });
+      if (extra) target.append(...[].concat(extra).filter(Boolean));
+    }
     // scale bar: a round number near a fifth of the tree depth
     if (opts.lengths && G.maxDepth > 0 && showScale) {
       const raw = G.maxDepth / 5;
@@ -297,7 +314,7 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
 
   // --- zoom and pan -------------------------------------------------------------------------
   function zoomBy(f, at = null) {
-    const minKy = Math.min(1, Math.max(0.05, (Math.min(innerHeight * 0.7, 900) - 2 * PAD - 40) / (rows.length * ROW)));
+    const minKy = Math.min(1, Math.max(0.05, (Math.min(innerHeight * 0.7, 900) - 2 * PAD - topH() - 40) / (rows.length * ROW)));
     const nkx = Math.max(1, Math.min(30, kx * f));
     const nky = Math.max(minKy, Math.min(30, ky * f));
     if (nkx === kx && nky === ky) return;
@@ -309,11 +326,11 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
     kx = nkx; ky = nky;
     draw();
     view.scrollLeft = (cx - PAD) * fx + PAD - px;
-    view.scrollTop = (cy - PAD) * fy + PAD - py;
+    view.scrollTop = (cy - PAD - topH()) * fy + PAD + topH() - py;
   }
   function fit() {
     kx = 1;
-    ky = Math.min(1, Math.max(0.05, (Math.min(innerHeight * 0.7, 900) - 2 * PAD - 40) / (rows.length * ROW)));
+    ky = Math.min(1, Math.max(0.05, (Math.min(innerHeight * 0.7, 900) - 2 * PAD - topH() - 40) / (rows.length * ROW)));
     draw();
     view.scrollTo(0, 0);
   }
@@ -472,6 +489,14 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
     } else if (k === "Escape") { if (selected.size) { e.preventDefault(); setSelection([]); } }
     else if (k === "Enter") { if (selected.size === 1) openSample([...selected][0]); }
     else if ((k === "a" || k === "A") && isMod(e)) { e.preventDefault(); setSelection(tipNames); }
+    // Firefox only fires "copy" when the page itself has a text selection, and the picked
+    // tips are kept in script, not in the DOM: copy here and stop the default, so the
+    // engines that would fire "copy" (WebKit, Chrome) do not copy a second time.
+    else if ((k === "c" || k === "C") && isMod(e) && !e.shiftKey && !e.altKey) {
+      if (!selected.size) return;
+      e.preventDefault();
+      copyNames([...selected]);
+    }
     else if (k === "+" || k === "=") { e.preventDefault(); zoomBy(1.4); }
     else if (k === "-" || k === "_") { e.preventDefault(); zoomBy(1 / 1.4); }
     else if (k === "0" && !isMod(e)) { e.preventDefault(); fit(); }
@@ -572,6 +597,10 @@ export function treeView(host, tree, { tools = null, highlight = null, sampleFor
     },
     selected: () => new Set(selected),
     order: () => rows.flatMap((r) => r._tips),
+    /** Draw again (what `annotate` shows has changed). */
+    redraw: () => draw(),
+    /** Open "Save figure" for the tree as drawn. */
+    saveFigure: () => saveFigureAs(),
     destroy() { ro.disconnect(); },
   };
 }
