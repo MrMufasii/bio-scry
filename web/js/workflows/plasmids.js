@@ -6,6 +6,7 @@
 // WebAssembly. Database: MOB-suite's (Zenodo 10304948) as tools/mobsuite/make-db.sh
 // prepares it, in the browser's storage.
 import { chartsHost, figure, split, bars, shortBp } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 
 const $ = (sel, root) => root.querySelector(sel);
 const FASTA_RE = /\.(fasta|fna|fa|fas|fsa|ffn)$/i;
@@ -25,6 +26,19 @@ export function parseReport(text) {
 }
 
 const dash = (v) => (v && v !== "-" && v !== "nan" ? v : "");
+/** The contig's name in the assembly (its FASTA header's first word). */
+const contigName = (c) => String(c.contig_id || "").split(" ")[0];
+
+/** mob_recon's contig assignments of a run: [{ genome, row }] (genome: the folder of its report). */
+export async function contigAssignments(outputs) {
+  const out = [];
+  for (const n of Object.keys(outputs).filter((x) => x.endsWith("contig_report.txt")).sort()) {
+    for (const row of parseReport(await outputs[n].text())) out.push({ genome: n.split("/")[0], row });
+  }
+  return out;
+}
+/** The genome name a run gives an input file (its folder of results). */
+export const genomeNameOf = (fileName) => baseName(fileName);
 
 export const plasmids = {
   id: "plasmids",
@@ -130,8 +144,9 @@ export const plasmids = {
       for (const r of parseReport(await outputs[n].text())) typed.push({ genome: n.split("/")[0], ...r });
     }
     const contigs = [];
+    const genomeOf = new Map(); // row -> the genome it is of
     for (const n of names.filter((x) => x.endsWith("contig_report.txt")).sort()) {
-      for (const r of parseReport(await outputs[n].text())) contigs.push(r);
+      for (const r of parseReport(await outputs[n].text())) { contigs.push(r); genomeOf.set(r, n.split("/")[0]); }
     }
     if (!ok && !typed.length && !contigs.length) {
       verdict.textContent = "MOB-suite did not finish. Check the log for details.";
@@ -209,23 +224,28 @@ export const plasmids = {
 
     // Contig assignments (mob_recon)
     $("#contig-section", root).hidden = !contigs.length;
+    const canShow = (c) => !!(root.showInGenome && contigName(c) && root.showInGenome.can(genomeOf.get(c)));
     if (contigs.length) {
-      ctable.innerHTML = `<thead><tr><th>Contig</th><th>Assigned to</th><th class="num">Size</th>
-        <th>Circular</th><th>Replicon</th><th>Relaxase</th><th>Note</th></tr></thead>`;
-      const tb = ctable.createTBody();
-      for (const c of contigs) {
-        const tr = tb.insertRow();
-        const plasmid = c.molecule_type === "plasmid";
-        const vals = [c.contig_id, plasmid ? `plasmid ${c.primary_cluster_id}` : "chromosome",
-          Number(c.size).toLocaleString(), c.circularity_status, dash(c["rep_type(s)"]),
-          dash(c["relaxase_type(s)"]), dash(c.filtering_reason)];
-        vals.forEach((v, i) => {
-          const td = tr.insertCell();
-          td.textContent = v;
-          if (i === 2) td.className = "num";
-          if (i === 1) td.className = plasmid ? "plasmid" : "chrom";
-        });
-      }
+      dataTable(ctable, {
+        id: "plasmid-contigs", label: "Contigs", rows: contigs, filter: "Filter contigs",
+        columns: [
+          { key: "contig_id", label: "Contig" },
+          { key: "assigned", label: "Assigned to", value: (c) => (c.molecule_type === "plasmid" ? `plasmid ${c.primary_cluster_id}` : "chromosome"),
+            cellCls: (c) => (c.molecule_type === "plasmid" ? "plasmid" : "chrom") },
+          { key: "size", label: "Size", num: true, value: (c) => Number(c.size), text: (c) => Number(c.size).toLocaleString() },
+          { key: "circularity_status", label: "Circular" },
+          { key: "rep", label: "Replicon", value: (c) => dash(c["rep_type(s)"]) },
+          { key: "relaxase", label: "Relaxase", value: (c) => dash(c["relaxase_type(s)"]) },
+          { key: "note", label: "Note", value: (c) => dash(c.filtering_reason) },
+        ],
+        // the contig in its genome, when the assembly screened is still at hand
+        ...(root.showInGenome ? {
+          activate: (c) => { if (canShow(c)) root.showInGenome(genomeOf.get(c), { chr: contigName(c), start: 0, end: Number(c.size) || 1, exact: true, name: contigName(c), list: "plasmids" }); },
+          activateLabel: "Show in genome", canActivate: (c) => canShow(c),
+        } : {}),
+        locus: (c) => (contigName(c) ? { chr: contigName(c), start: 1, end: Number(c.size) || 1, pad: 0 } : null),
+        save: "plasmid-contigs.tsv", empty: "No contigs.", none: "No contig matches the filter.",
+      });
     }
   },
 };

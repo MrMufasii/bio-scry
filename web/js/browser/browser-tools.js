@@ -17,6 +17,10 @@ import {
   pairsToTsv, pairsToBed, pairsToFeatures, productsToTsv, productsToFeatures,
 } from "./primers.js";
 
+// One tool panel per genome browser: each open genome has its own reference, worker and bookmarks.
+let panels = 0;
+export function createBrowserTools() {
+
 // The WebAssembly tool runner (engine/tools.js register and run), handed in by
 // genome-browser.js so that this module can be exercised without it.
 let registerTool = null;
@@ -291,7 +295,7 @@ function updateResolved() {
   clearTimeout(resolveTimer);
   resolveTimer = setTimeout(async () => {
     if (!T.root || !T.ref) return;
-    const el = $("#gbt-resolved");
+    const el = T.resolved || $("#gbt-resolved");
     try {
       const t = await getTarget();
       el.textContent = ($("#gbt-region").value.trim() ? "" : "View: ") + describe(t);
@@ -925,9 +929,15 @@ async function addBookmark(name) {
   const t = await getTarget();
   const mark = { chr: t.chr, start: t.start, end: t.end, strand: t.strand || ".", name: (name || t.label || "").trim() || `region ${T.marks.length + 1}` };
   T.marks.push(mark);
-  renderMarks();
+  marksChanged();
   await syncMarksTrack();
   return `Bookmarked ${formatRegion(mark)} as "${mark.name}".`;
+}
+
+/** The bookmarks changed: show them, and tell whoever keeps them (a genome document remembers them). */
+function marksChanged() {
+  renderMarks();
+  try { T.onMarks?.(T.marks); } catch (e) { console.warn(e); }
 }
 
 const syncMarksTrack = () => (T.marks.length ? featureTrack("Bookmarks", T.marks, COLORS.marks) : setTrack("Bookmarks", null));
@@ -937,7 +947,7 @@ function renderMarks() {
   out("#gbt-marks-out",
     table([{ label: "Name" }, { label: "Position" }, { label: "Length (bp)", num: true }, { label: "" }],
       T.marks.map((m, i) => [m.name, loc(m), nf(m.end - m.start),
-        h("button.link", { type: "button", onclick: () => { T.marks.splice(i, 1); renderMarks(); syncMarksTrack(); } }, "Remove")])),
+        h("button.link", { type: "button", onclick: () => { T.marks.splice(i, 1); marksChanged(); syncMarksTrack(); } }, "Remove")])),
     downloads([{ name: "bookmarks.bed", label: "Bookmarks", make: () => toBed(T.marks, "bookmarks") }]));
 }
 
@@ -971,7 +981,7 @@ function showTab(name) {
 const onSubmit = (id, label, fn) => $(id).addEventListener("submit", (e) => { e.preventDefault(); act(label, fn); });
 const onClick = (id, label, fn) => $(id).addEventListener("click", () => act(label, fn));
 
-export const browserTools = {
+const api = {
   /**
    * Wire the tool panel of a freshly built browser view.
    * getBrowser: () => the genome view (view/genome-view.js) or null; engine: { register, run } of engine/tools.js.
@@ -979,6 +989,17 @@ export const browserTools = {
   setup(root, getBrowser, engine) {
     T.root = root;
     T.getBrowser = getBrowser;
+    // several browsers can be open at once (one per genome): the ids other elements point to are made unique
+    // (the first keeps the ids of the template)
+    const tag = ++panels > 1 ? "-" + panels : "";
+    T.genes = $("#gbt-genes");
+    T.resolved = $("#gbt-resolved");
+    if (tag) {
+      T.genes.setAttribute("id", "gbt-genes" + tag);
+      $("#gbt-region").setAttribute("list", "gbt-genes" + tag);
+      T.resolved.setAttribute("id", "gbt-resolved" + tag);
+      $("#gbt-region").setAttribute("aria-describedby", "gbt-resolved" + tag);
+    }
     registerTool = engine.register;
     runTool = engine.run;
     for (const b of root.querySelectorAll("#gbt-tabs button")) {
@@ -991,6 +1012,19 @@ export const browserTools = {
     onClick("#gbt-go", "Going", async () => { const t = await getTarget(); if ($("#gbt-region").value.trim()) await goTo(t, false); });
     $("#gbt-use-view").addEventListener("click", () => { region.value = ""; T.selectedName = ""; updateResolved(); status(""); });
     onClick("#gbt-bookmark", "Adding a bookmark", () => addBookmark(""));
+    onClick("#gbt-fig", "Saving the picture", async () => {
+      // this panel's own browser: with several genomes open, T points at the last one wired
+      const b = getBrowser();
+      if (!b?.figure) throw new Error("Nothing to save yet.");
+      const [{ saveFigure }, { inLightTheme }] = await Promise.all([import("../ui/figure.js"), import("../lib/svgexport.js")]);
+      const first = inLightTheme(() => b.figure());
+      const loc = b.locus?.();
+      // in a genome document the document's name is the title; the plain browser has none
+      const title = root?.closest(".view")?.querySelector(".doc-head h1")?.textContent?.trim() || "";
+      saveFigure({ key: "genome", name: [title, loc ? `${loc.chr}_${loc.start + 1}-${loc.end}` : ""].filter(Boolean).join("-") || "genome", title,
+        defaults: { legend: "below", column: "double", widthMm: 178, labelSize: "match" },
+        render: () => b.figure().svg, scale: { perPx: first.perPx, unit: "bp", left: first.left }, legend: first.legend });
+    });
     onClick("#gbt-svg", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.saveSvg) throw new Error("Nothing to save yet."); b.saveSvg("genome-browser.svg"); });
     onClick("#gbt-png", "Saving the picture", async () => { const b = T.getBrowser(); if (!b?.savePng) throw new Error("Nothing to save yet."); await b.savePng("genome-browser.png"); });
 
@@ -1036,7 +1070,7 @@ export const browserTools = {
     T.selectedName = "";
     lastPairs = [];
     $("#gbt-region").value = "";
-    $("#gbt-genes").replaceChildren();
+    T.genes.replaceChildren();
     for (const o of T.root.querySelectorAll(".gbt-out")) o.replaceChildren();
     $("#gb-tools").hidden = false;
     status("");
@@ -1072,7 +1106,7 @@ export const browserTools = {
         if (n) names.add(n);
         if (names.size >= 8000) break;
       }
-      $("#gbt-genes").replaceChildren(...[...names].map((n) => h("option", { value: n })));
+      T.genes.replaceChildren(...[...names].map((n) => h("option", { value: n })));
       $("#gbt-region").placeholder = "the view, a region, or a gene";
     } catch (e) {
       console.warn("annotation not read for the tools", e);
@@ -1100,4 +1134,44 @@ export const browserTools = {
   get primerPairs() { return lastPairs; },
   get bookmarks() { return T.marks; },
   goTo,
+
+  /** Bookmarks kept from before (a genome document opened again): shown, drawn, and not reported back. */
+  setMarks(list) {
+    T.marks = (list || []).map((m) => ({ chr: m.chr, start: m.start, end: m.end, strand: m.strand || ".", name: m.name || "" }));
+    renderMarks();
+    return syncMarksTrack();
+  },
+  /** fn(marks) after every change to the bookmarks. */
+  set onMarks(fn) { T.onMarks = fn; },
+  /** Bookmark a region ({ chr, start, end }, 0-based) under a name. */
+  async addMark(r, name = "") {
+    const mark = { chr: r.chr, start: r.start, end: r.end, strand: r.strand === "+" || r.strand === "-" ? r.strand : ".", name: String(name).trim() || `region ${T.marks.length + 1}` };
+    T.marks.push(mark);
+    marksChanged();
+    await syncMarksTrack();
+    return mark;
+  },
+  /** The bases of [start, end) of a sequence of the reference, forward strand. */
+  async sequence(r) {
+    const contigs = await loadContigs();
+    return contigOf(contigs, r.chr).seq.slice(Math.max(0, r.start), r.end);
+  },
+  /** Let go of the worker and the sequences (the genome was closed). */
+  dispose() {
+    T.worker?.terminate();
+    T.worker = null;
+    T.inline = null;
+    T.calls.clear();
+    T.ref = null;
+    T.contigsP = null;
+    T.contigs = null;
+    T.genomeSent = null;
+    T.features = [];
+    T.blastDb = null;
+  },
 };
+  return api;
+}
+
+/** The tool panel of the shared genome browser (and of the tests). */
+export const browserTools = createBrowserTools();

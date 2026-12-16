@@ -49,7 +49,10 @@ BASE_CFLAGS="$MEM64 -pthread -msimd128 -msse4.2 -fwasm-exceptions -sSUPPORT_LONG
 export EMCC_CFLAGS="$BASE_CFLAGS"
 # System V IPC stubs (see sysv-ipc-stubs.c), linked into every program
 emcc -O2 $MEM64 -pthread -c "$HERE/sysv-ipc-stubs.c" -o "$SHIM/blast-sysv-ipc.o"
-export EMCC_EXEC_LDFLAGS="$SHIM/blast-sysv-ipc.o -sMAXIMUM_MEMORY=$MAXMEM -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
+# -sMALLOC=mimalloc: Emscripten's default allocator has one lock for every thread,
+# and BLAST allocates all the time: tblastn on 7 threads spent as long waiting
+# for that lock as searching (33 s, where 7 native threads take 11 s).
+export EMCC_EXEC_LDFLAGS="$SHIM/blast-sysv-ipc.o -sMALLOC=mimalloc -sMAXIMUM_MEMORY=$MAXMEM -sINITIAL_MEMORY=256MB -sPROXY_TO_PTHREAD=1 \
   -sPTHREAD_POOL_SIZE_STRICT=0 -sDEFAULT_PTHREAD_STACK_SIZE=4MB --pre-js $SHIM/node-stdin.js"
 
 # SQLite (BLAST's taxonomy lookups; the toolkit skips every BLAST program without
@@ -103,7 +106,7 @@ else
         say "relink $t"
         # shellcheck disable=SC2086
         args="${line#*emxx-exec}"; args="${args% -o $t}"
-        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" $STDIO_LINK -O3 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=$MAXMEM \
+        (cd "$dir" && eval "em++ $args" "$SHIM/blast-sysv-ipc.o" $STDIO_LINK -O3 -sMALLOC=mimalloc -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=$MAXMEM \
             -sINITIAL_MEMORY=256MB -sSTACK_SIZE=4MB -sDEFAULT_PTHREAD_STACK_SIZE=4MB -sPROXY_TO_PTHREAD=1 \
             -sPTHREAD_POOL_SIZE_STRICT=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web,worker -sMODULARIZE=1 \
             -sEXPORT_ES6=1 -sINVOKE_RUN=0 -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV -sFORCE_FILESYSTEM=1 \

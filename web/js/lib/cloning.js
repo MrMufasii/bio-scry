@@ -250,3 +250,75 @@ export function pcr(rec, forward, reverse, { minAnneal = 15, name = "" } = {}) {
 
 /** A record as a fragment with blunt ends (a linear insert given as a sequence). */
 export const asFragment = (rec) => ({ ...rec, circular: false, left: { ...BLUNT }, right: { ...BLUNT } });
+
+/**
+ * A PCR product when the primers do not match the template exactly.
+ *
+ * `pcr` above wants the 3' part of each primer to be in the template letter for letter,
+ * which is the right thing for a design. A primer that is being used on a template it was
+ * not designed for — one allele against another, a degenerate primer, a mutagenesis primer
+ * — binds anyway, as long as its last few bases are right, and the product carries the
+ * primer's bases, not the template's. That is what this does.
+ *
+ * Mismatches are weighted towards the 3' end: a primer with a mismatch in its last
+ * `exact3` bases is not taken as binding at all, and the rest are counted.
+ *
+ * @returns {{ ...record, left, right, forwardSite, reverseSite }}
+ */
+export function pcrMismatch(rec, forward, reverse, { mismatches = 3, exact3 = 3, minAnneal = 15, name = "" } = {}) {
+  const f = String(forward).replace(/\s+/g, "").toUpperCase();
+  const r = String(reverse).replace(/\s+/g, "").toUpperCase();
+  if (f.length < minAnneal || r.length < minAnneal) throw new Error(`Both primers need at least ${minAnneal} bases.`);
+  const len = rec.seq.length;
+  const ext = (rec.circular ? rec.seq + rec.seq : rec.seq).toUpperCase();
+  const best = (primer, strand, which) => {
+    // the longest 3' piece that could anneal, then the place it fits with fewest mismatches
+    const hits = [];
+    for (let n = Math.min(primer.length, 40); n >= minAnneal; n--) {
+      const tail = primer.slice(primer.length - n);
+      const probe = strand === "+" ? tail : revcomp(tail);
+      for (let at = 0; at + n <= ext.length; at++) {
+        const d = countMismatches(probe, ext, at, strand === "+" ? exact3 : -exact3);
+        if (d >= 0 && d <= mismatches) hits.push({ at, n, d, tailLen: primer.length - n });
+      }
+      if (hits.length) break;
+    }
+    if (!hits.length) throw new Error(`The ${which} primer does not bind the template, even allowing ${mismatches} mismatches.`);
+    hits.sort((a, b) => a.d - b.d || a.at - b.at);
+    const top = hits.filter((h) => h.d === hits[0].d);
+    const places = new Set(top.map((h) => (rec.circular ? h.at % len : h.at)));
+    return { ...top[0], places: places.size };
+  };
+  const a = best(f, "+", "forward");
+  const b = best(r, "-", "reverse");
+  const from = a.at;
+  const to = b.at + b.n;
+  if (to <= from) throw new Error("The primers face away from each other, so nothing would be amplified.");
+  if (rec.circular && to - from > len) throw new Error("The primers face away from each other, so nothing would be amplified.");
+  const middle = sliceLen(rec, from, to - from);
+  // the primers' own bases win over the template's: that is what ends up in the product
+  const body = f + middle.seq.slice(a.n, middle.seq.length - b.n) + revcomp(r);
+  const shift = f.length - a.n;        // the 5' tail of the forward primer
+  const features = middle.features.map((x) => ({ ...x, start: x.start + shift, end: x.end + shift }));
+  return { name: name || `${rec.name || "template"} PCR product`, type: "dna", description: "", seq: body,
+    circular: false, features, left: { ...BLUNT }, right: { ...BLUNT },
+    forwardMismatches: a.d, reverseMismatches: b.d, forwardSites: a.places, reverseSites: b.places,
+    forwardSite: { start: from, end: from + a.n }, reverseSite: { start: to - b.n, end: to } };
+}
+
+/**
+ * Mismatches between a probe and the text at `at`, or -1 when the end that matters is wrong.
+ * A positive `exact` guards the probe's own 3' end (the right of it); a negative one guards
+ * the left, which is where a reverse primer's 3' end lands once it has been flipped.
+ */
+function countMismatches(probe, text, at, exact) {
+  const guard = Math.abs(exact);
+  let d = 0;
+  for (let i = 0; i < probe.length; i++) {
+    if (probe[i] === text[at + i]) continue;
+    const nearEnd = exact >= 0 ? i >= probe.length - guard : i < guard;
+    if (nearEnd) return -1;
+    d++;
+  }
+  return d;
+}

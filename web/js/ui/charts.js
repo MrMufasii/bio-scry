@@ -41,7 +41,53 @@ export function chartsHost(root, anchor, id = "result-charts") {
 
 /** One chart with its title and a line saying how to read it. */
 export function figure(title, body, caption, cls = "") {
-  return h("figure.result-chart" + (cls ? "." + cls : ""), h("h4.sub-head", title), body, caption ? h("figcaption", caption) : null);
+  const save = h("button.chart-save", { type: "button", title: "Save this chart as a figure for a paper", "aria-label": `Save ${title} as a figure`,
+    onclick: () => saveChartFigure(fig, title, caption).catch((err) => import("./dom.js").then(({ toast }) => toast(String(err.message || err)))) }, "Save figure");
+  const fig = h("figure.result-chart" + (cls ? "." + cls : ""), h("h4.sub-head", title, save), body, caption ? h("figcaption", caption) : null);
+  return fig;
+}
+
+/** The chart in `fig` as a drawing: its own SVG, or the bars drawn again as SVG. */
+function chartDrawing(fig, { barsSvg, splitSvg }) {
+  const svg = fig.querySelector("svg.chart");
+  if (svg) return svg;
+  const colour = (node) => (node ? getComputedStyle(node).backgroundColor : null);
+  const pc = (node, prop) => (node ? parseFloat(node.style[prop]) / 100 : null);
+  const rows = [...fig.querySelectorAll(".bar-row, .gauge")];
+  if (rows.length) {
+    return barsSvg(rows.map((row) => {
+      const bar = row.querySelector(".bar-track > i");
+      const mark = row.querySelector(".bar-mark");
+      const value = row.querySelector(".bar-value, .gauge-value");
+      return {
+        label: row.querySelector(".bar-label, .gauge-label")?.textContent || "",
+        mono: !!row.querySelector(".bar-label.mono"),
+        frac: pc(bar, "width") || 0, colour: colour(bar),
+        mark: mark ? pc(mark, "left") : null,
+        text: value?.textContent || "", valueColour: value ? getComputedStyle(value).color : null,
+        note: row.querySelector(".bar-note")?.textContent || "",
+      };
+    }));
+  }
+  const parts = [...fig.querySelectorAll(".split-bar > i")];
+  if (parts.length) {
+    const keys = [...fig.querySelectorAll(".split-key > span")].map((k) => k.textContent.replace(/\s+/g, " ").trim());
+    return splitSvg(parts.map((p, i) => ({ label: (p.title || "").split(":")[0], frac: pc(p, "width") || 0, colour: colour(p), key: keys[i] })));
+  }
+  return null;
+}
+
+async function saveChartFigure(fig, title, caption) {
+  const [{ saveFigure }, builders, { inLightTheme }] = await Promise.all([import("./figure.js"), import("../lib/chart-figure.js"), import("../lib/svgexport.js")]);
+  if (!inLightTheme(() => chartDrawing(fig, builders))) throw new Error("This chart cannot be saved as a figure.");
+  const flat = (x) => (typeof x === "string" ? x : x?.textContent || "");
+  saveFigure({
+    key: "chart",
+    name: String(title || "chart").toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "chart",
+    title: String(title || ""),
+    caption: flat(caption),
+    render: () => chartDrawing(fig, builders),
+  });
 }
 
 /**

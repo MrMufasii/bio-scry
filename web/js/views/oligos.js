@@ -64,15 +64,18 @@ export function oligosView(main) {
     fill(count, `${plural(rows.length, "primer")}${rows.length === all.length ? "" : ` of ${all.length}`}`);
     fill(actions,
       h("button.btn", { type: "button", onclick: pasteDialog }, "Add primers"),
+      h("button.btn", { type: "button", onclick: designDialog }, "Design primers"),
       h("button.btn", { type: "button", disabled: !all.length || !!busy, onclick: checkAll }, "Melting temperatures"),
       h("button.btn", { type: "button", disabled: !all.length || !!busy, onclick: findBinding }, "Where do they bind?"),
       h("button.btn", { type: "button", disabled: !all.length, onclick: saveBook }, "Save the book"),
+      h("button.btn", { type: "button", disabled: !all.length, onclick: orderSheet }, "Order sheet"),
       h("button.btn.primary", { type: "button", onclick: () => app.go("#/library") }, "Library"));
     if (!all.length) {
       fill(body, h("div.blank",
         h("p.muted", "No primers in this project yet."),
         h("p.hint", "Paste the lab's list — a name and a sequence to a line, FASTA, or sequences on their own — and they are kept in the library like anything else."),
-        h("button.btn.primary", { type: "button", onclick: pasteDialog }, "Add primers")));
+        h("button.btn.primary", { type: "button", onclick: pasteDialog }, "Add primers"),
+        h("button.btn", { type: "button", onclick: designDialog }, "Design primers")));
       return;
     }
     fill(body,
@@ -101,8 +104,8 @@ export function oligosView(main) {
             { label: "Copy the reverse complement", run: () => import("../browser/seqtools.js").then((m) => navigator.clipboard?.writeText(m.revcomp(seq))).then(() => toast("Copied."), () => {}) },
             "-",
             { label: "Delete", danger: true, run: async () => {
-              if (await confirm({ title: `Delete ${r.name}?`, text: "The primer is removed from this project.", action: "Delete", danger: true })) {
-                library.removeSequence(r.id); render();
+              if (await confirm({ title: `Delete ${r.name}?`, text: "The primer is removed from this project. Edit > Undo puts it back.", action: "Delete", danger: true })) {
+                library.removeSequence(r.id, "delete primer"); render();
               }
             } }]); } },
         h("td.lib-name", h("span.lib-icon", icon("dna")), r.name),
@@ -166,6 +169,23 @@ export function oligosView(main) {
   }
 
   // --- adding ------------------------------------------------------------------------------
+  /** Design new primers: a pair, a batch, a sequencing walk, a degenerate one. */
+  async function designDialog() {
+    const { primerDesignDialog } = await import("./primerdesign.js");
+    primerDesignDialog({ folder: "Primers" });
+  }
+
+  /**
+   * The book as the file an oligo maker takes: name, sequence, scale, purification.
+   * The scale and the purification are what the length suggests, not a quote.
+   */
+  async function orderSheet() {
+    const { orderCsv } = await import("../lib/primerplan.js");
+    const rows = shown().map((r) => ({ name: r.name, seq: seqOf(r), note: r.description || "" })).filter((r) => r.seq);
+    if (!rows.length) return toast("Nothing to order yet.");
+    download("primer-order.csv", orderCsv(rows));
+  }
+
   function pasteDialog() {
     const area = h("textarea.oli-paste", { rows: 12, spellcheck: false,
       placeholder: "M13F\tGTAAAACGACGGCCAGT\nM13R\tCAGGAAACAGCTATGAC\n\n…or FASTA, or sequences on their own." });

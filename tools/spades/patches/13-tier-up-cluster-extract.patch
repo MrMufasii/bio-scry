@@ -1,0 +1,181 @@
+--- a/src/common/adt/concurrent_dsu.hpp	2026-12-07 23:42:11
++++ b/src/common/adt/concurrent_dsu.hpp	2026-12-07 23:42:33
+@@ -212,6 +212,15 @@
+     }
+ 
+ private:
++    // extract_to_file's loops over all elements, a block per call (see there).
++    void connect_block(size_t begin, size_t end) const;
++    template<class Map> void roots_block(size_t begin, size_t end, Map &sizes) const;
++    template<class Map> void count_block(size_t begin, size_t end, Map &sizes) const;
++    template<class Map> size_t offsets_block(size_t begin, size_t end, Map &sizes, size_t off) const;
++    template<class Map> void entries_block(size_t begin, size_t end, Map &sizes, size_t *out) const;
++    template<class Map> void index_block(size_t begin, size_t end, Map &sizes, size_t *idx,
++                                         size_t &i, size_t &sz) const;
++
+     size_t parent(size_t x) const {
+         atomic_set_t val = data_[x];
+         return (val.root ? x : val.data);
+--- a/src/common/adt/concurrent_dsu.cpp	2026-12-07 23:42:11
++++ b/src/common/adt/concurrent_dsu.cpp	2026-12-07 23:42:33
+@@ -15,14 +15,93 @@
+ 
+ namespace dsu {
+ 
++// Each loop over all elements below runs a block of elements per call of a
++// function of its own. A WebAssembly engine moves a function to optimized code
++// only when it is called again, so a loop over all elements inside this
++// function (called once) ran in the baseline tier to its end. The blocks are
++// taken in the same order, so the results are the same.
++static const size_t kBlock = 1 << 16;
++
++__attribute__((noinline))
++void ConcurrentDSU::connect_block(size_t begin, size_t end) const {
++    for (size_t x = begin; x < end; ++x)
++        (void) find_set(x);
++}
++
++template<class Map>
++__attribute__((noinline))
++void ConcurrentDSU::roots_block(size_t begin, size_t end, Map &sizes) const {
++    for (size_t x = begin; x < end; ++x) {
++        if (is_root(x))
++            sizes[x] = 0;
++    }
++}
++
++template<class Map>
++__attribute__((noinline))
++void ConcurrentDSU::count_block(size_t begin, size_t end, Map &sizes) const {
++    for (size_t x = begin; x < end; ++x) {
++        size_t &entry = sizes[parent(x)];
++#       pragma omp atomic
++        entry += 1;
++    }
++}
++
++template<class Map>
++__attribute__((noinline))
++size_t ConcurrentDSU::offsets_block(size_t begin, size_t end, Map &sizes, size_t off) const {
++    for (size_t x = begin; x < end; ++x) {
++        if (is_root(x)) {
++            size_t &entry = sizes[x];
++            size_t noff = off + entry;
++            entry = off;
++            off = noff;
++        }
++    }
++    return off;
++}
++
++template<class Map>
++__attribute__((noinline))
++void ConcurrentDSU::entries_block(size_t begin, size_t end, Map &sizes, size_t *out) const {
++    for (size_t x = begin; x < end; ++x) {
++        size_t &entry = sizes[parent(x)];
++        out[entry++] = x;
++    }
++}
++
++template<class Map>
++__attribute__((noinline))
++void ConcurrentDSU::index_block(size_t begin, size_t end, Map &sizes, size_t *idx,
++                                size_t &i, size_t &sz) const {
++    for (size_t x = begin; x < end; ++x) {
++        if (is_root(x)) {
++            idx[i++] = sizes[x] - sz;
++            sz = sizes[x];
++        }
++    }
++}
++
+ size_t ConcurrentDSU::extract_to_file(const std::string &Prefix) {
++    typedef phmap::flat_hash_map<size_t, size_t> Map;
++    // (through pointers the optimizers cannot see through: Binaryen inlines a
++    // function with one caller whatever its attributes say)
++    void (ConcurrentDSU::*volatile connect)(size_t, size_t) const = &ConcurrentDSU::connect_block;
++    void (ConcurrentDSU::*volatile roots)(size_t, size_t, Map &) const = &ConcurrentDSU::roots_block<Map>;
++    void (ConcurrentDSU::*volatile count)(size_t, size_t, Map &) const = &ConcurrentDSU::count_block<Map>;
++    size_t (ConcurrentDSU::*volatile offsets)(size_t, size_t, Map &, size_t) const = &ConcurrentDSU::offsets_block<Map>;
++    void (ConcurrentDSU::*volatile entries)(size_t, size_t, Map &, size_t *) const = &ConcurrentDSU::entries_block<Map>;
++    void (ConcurrentDSU::*volatile index_of)(size_t, size_t, Map &, size_t *, size_t &, size_t &) const =
++        &ConcurrentDSU::index_block<Map>;
++    const size_t n = data_.size();
++
+     INFO("Connecting to root");
+     // First, touch all the sets to make them directly connect to the root
+ #   pragma omp parallel for
+-    for (size_t x = 0; x < data_.size(); ++x)
+-        (void) find_set(x);
++    for (size_t b = 0; b < n; b += kBlock)
++        (this->*connect)(b, std::min(n, b + kBlock));
+ 
+-    phmap::flat_hash_map<size_t, size_t> sizes;
++    Map sizes;
+ #if 0
+     for (size_t x = 0; x < size; ++x) {
+         if (data_[x].parent != x) {
+@@ -35,39 +114,26 @@
+     INFO("Calculating counts");
+     // Insert all the root elements into the map
+     sizes.reserve(num_sets());
+-    for (size_t x = 0; x < data_.size(); ++x) {
+-        if (is_root(x))
+-            sizes[x] = 0;
+-    }
++    for (size_t b = 0; b < n; b += kBlock)
++        (this->*roots)(b, std::min(n, b + kBlock), sizes);
+ 
+     // Now, calculate the counts. We can do this in parallel, because we know no
+     // insertion can occur.
+ #   pragma omp parallel for
+-    for (size_t x = 0; x < data_.size(); ++x) {
+-        size_t &entry = sizes[parent(x)];
+-#       pragma omp atomic
+-        entry += 1;
+-    }
++    for (size_t b = 0; b < n; b += kBlock)
++        (this->*count)(b, std::min(n, b + kBlock), sizes);
+ 
+     // Now we know the sizes of each cluster. Go over again and calculate the
+     // file-relative (cumulative) offsets.
+     size_t off = 0;
+-    for (size_t x = 0; x < data_.size(); ++x) {
+-        if (is_root(x)) {
+-            size_t &entry = sizes[x];
+-            size_t noff = off + entry;
+-            entry = off;
+-            off = noff;
+-        }
+-    }
++    for (size_t b = 0; b < n; b += kBlock)
++        off = (this->*offsets)(b, std::min(n, b + kBlock), sizes, off);
+ 
+     INFO("Writing down entries");
+     // Write down the entries
+     std::vector<size_t> out(off);
+-    for (size_t x = 0; x < data_.size(); ++x) {
+-        size_t &entry = sizes[parent(x)];
+-        out[entry++] = x;
+-    }
++    for (size_t b = 0; b < n; b += kBlock)
++        (this->*entries)(b, std::min(n, b + kBlock), sizes, out.data());
+     std::ofstream os(Prefix, std::ios::binary | std::ios::out);
+     os.write((char *) &out[0], out.size() * sizeof(out[0]));
+     os.close();
+@@ -76,12 +142,9 @@
+     MMappedRecordWriter <size_t> index(Prefix + ".idx");
+     index.reserve(sizes.size());
+     size_t *idx = index.data();
+-    for (size_t x = 0, i = 0, sz = 0; x < data_.size(); ++x) {
+-        if (is_root(x)) {
+-            idx[i++] = sizes[x] - sz;
+-            sz = sizes[x];
+-        }
+-    }
++    size_t i = 0, sz = 0;
++    for (size_t b = 0; b < n; b += kBlock)
++        (this->*index_of)(b, std::min(n, b + kBlock), sizes, idx, i, sz);
+ 
+     return sizes.size();
+ }

@@ -1,0 +1,118 @@
+/* isolate: a sample's page. The step strip across the top, and the overview under it (genome map,
+   headline numbers, what it resists, the genes around a resistance gene), then the rest. */
+
+/* --- the step strip (in place of the side rail) ------------------------------------------- */
+.sample-body.iso-body { display: block; }
+.iso-steps { position: relative; display: flex; gap: 8px; margin-bottom: 18px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin; }
+.iso-step { flex: 1 1 0; min-width: 128px; display: flex; flex-direction: column; gap: 2px; padding: 9px 13px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink-2); text-decoration: none; }
+.iso-step:hover { border-color: var(--line-2); }
+.iso-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.iso-step[aria-current="page"] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 -3px 0 var(--accent); }
+.iso-step-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14.5px; font-weight: 500; color: var(--ink); line-height: 1.3; }
+.iso-step-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iso-step[aria-current="page"] .iso-step-label, .iso-step[aria-current="page"] .iso-step-sub { color: var(--accent-text); }
+.iso-step[data-st="waiting"] .iso-step-label { color: var(--ink-3); }
+.iso-step-sub { font-size: 12.5px; line-height: 1.35; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iso-step[data-st="running"] .iso-step-sub { color: var(--accent-text); font-family: var(--mono); font-size: 11.5px; }
+.iso-step[data-st="failed"] .iso-step-sub { color: var(--bad); }
+.iso-step[data-st="skipped"] .iso-step-sub, .iso-step[data-st="stale"] .iso-step-sub { color: var(--warn); }
+
+/* --- the overview --------------------------------------------------------------------------- */
+.iso-overview { display: flex; flex-direction: column; gap: 26px; }
+.iso-hero { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(0, 7fr); gap: 22px; align-items: stretch; }
+.iso-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.iso-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 16px 18px; min-width: 0; }
+.iso-h { font-size: 15.5px; font-weight: 600; margin: 0 0 10px; color: var(--ink); }
+.iso-quiet { color: var(--ink-3); font-size: 13.5px; }
+.iso-note { color: var(--ink-3); font-size: 12.5px; margin-top: 8px; }
+.iso-mono, .iso-coord { font-family: var(--mono); }
+
+/* the genome map */
+.iso-map { display: flex; flex-direction: column; }
+.iso-map-h { font-size: 13.5px; font-weight: 400; color: var(--ink-2); margin-bottom: 4px; }
+.iso-map-svg { flex: 1; display: flex; align-items: center; justify-content: center; }
+.iso-map-svg svg { display: block; max-width: 580px; height: auto; overflow: visible; }
+.iso-cap { color: var(--ink-3); font-size: 12.5px; margin-top: 6px; }
+.iso-map text, .iso-strip text { font-family: var(--sans); }
+.iso-map text.iso-mono, .iso-mk-t, .iso-g-t, .iso-sh-t, .iso-sh-in { font-family: var(--mono); }
+.iso-backbone { fill: none; stroke: var(--line-2); stroke-width: 1.2; }
+.iso-plus, .iso-minus { fill: none; stroke: var(--ok); }
+.iso-minus { stroke: color-mix(in srgb, var(--ok) 55%, var(--surface)); }
+.iso-skew { fill: none; stroke: var(--ink-3); stroke-width: 1.2; stroke-linejoin: round; }
+.iso-skew-base { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+.iso-seg { fill: none; stroke: var(--ink-3); stroke-width: 12; }
+.iso-seg.rest { stroke-dasharray: 2 3; opacity: .6; }
+.iso-mid { fill: var(--ink); font-size: 36px; font-weight: 600; }
+.iso-mid-sub { fill: var(--ink-2); font-size: 16px; }
+.iso-small { fill: none; stroke: var(--ink-3); stroke-width: 5; }
+.iso-small.pl { stroke: var(--ink-2); }
+.iso-small-t { fill: var(--ink-2); font-size: 13px; }
+.iso-mk { cursor: pointer; outline: none; }
+.iso-mk-t { font-size: 14px; }
+.iso-mk-dot { stroke: var(--surface); stroke-width: 2; }
+.iso-mk-focus { fill: none; stroke: transparent; stroke-width: 2; }
+.iso-mk.on .iso-mk-focus { stroke: var(--ink); }
+.iso-mk.on .iso-mk-t { font-weight: 600; }
+.iso-mk:focus-visible .iso-mk-focus { stroke: var(--accent); stroke-width: 2.5; }
+.iso-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 360px; text-align: center; }
+.iso-empty p { color: var(--ink-3); font-size: 13.5px; max-width: 42ch; }
+.iso-empty-ring { fill: none; stroke: var(--line-2); stroke-width: 7; stroke-dasharray: 4 8; }
+
+/* the four numbers */
+.iso-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.iso-tile { display: flex; flex-direction: column; gap: 1px; padding: 13px 15px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; color: var(--ink-2); text-decoration: none; min-width: 0; }
+a.iso-tile:hover { border-color: var(--line-2); }
+a.iso-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.iso-big { font-family: var(--mono); font-size: 24px; font-weight: 600; line-height: 1.15; color: var(--ink); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iso-big small { font-size: 15px; font-weight: 500; color: inherit; }
+.iso-big.none { font-family: var(--sans); font-size: 14px; font-weight: 400; color: var(--ink-3); line-height: 1.25; padding: 6px 0 2px; letter-spacing: 0; }
+.iso-tile[data-st="running"] .iso-big.none, .iso-tile[data-st="queued"] .iso-big.none { color: var(--accent-text); }
+.iso-tile[data-st="failed"] .iso-big.none { color: var(--bad); }
+.iso-tile-label { font-size: 12.5px; color: var(--ink-2); }
+.iso-tile-sub { font-size: 12px; color: var(--ink-3); line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* what it resists */
+.iso-resist { flex: 1; }
+.iso-resist .btn { margin-top: 10px; }
+.iso-sum { color: var(--ink-2); font-size: 14px; margin: -2px 0 12px; max-width: 75ch; }
+.iso-rows { border-bottom: 1px solid var(--line); }
+.iso-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.iso-cls { color: var(--ink); }
+.iso-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.iso-chip { font: 13px/1.3 var(--mono); padding: 3px 9px 3px 7px; border: 0; border-left: 3px solid var(--c, var(--ink-3)); border-radius: 4px; background: var(--surface-2); color: var(--ink); cursor: pointer; }
+.iso-chip:hover { background: color-mix(in srgb, var(--c, var(--ink-3)) 12%, var(--surface-2)); }
+.iso-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--c, var(--ink-3)) 18%, var(--surface)); box-shadow: inset 0 0 0 1px var(--c, var(--ink-3)); }
+.iso-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.iso-where { color: var(--ink-3); font-size: 12.5px; text-align: right; max-width: 220px; }
+
+/* the genes around the chosen one */
+.iso-strip { padding: 12px 18px 10px; }
+.iso-strip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin-bottom: 4px; font-size: 14px; }
+.iso-strip-head b { font-weight: 600; }
+.iso-coord { color: var(--ink-3); font-size: 12px; margin-left: 4px; }
+.iso-tag { margin-left: 6px; font-size: 11.5px; color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; }
+.iso-strip-act { display: flex; align-items: center; gap: 12px; font-size: 12.5px; }
+.iso-strip-svg svg { display: block; height: auto; }
+.iso-axis { stroke: var(--line-2); stroke-width: 1; }
+.iso-g { fill: var(--surface-2); stroke: var(--line-2); stroke-width: 1; }
+.iso-g-t { fill: var(--ink-2); font-size: 11.5px; }
+.iso-sh { cursor: pointer; outline: none; }
+.iso-sh-t { font-size: 11.5px; }
+.iso-sh-in { fill: #fff; font-size: 11.5px; font-weight: 500; }
+.iso-sh:focus-visible path { stroke: var(--accent); stroke-width: 2.5; }
+
+/* the rest of the overview, calmer */
+.iso-lower-in { display: grid; gap: 18px; }
+.iso-lower .run-box { box-shadow: none; border-radius: 9px; }
+.iso-lower .facts { border-radius: 9px; }
+
+@media (max-width: 1180px) {
+  .iso-hero { grid-template-columns: minmax(0, 1fr); }
+  .iso-map-svg svg { max-width: 520px; }
+}
+@media (max-width: 720px) {
+  .iso-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .iso-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .iso-where { text-align: left; max-width: none; }
+  .iso-step { min-width: 112px; }
+}

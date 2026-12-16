@@ -166,7 +166,9 @@ function featureColour(f, theme, fallback) {
   return theme.feature.other;
 }
 
-const labelOf = (f) => f.gene || f.name || f.locusTag || f.id || "";
+const labelOf = (f) => f.display || f.gene || f.name || f.locusTag || f.id || "";
+// hand corrections (curation.js): a bar under the feature says what was done to it
+const MARKS = { edited: "#d97706", added: "#059669", reviewed: "#0e7490" };
 
 export class FeatureTrack extends Track {
   /** cfg: { name, features: [{ chr, start, end, strand, type, name, gene, locusTag, product, blocks?, color?, attributes? }], color?, maxLanes? } */
@@ -212,6 +214,7 @@ export class FeatureTrack extends Track {
         }
         lanes.push(...mine);
       }
+      lanes.forEach((l, i) => { for (const f of l.items) f._lane = i; });
       this.byChr.set(chr, { lanes, all });
       this.count += all.length;
     }
@@ -219,6 +222,22 @@ export class FeatureTrack extends Track {
   measure(v) {
     const n = this.byChr.get(v.chr)?.lanes.length || 1;
     return PAD * 2 + n * ROW - (ROW - BODY);
+  }
+  /** The kinds of feature in view and their colours, for a figure's legend: [{ label, colour }]. */
+  legendIn(v) {
+    const data = this.byChr.get(v.chr);
+    if (!data) return [];
+    const seen = new Map();
+    for (const f of data.all) {
+      if (f.start >= v.end) break;
+      if (f.end <= v.start || this.color || f.color) continue;
+      const type = f.type || "";
+      const label = type === "CDS" || type === "gene" || type === "mRNA" ? "Genes"
+        : type === "tRNA" || type === "tmRNA" ? "tRNA" : type === "rRNA" ? "rRNA" : /RNA/i.test(type) ? "Other RNA"
+          : featureColour(f, v.theme) === v.theme.feature.regulatory ? "Regulatory" : featureColour(f, v.theme) === v.theme.feature.mobile ? "Mobile elements" : "Other";
+      if (!seen.has(label)) seen.set(label, featureColour(f, v.theme));
+    }
+    return [...seen].map(([label, colour]) => ({ label, colour }));
   }
   draw(g, v) {
     const t = v.theme, data = this.byChr.get(v.chr);
@@ -232,8 +251,10 @@ export class FeatureTrack extends Track {
       for (; i < items.length; i++) {
         const f = items[i];
         if (f.start >= v.end) break;
-        if (f.end <= v.start) continue;
-        const rx1 = (f.start - v.start) * ppb, rx2 = (f.end - v.start) * ppb;
+        // (a feature whose end is being dragged is drawn where it is being dragged to)
+        const at = this.preview && this.preview.item === f ? this.preview : f;
+        if (at.end <= v.start && f.end <= v.start) continue;
+        const rx1 = (at.start - v.start) * ppb, rx2 = (at.end - v.start) * ppb;
         const x1 = Math.max(-12, rx1), x2 = Math.min(v.width + 12, rx2);
         const w = x2 - x1;
         if (w < 1.5) { // below a pixel: one column per pixel is enough
@@ -245,6 +266,8 @@ export class FeatureTrack extends Track {
         }
         const fill = featureColour(f, t, this.color);
         const sel = f === this.selected;
+        const gone = f.cur === "deleted";
+        if (gone) g.rect(x1, y + BODY / 2 - 0.5, w, 1, t.ink3);
         if (f.blocks?.length > 1) {
           g.rect(x1, y + BODY / 2 - 0.5, w, 1, fill);
           for (const [bs, be] of f.blocks) {
@@ -257,14 +280,27 @@ export class FeatureTrack extends Track {
             ? [x1, y, x2 - head, y, x2, y + BODY / 2, x2 - head, y + BODY, x1, y + BODY]
             : [x1 + head, y, x2, y, x2, y + BODY, x1 + head, y + BODY, x1, y + BODY / 2];
           // the point is only drawn where the feature really ends in view
-          if ((f.strand === "+" && rx2 > v.width + 12) || (f.strand === "-" && rx1 < -12)) g.rect(x1, y, w, BODY, fill, 0.92);
-          else g.poly(pts, fill, null, 0.92);
+          if ((f.strand === "+" && rx2 > v.width + 12) || (f.strand === "-" && rx1 < -12)) g.rect(x1, y, w, BODY, fill, gone ? 0.25 : 0.92);
+          else g.poly(pts, fill, null, gone ? 0.25 : 0.92);
         } else {
-          g.rect(x1, y, Math.max(1, w - (w > 3 ? 0.5 : 0)), BODY, fill, 0.92);
+          g.rect(x1, y, Math.max(1, w - (w > 3 ? 0.5 : 0)), BODY, fill, gone ? 0.25 : 0.92);
+        }
+        if (gone) g.rect(x1, y + BODY / 2 - 0.5, w, 1.2, t.ink2);
+        if (f.reviewed || MARKS[f.cur]) {
+          const rw = f.reviewed && MARKS[f.cur] ? Math.min(8, w / 2) : w;
+          if (f.reviewed) g.rect(x1, y + BODY + 1, rw, 2, MARKS.reviewed);
+          if (MARKS[f.cur]) g.rect(x1 + (f.reviewed ? rw : 0), y + BODY + 1, w - (f.reviewed ? rw : 0), 2, MARKS[f.cur]);
         }
         if (sel) g.frame(x1 - 1, y - 2, w + 2, BODY + 4, t.ink, 1.5);
+        if (sel && this.editable && w >= 12) {
+          // the ends can be dragged: a grip at each
+          g.rect(x1 - 1, y - 2, 3, BODY + 4, t.accent);
+          g.rect(x2 - 2, y - 2, 3, BODY + 4, t.accent);
+        }
         if (w < 14) continue;
         const label = labelOf(f);
+        if (f._tw != null && f._twOf !== label) { f._tw = null; }
+        f._twOf = label;
         if (!label) continue;
         const tw = f._tw ??= g.measure(label, t.fontBold);
         const vx1 = Math.max(0, x1), vx2 = Math.min(v.width, x2);
@@ -277,6 +313,18 @@ export class FeatureTrack extends Track {
         }
       }
     });
+  }
+  /** The end of the picked feature under x, y ("start" or "end"), when its ends can be dragged. */
+  grip(x, y, v) {
+    const f = this.selected;
+    if (!this.editable || !f || f.chr !== v.chr || f._lane == null || f.cur === "deleted") return null;
+    const top = PAD + f._lane * ROW;
+    if (y < top - 3 || y > top + BODY + 3) return null;
+    const x1 = (f.start - v.start) / v.bpp, x2 = (f.end - v.start) / v.bpp;
+    if (x2 - x1 < 12) return null;
+    if (Math.abs(x - x1) <= 5) return "start";
+    if (Math.abs(x - x2) <= 5) return "end";
+    return null;
   }
   hit(x, y, v) {
     const data = this.byChr.get(v.chr);

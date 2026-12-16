@@ -5,6 +5,7 @@ import { h, fill, icon, bp, download, plural, toast, pref, MARK } from "../ui/do
 import { menu, confirm, ask, dialog } from "../ui/overlay.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
+import * as undo from "../core/undo.js";
 import { toGenbank, toFasta, readSequenceFile, fromText, seqFileKind } from "../lib/seqio.js";
 import { fileSize } from "../core/runner.js";
 
@@ -236,7 +237,9 @@ export function libraryView(main) {
       { label: "Move to a folder…", run: async () => {
         const n = await ask({ title: "Move to a folder", label: "Folder (empty for none)", value: list[0].folder || "", action: "Move", allowEmpty: true });
         if (n === null) return;
-        for (const s of list) await library.updateSequence(s.id, { folder: n.trim() });
+        await undo.batch(list.length > 1 ? `move ${list.length} sequences` : "move to a folder", async () => {
+          for (const s of list) await library.updateSequence(s.id, { folder: n.trim() });
+        });
       } },
       one && { label: "Duplicate", run: () => library.duplicateSequence(one.id) },
       "-",
@@ -245,8 +248,10 @@ export function libraryView(main) {
       "-",
       { label: list.length > 1 ? `Delete ${plural(list.length, "sequence")}` : "Delete", danger: true, run: async () => {
         if (!(await confirm({ title: list.length > 1 ? `Delete ${plural(list.length, "sequence")}?` : `Delete ${list[0].name}?`,
-          text: "They are removed from this project. This cannot be undone.", action: "Delete", danger: true }))) return;
-        for (const s of list) await library.removeSequence(s.id);
+          text: "They are removed from this project. Edit > Undo puts them back.", action: "Delete", danger: true }))) return;
+        await undo.batch(list.length > 1 ? `delete ${list.length} sequences` : "delete sequence", async () => {
+          for (const s of list) await library.removeSequence(s.id);
+        });
         selected.clear();
       } }];
   }

@@ -1,0 +1,59 @@
+--- a/src/common/kmer_index/ph_map/coverage_hash_map_builder.hpp
++++ b/src/common/kmer_index/ph_map/coverage_hash_map_builder.hpp
+@@ -14,28 +14,40 @@
+ namespace kmers {
+ 
+ struct CoverageHashMapBuilder : public PerfectHashMapBuilder {
+-    template<class ReadStream, class Index>
+-    void FillCoverageFromStream(ReadStream &stream, Index &index) const {
++    // One read's k-mers. A function of its own, called once per read: a
++    // WebAssembly engine moves a function to optimized code only when it is
++    // called again, so a loop over all reads inside one call (one per thread,
++    // from the parallel region below) ran in the baseline tier to its end, 3
++    // times slower.
++    template<class Index>
++    __attribute__((noinline))
++    void FillCoverageFromSequence(const Sequence &seq, Index &index) const {
+         typedef typename Index::KeyType Kmer;
+         unsigned k = index.k();
++        if (seq.size() < k)
++            return;
+ 
+-        while (!stream.eof()) {
+-            typename ReadStream::ReadT r;
+-            stream >> r;
+-
+-            const Sequence &seq = r.sequence();
+-            if (seq.size() < k)
++        typename Index::KeyWithHash kwh = index.ConstructKWH(seq.start<Kmer>(k) >> 'A');
++        for (size_t j = k - 1; j < seq.size(); ++j) {
++            kwh <<= seq[j];
++            if (!kwh.is_minimal() || !index.valid(kwh))
+                 continue;
+ 
+-            typename Index::KeyWithHash kwh = index.ConstructKWH(seq.start<Kmer>(k) >> 'A');
+-            for (size_t j = k - 1; j < seq.size(); ++j) {
+-                kwh <<= seq[j];
+-                if (!kwh.is_minimal() || !index.valid(kwh))
+-                    continue;
++#               pragma omp atomic
++            index.get_raw_value_reference(kwh) += 1;
++        }
++    }
+ 
+-#                   pragma omp atomic
+-                index.get_raw_value_reference(kwh) += 1;
+-            }
++    template<class ReadStream, class Index>
++    void FillCoverageFromStream(ReadStream &stream, Index &index) const {
++        // (through a pointer the optimizers cannot see through: Binaryen inlines
++        // a function with one caller whatever its attributes say)
++        void (CoverageHashMapBuilder::*volatile per_read)(const Sequence &, Index &) const =
++            &CoverageHashMapBuilder::FillCoverageFromSequence<Index>;
++        while (!stream.eof()) {
++            typename ReadStream::ReadT r;
++            stream >> r;
++            (this->*per_read)(r.sequence(), index);
+         }
+     }
+ 

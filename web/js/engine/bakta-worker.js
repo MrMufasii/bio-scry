@@ -61,14 +61,19 @@ async function runBakta({ files, args, data, pythonWorkers, concurrentRna }) {
   FS.mkdirTree("/work/tmp");
 
   self.bioRunTool = (name, toolArgs, stdin, cwd) => client.runTool(name, toolArgs, stdin, cwd);
+  self.bioRunPipeline = (stages) => client.runPipeline(stages); // (biobridge: tools piped into each other)
+  self.bioRunStreamed = (name, args, stdin, cwd) => client.runStreamed(name, args, stdin, cwd); // (stdout read as written)
   // Process pools (the sORF overlap filter) run in helper Pythons on the page.
-  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
-    client.parallelMap(module, func, ctx, njobs, shared, workers);
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers, keep) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers, keep);
 
   { const p = pyodide.toPy(args); pyodide.globals.set("bakta_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   { const p = pyodide.toPy(TOOLS); pyodide.globals.set("tool_names", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   pyodide.globals.set("python_workers", pythonWorkers || 1);
-  pyodide.globals.set("concurrent_rna", concurrentRna !== false);
+  // The RNA searches one after another, as Bakta runs them natively: all at once
+  // (three cmscan runs with every thread each, tRNAscan-SE and the rest) took
+  // several GB together, and the rRNA search then stopped for lack of memory.
+  pyodide.globals.set("concurrent_rna", concurrentRna === true);
   const code = await pyodide.runPythonAsync(`
 import os, sys, types
 sys.path[:0] = ["/opt", "/opt/bakta"]

@@ -8,6 +8,13 @@ Pyodide, where there are no processes.
   (``pyodide.ffi.run_sync``) lets this synchronous Python wait on it.
   stdout/stdin pipes are bytes buffers. A Popen runs to completion when it
   is constructed, so ``a | b`` chains still work (b reads a's buffered output).
+  Except: a tool started with ``stdout=PIPE`` waits until its output is wanted.
+  When the next Popen takes it as stdin, both run at the same time connected by
+  a real pipe (``bioRunPipeline``), so the stream between them (Flye: every
+  read's alignment, several GB on a large read set) is never held whole.
+  When Python reads that output itself, the tool starts then and its stdout
+  comes through a pipe as it is written (``bioRunStreamed``), so Python holds
+  what it keeps of it, as with a real process, not the whole output as well.
 * ``multiprocessing``: Process.start() runs the target inline. Manager, Lock,
   Value and Queue are local equivalents. Flye's workers pull jobs from a shared
   feeder until it is empty, so running them one after another gives the same
@@ -125,13 +132,46 @@ def _run_python(argv, stdin_bytes, cwd):
 
 
 class _ToolResult:
-    def __init__(self, code, stdout, stderr, combined=None):
+    def __init__(self, code, stdout, stderr, combined=None, order=None):
         self.code, self.stdout, self.stderr = code, stdout, stderr
-        # both streams in the order written (stderr=STDOUT); else stdout then stderr
-        self.combined = combined if combined is not None else stdout + stderr
+        self._combined, self._order = combined, order
+
+    @property
+    def combined(self):
+        """Both streams in the order written (stderr=STDOUT), built when asked for:
+        from the runs [fd, bytes, ...] the page records (tools.js: WriteOrder);
+        without them, stdout then stderr."""
+        if self._combined is None:
+            if self._order:
+                parts, pos = [], {1: 0, 2: 0}
+                for fd, n in zip(self._order[0::2], self._order[1::2]):
+                    src = self.stdout if fd == 1 else self.stderr
+                    parts.append(src[pos[fd]:pos[fd] + n])
+                    pos[fd] += n
+                self._combined = b"".join(parts)
+            else:
+                self._combined = self.stdout + self.stderr
+        return self._combined
+
+
+def _result(res):
+    """A tool run's result from the page (or the Node test harness) as _ToolResult."""
+    combined = getattr(res, "combined", None)
+    order = getattr(res, "order", None)
+    return _ToolResult(int(res.code), _bytes(res.stdout), _bytes(res.stderr),
+                       _bytes(combined) if combined is not None else None,
+                       [int(x) for x in order] if order is not None else None)
+
+
+def _bytes(js_array):
+    """A tool's output (a JavaScript Uint8Array) as bytes, copied into Python once.
+    (bytes(a.to_py()) copies twice, and Python's memory never shrinks: a
+    helper reading a region's SAM text kept room for both copies for good.)"""
+    return js_array.to_bytes()
 
 
 def _run_tool(cmd, stdin_bytes, cwd=None):
+    _flush_deferred()  # (tools run in the order the driver started them)
     program, args = str(cmd[0]), [str(a) for a in cmd[1:]]
     script = _SCRIPTS.get(os.path.basename(program))
     if script:
@@ -143,10 +183,65 @@ def _run_tool(cmd, stdin_bytes, cwd=None):
         raise FileNotFoundError(2, "No such tool in the browser build", program)
     stdin_js = to_js(memoryview(stdin_bytes)) if stdin_bytes else None
     cwd = os.path.abspath(cwd) if cwd else None
-    res = run_sync(js.bioRunTool(name, to_js(args), stdin_js, cwd))
-    combined = getattr(res, "combined", None)
-    return _ToolResult(int(res.code), bytes(res.stdout.to_py()), bytes(res.stderr.to_py()),
-                       bytes(combined.to_py()) if combined is not None else None)
+    return _result(run_sync(js.bioRunTool(name, to_js(args), stdin_js, cwd)))
+
+
+def _is_wasm_tool(cmd):
+    program = str(cmd[0])
+    return (os.path.basename(program) not in _SCRIPTS and
+            not (_is_python(program) and _tool_name(program) is None) and
+            _tool_name(program) is not None)
+
+
+def _run_pipeline(stages_in):
+    """Run tools at once, each one's stdout into the next one's stdin; stages_in:
+    (cmd, stdin_bytes, cwd), stdin only for the first. None if the page cannot
+    stream (then the caller runs them one after another)."""
+    runner = getattr(js, "bioRunPipeline", None)
+    if runner is None or not all(_is_wasm_tool(cmd) for cmd, _, _ in stages_in):
+        return None
+    stages = []
+    for cmd, stdin_bytes, cwd in stages_in:
+        stages.append(to_js({
+            "name": _tool_name(str(cmd[0])),
+            "args": [str(a) for a in cmd[1:]],
+            "stdin": to_js(memoryview(stdin_bytes)) if stdin_bytes else None,
+            "cwd": os.path.abspath(cwd) if cwd else None,
+        }, dict_converter=js.Object.fromEntries))
+    res = run_sync(runner(to_js(stages)))
+    if res is None or type(res).__name__ == "JsNull":  # (JavaScript null)
+        return None
+    return [_result(r) for r in res]
+
+
+def _run_chain(procs):
+    """Run Popens whose stdout feeds the next one's stdin (procs[0] has its own
+    stdin): streamed when the page can, else one after another as before."""
+    _flush_deferred()
+    res = _run_pipeline([(p.args, p._stdin_bytes if i == 0 else b"", p._cwd)
+                         for i, p in enumerate(procs)]) if len(procs) > 1 else None
+    if res is not None:
+        for p, r in zip(procs, res):
+            p._finish(r)
+        return
+    data = procs[0]._stdin_bytes
+    for p in procs:
+        p._finish(_run_tool(p.args, data, p._cwd))
+        data = p._out
+
+
+_DEFERRED = []  # Popens with stdout=PIPE not run yet (see Popen)
+_STREAMING = []  # Popens whose stdout Python reads as the tool writes it (see Popen._open)
+
+
+def _flush_deferred():
+    # A streaming tool is finished first (the rest of its output kept for its
+    # reader): tools run in the order the driver started them, and the next run
+    # could wait on the host the streaming one holds.
+    while _STREAMING:
+        _STREAMING[0]._settle()
+    while _DEFERRED:
+        _DEFERRED[0]._run()
 
 
 def _read_stdin(stdin):
@@ -180,6 +275,89 @@ class _PipeReader(io.BytesIO):
         self._bio_buffer = data
 
 
+class _StreamReader(io.RawIOBase):
+    """A running tool's stdout, read as it is written: a pipe from the page
+    (pipe.js PipeReader; its read() waits for the tool). drain() reads the rest
+    ahead, for when the tool must finish before its reader has read it all."""
+
+    _CHUNK = 1 << 20
+
+    def __init__(self, reader):
+        self._reader = reader
+        self._chunk = js.Uint8Array.new(self._CHUNK)
+        self._eof = False
+        self._rest = None  # (drain) bytes and a position in them
+        self._pos = 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        view = memoryview(b).cast("B")
+        if self._rest is not None:
+            n = min(len(view), len(self._rest) - self._pos)
+            view[:n] = self._rest[self._pos:self._pos + n]
+            self._pos += n
+            return n
+        if self._eof or self.closed or not len(view):
+            return 0
+        want = min(len(view), self._CHUNK)
+        n = self._reader.read(self._chunk if want == self._CHUNK else self._chunk.subarray(0, want))
+        if not n:
+            self._eof = True
+            return 0
+        self._chunk.subarray(0, n).assign_to(view[:n])
+        return n
+
+    def drain(self):
+        if self._rest is not None or self._eof or self.closed:
+            return
+        parts, buf = [], bytearray(self._CHUNK)
+        while True:
+            n = self.readinto(buf)
+            if not n:
+                break
+            parts.append(bytes(buf[:n]))
+        self._rest, self._pos = b"".join(parts), 0
+
+    def close(self):
+        if not self.closed and not self._eof:
+            self._reader.close()  # (the tool's further output is discarded: SIGPIPE)
+        super().close()
+
+
+class _DeferredPipe:
+    """stdout=PIPE of a Popen not run yet: reading it runs the Popen."""
+
+    def __init__(self, owner):
+        self._bio_owner = owner
+
+    def _real(self):
+        self._bio_owner._open()
+        return self._bio_owner.stdout
+
+    def close(self):
+        # Flye closes its copy of minimap2's stdout after handing it on (as with
+        # real processes); the consumer runs it. Otherwise this is the end of it.
+        if not self._bio_owner._handed_on:
+            self._real().close()
+
+    def __getattr__(self, name):
+        return getattr(self._real(), name)
+
+    def __iter__(self):
+        return iter(self._real())
+
+    def __next__(self):
+        return next(self._real())
+
+    def __enter__(self):
+        return self._real().__enter__()
+
+    def __exit__(self, *exc):
+        return self._real().__exit__(*exc)
+
+
 class Popen:
     def __init__(self, args, stdin=None, stdout=None, stderr=None, text=None,
                  universal_newlines=None, cwd=None, **_kwargs):
@@ -187,15 +365,101 @@ class Popen:
             import shlex
             args = shlex.split(args)
         self.args = list(args)
-        text_mode = bool(text or universal_newlines)
-        res = _run_tool(self.args, _read_stdin(stdin), cwd)
-        self.returncode = res.code
+        self._text_mode = bool(text or universal_newlines)
+        self._stdout_arg, self._stderr_arg = stdout, stderr
+        self._returncode = None
+        self._handed_on = False
+        self._upstream = None  # a Popen not run yet whose stdout is this one's stdin
+        self._cwd = cwd
         self.pid = 0
+        self.stdout = None
+        self.stderr = None
+        self.stdin = None
+        source = getattr(stdin, "_bio_owner", None)
+        if source is not None and source._returncode is None and source._handed_on:
+            source = None  # (its output went to another Popen already)
+        if source is not None and source._returncode is None:
+            # The producer has not run: this one reads its output. Run them at
+            # once through a pipe (now, or later if this one's output is piped on).
+            source._handed_on = True
+            if source in _DEFERRED:
+                _DEFERRED.remove(source)
+            self._upstream = source
+            self._stdin_bytes = b""
+            if stdout == _subprocess.PIPE and stderr != _subprocess.STDOUT:
+                self.stdout = _DeferredPipe(self)
+                _DEFERRED.append(self)
+            else:
+                self._run()
+            return
+        stdin_bytes = _read_stdin(stdin)
+        if (stdout == _subprocess.PIPE and stderr != _subprocess.STDOUT
+                and _is_wasm_tool(self.args) and getattr(js, "bioRunPipeline", None) is not None):
+            # Wait: the next Popen may take this output as its stdin (see above).
+            self._stdin_bytes = stdin_bytes
+            self.stdout = _DeferredPipe(self)
+            _DEFERRED.append(self)
+            return
+        self._finish(_run_tool(self.args, stdin_bytes, cwd))
+
+    def _open(self):
+        """Its stdout is wanted by Python: stream it (a tool on its own), else run."""
+        if (self._returncode is None and self._upstream is None and self in _DEFERRED
+                and getattr(js, "bioRunStreamed", None) is not None):
+            self._stream()
+        else:
+            self._run()
+
+    def _stream(self):
+        _DEFERRED.remove(self)
+        _flush_deferred()  # (tools started before this one first)
+        stdin_js = to_js(memoryview(self._stdin_bytes)) if self._stdin_bytes else None
+        cwd = os.path.abspath(self._cwd) if self._cwd else None
+        handle = js.bioRunStreamed(_tool_name(str(self.args[0])), to_js([str(a) for a in self.args[1:]]),
+                                   stdin_js, cwd)
+        self._raw = _StreamReader(handle.reader)
+        self._done = handle.done
+        out = io.BufferedReader(self._raw, 1 << 16)
+        self.stdout = io.TextIOWrapper(out, encoding="utf-8") if self._text_mode else out
+        _STREAMING.append(self)
+
+    def _settle(self):
+        """A streamed run: wait for the tool to end (what it wrote and Python has
+        not read yet is kept for its stdout); then its exit code and stderr."""
+        if self not in _STREAMING:
+            return
+        _STREAMING.remove(self)
+        self._raw.drain()
+        res = _result(run_sync(self._done))
+        self._returncode = res.code
+        self._out, self._err = b"", res.stderr
+        if self._stderr_arg == _subprocess.PIPE:
+            self.stderr = (io.StringIO(self._err.decode("utf-8", "replace"))
+                           if self._text_mode else io.BytesIO(self._err))
+        else:
+            _emit(self._stderr_arg, self._err, self._text_mode)
+
+    def _run(self):
+        """Run a Popen not run yet, with the ones that feed it."""
+        if self in _STREAMING:
+            self._settle()
+            return
+        if self._returncode is not None:
+            return
+        if self in _DEFERRED:
+            _DEFERRED.remove(self)
+        chain = [self]
+        while chain[0]._upstream is not None:
+            chain.insert(0, chain[0]._upstream)
+        _run_chain(chain)
+
+    def _finish(self, res):
+        stdout, stderr, text_mode = self._stdout_arg, self._stderr_arg, self._text_mode
+        self._returncode = res.code
         self._out, self._err = res.stdout, res.stderr
         if stderr == _subprocess.STDOUT:
             self._out = res.combined
             self._err = b""
-
         self.stdout = None
         self.stderr = None
         if stdout == _subprocess.PIPE:
@@ -208,7 +472,15 @@ class Popen:
                            if text_mode else io.BytesIO(self._err))
         else:
             _emit(stderr, self._err, text_mode)
-        self.stdin = None
+
+    @property
+    def returncode(self):
+        self._run()
+        return self._returncode
+
+    @returncode.setter
+    def returncode(self, value):
+        self._returncode = value
 
     def wait(self, timeout=None):
         return self.returncode
@@ -217,6 +489,7 @@ class Popen:
         return self.returncode
 
     def communicate(self, input=None, timeout=None):
+        self._run()
         out = self.stdout.read() if self.stdout else None
         err = self.stderr.read() if self.stderr else None
         return out, err
@@ -607,22 +880,36 @@ def _run_parallel(key, spec, function, args, num_workers):
 
     ctx = _pickle.dumps({"args": template, "cfg": py_cfg.vals, "jobs": jobs},
                         protocol=_pickle.HIGHEST_PROTOCOL)
+    # (keep False: Flye runs no such stage right after this one; each helper
+    # ends as soon as it has no job left, see pool.js. False is the default too.)
     res = run_sync(js.bioParallelMap(key[0], key[1], to_js(memoryview(ctx)),
-                                     len(jobs), to_js(externals), num_workers))
-    outputs = [bytes(r.to_py()) for r in res]
+                                     len(jobs), to_js(externals), num_workers, False))
+    del ctx
 
-    appended = []
-    for blob in outputs:
-        r = _pickle.loads(blob)
-        for item in r["results"]:
-            results_q.put(item)
-        for err in r["errors"]:
-            errors_q.put(err)
-        if r["append"]:
-            appended.append(r["append"])
-    if outfile and appended:
-        with open(outfile, "a") as fout:
-            fout.write("".join(appended))
+    # One job's result at a time, its text appended to the file and dropped before
+    # the next (in job order, as before): this Python's memory never shrinks, and
+    # taking them all at once (each copied twice, then joined) held four times
+    # Flye's bubbles, 1.4 GB on a 480 Mb read set, for the rest of the run.
+    # Native Flye's workers write to the file themselves.
+    fout = None
+    try:
+        for i in range(len(res)):
+            blob = res[i].to_bytes()
+            res[i] = None  # (the page's copy can go)
+            r = _pickle.loads(blob)
+            del blob
+            for item in r["results"]:
+                results_q.put(item)
+            for err in r["errors"]:
+                errors_q.put(err)
+            if outfile and r["append"]:
+                if fout is None:
+                    fout = open(outfile, "ab")
+                fout.write(r["append"])
+            del r
+    finally:
+        if fout is not None:
+            fout.close()
 
 
 class _OneChunk:
@@ -686,7 +973,7 @@ def run_job(module, func, ctx_bytes, call_id, job_index):
 
     appended = None
     if out_path:
-        with open(out_path) as f:
+        with open(out_path, "rb") as f:  # (bytes: written to the file as they are, see _run_parallel)
             appended = f.read()
         os.remove(out_path)
     return _pickle.dumps({"results": list(results_q.queue), "errors": list(errors_q.queue),

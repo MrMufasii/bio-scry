@@ -20,6 +20,7 @@
 //   snps.annotated.vcf   snps.vcf with snpEff's ANN field in INFO
 //   reference.fa, reference.gff3   the reference as used (from a GenBank file)
 import { chartsHost, figure, split, alongGenome } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 import { blobOf } from "../lib/bytes.js";
 import { run as runTool } from "../engine/tools.js";
 import { pairReads } from "./spades.js";
@@ -67,8 +68,9 @@ const SCRIPTS = {
   samclip: "/opt/snippy/binaries/noarch/samclip",
   any2fasta: "/opt/snippy/binaries/noarch/any2fasta",
   "freebayes-parallel": "/opt/snippy/helpers/freebayes-parallel",
-  vcfstreamsort: "/opt/snippy/helpers/vcfstreamsort",
-  vcfuniq: "/opt/snippy/helpers/vcfuniq",
+  // (vcfstreamsort and vcfuniq are vcflib's C++ programs, below: the merge takes 0.45 s
+  // in Chrome on the test data, 1.96 s with the Perl versions in the same folder, which
+  // give the same output)
   vcffirstheader: "/opt/snippy/helpers/vcffirstheader",
   "fasta_generate_regions.py": "/opt/snippy/helpers/fasta_generate_regions.py",
   // long reads: our driver (tools/snippy/bin/snippy-long), packed with the helpers
@@ -88,7 +90,7 @@ export const tools = {
   },
   minimap2: "vendor/refasm/minimap2",
 };
-for (const t of ["samtools", "bcftools", "bwa", "seqtk", "freebayes", "vt", "bgzip", "tabix"]) {
+for (const t of ["samtools", "bcftools", "bwa", "seqtk", "freebayes", "vt", "bgzip", "tabix", "vcfstreamsort", "vcfuniq"]) {
   tools[t] = "vendor/snippy/" + t;
 }
 for (const [name, path] of Object.entries(SCRIPTS)) tools[name] = { runner: "perl", path };
@@ -190,7 +192,6 @@ export async function prepareReference(files) {
 
 // --- results ----------------------------------------------------------------------------
 const pretty = (term) => term.replace(/_variant$/, "").replace(/_region$/, "").replace(/_/g, " ");
-const SHOWN = 1000;
 
 /** Rows of snps.annotated.tab (or snps.tab): one object per row. */
 function parseTab(text) {
@@ -215,93 +216,40 @@ function parseTab(text) {
 }
 
 const COLUMNS = [
-  { id: "chrom", label: "Sequence", value: (r) => r.chrom },
-  { id: "pos", label: "Position", num: true, value: (r) => r.pos, text: (r) => r.pos.toLocaleString() },
-  { id: "type", label: "Type", value: (r) => r.type },
-  { id: "ref", label: "Ref", cls: "seq", value: (r) => r.ref, text: (r) => (r.ref.length > 30 ? r.ref.length + " bp" : r.ref), title: (r) => (r.ref.length > 30 ? r.ref : "") },
-  { id: "alt", label: "Alt", cls: "seq", value: (r) => r.alt, text: (r) => (r.alt.length > 30 ? r.alt.length + " bp" : r.alt), title: (r) => (r.alt.length > 30 ? r.alt : "") },
-  { id: "evidence", label: "Evidence", value: (r) => r.evidence, title: () => "Reads with the variant and with the reference" },
-  { id: "gene", label: "Gene", cls: "gene", annotated: true, value: (r) => r.gene || r.locusTag, title: (r) => r.locusTag },
-  { id: "effect", label: "Effect", annotated: true, cls: "effect",
-    value: (r) => (r.effects.length ? Math.min(...r.effects.map((e) => (EFFECT_ORDER.indexOf(e) + 1 || 99))) : 99),
-    text: (r) => r.effects.map(pretty).join(", "), title: (r) => r.effects.join("&") },
-  { id: "change", label: "Change", annotated: true, cls: "change", value: (r) => r.hgvsP || r.hgvsC,
+  { key: "chrom", label: "Sequence", value: (r) => r.chrom },
+  { key: "pos", label: "Position", num: true, value: (r) => r.pos, text: (r) => r.pos.toLocaleString() },
+  { key: "type", label: "Type", value: (r) => r.type },
+  { key: "ref", label: "Ref", cls: "seq", value: (r) => r.ref, text: (r) => (r.ref.length > 30 ? r.ref.length + " bp" : r.ref), title: (r) => (r.ref.length > 30 ? r.ref : "") },
+  { key: "alt", label: "Alt", cls: "seq", value: (r) => r.alt, text: (r) => (r.alt.length > 30 ? r.alt.length + " bp" : r.alt), title: (r) => (r.alt.length > 30 ? r.alt : "") },
+  { key: "evidence", label: "Evidence", value: (r) => r.evidence, title: () => "Reads with the variant and with the reference" },
+  { key: "gene", label: "Gene", cls: "gene", annotated: true, value: (r) => r.gene || r.locusTag, title: (r) => r.locusTag },
+  { key: "effect", label: "Effect", annotated: true, cls: "effect",
+    sort: (r) => (r.effects.length ? Math.min(...r.effects.map((e) => (EFFECT_ORDER.indexOf(e) + 1 || 99))) : 99),
+    value: (r) => r.effects.map(pretty).join(", "), title: (r) => r.effects.join("&") },
+  { key: "change", label: "Change", annotated: true, cls: "change", value: (r) => r.hgvsP || r.hgvsC,
     title: (r) => [r.hgvsC, r.hgvsP, r.ntPos && `base ${r.ntPos}`, r.aaPos && `amino acid ${r.aaPos}`].filter(Boolean).join("  ") },
-  { id: "product", label: "Product", annotated: true, cls: "product", value: (r) => r.product || r.nearby,
+  { key: "product", label: "Product", annotated: true, cls: "product", value: (r) => r.product || r.nearby,
+    cellCls: (r) => (!r.product && r.nearby ? "hypo" : ""),
     title: (r) => (r.ftype && r.ftype !== "intergenic" ? `${r.ftype}, ${r.strand === "-" ? "minus" : "plus"} strand` : "") },
 ];
 
-function drawTable(root) {
-  const st = root.varState;
-  const table = $("#variant-table", root);
-  const cols = COLUMNS.filter((c) => !c.annotated || st.annotated);
-  const q = st.query.toLowerCase();
-  let rows = st.rows.filter((r) => (!st.effect || r.effects.includes(st.effect)) &&
-    (!q || [r.chrom, r.gene, r.locusTag, r.product, r.nearby, r.effects.join(" "), r.hgvsP, r.hgvsC, r.type].some((x) => x.toLowerCase().includes(q))));
-  if (st.sort.by) {
-    const c = COLUMNS.find((x) => x.id === st.sort.by);
-    rows = [...rows].sort((a, b) => {
-      const x = c.value(a), y = c.value(b);
-      const d = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-      return (d || a.order - b.order) * st.sort.dir;
-    });
-  }
-  table.replaceChildren();
-  const hr = table.createTHead().insertRow();
-  for (const c of cols) {
-    const th = document.createElement("th");
-    th.textContent = c.label;
-    if (c.num) th.className = "num";
-    th.tabIndex = 0;
-    th.title = "Sort by " + c.label.toLowerCase();
-    if (st.sort.by === c.id) th.setAttribute("aria-sort", st.sort.dir > 0 ? "ascending" : "descending");
-    const sort = () => {
-      st.sort = st.sort.by !== c.id ? { by: c.id, dir: 1 } : st.sort.dir > 0 ? { by: c.id, dir: -1 } : { by: null, dir: 1 };
-      drawTable(root);
-    };
-    th.addEventListener("click", sort);
-    th.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
-    hr.append(th);
-  }
-  const tb = table.createTBody();
-  for (const r of rows.slice(0, SHOWN)) {
-    const tr = tb.insertRow();
-    if (root.showInBrowser) {
-      // the variant in the genome browser, with the reads that support it
-      const show = () => {
-        if (String(getSelection()) !== "") return; // selecting text in the row
-        const len = Math.max(r.ref.length, 1);
-        root.showInBrowser({ chr: r.chrom, start: r.pos - 1 - 60, end: r.pos - 1 + len + 60 });
-      };
-      tr.tabIndex = 0;
-      tr.classList.add("go");
-      tr.title = "Show in the genome browser";
-      tr.addEventListener("click", show);
-      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); show(); } });
-    }
-    for (const c of cols) {
-      const td = tr.insertCell();
-      td.textContent = c.text ? c.text(r) : String(c.value(r) ?? "");
-      td.className = [c.num ? "num" : "", c.cls || ""].filter(Boolean).join(" ");
-      const title = c.title?.(r);
-      if (title) td.title = title;
-      if (c.id === "product" && !r.product && r.nearby) td.classList.add("hypo");
-      if (c.id === "effect" && r.effects.length) td.dataset.impact = st.impact(r);
-    }
-  }
-  if (!rows.length) {
-    const td = tb.insertRow().insertCell();
-    td.colSpan = cols.length;
-    td.className = "more";
-    td.textContent = st.rows.length ? "No variant matches the filter." : "No variants.";
-  } else if (rows.length > SHOWN) {
-    const td = tb.insertRow().insertCell();
-    td.colSpan = cols.length;
-    td.className = "more";
-    td.textContent = `…and ${(rows.length - SHOWN).toLocaleString()} more (all are in the downloads)`;
-  }
-  const count = $("#var-count", root);
-  if (count) count.textContent = rows.length === st.rows.length ? "" : `${rows.length.toLocaleString()} of ${st.rows.length.toLocaleString()} rows`;
+/** The variant table (ui/table.js): sort, filter, select and copy; a row opens the genome browser there. */
+function drawTable(root, rows, annotated, sel) {
+  const impact = (r) => (r.effects.some((e) => HIGH.has(e)) ? "high" : r.effects.some((e) => MODERATE.has(e)) ? "moderate" : "low");
+  const cols = COLUMNS.filter((c) => !c.annotated || annotated)
+    .map((c) => (c.key === "effect" ? { ...c, cellCls: (r) => (r.effects.length ? "impact-" + impact(r) : "") } : c));
+  const t = dataTable($("#variant-table", root), {
+    id: annotated ? "variants" : "variants-plain", columns: cols, rows, label: "Variants",
+    filter: annotated ? "Filter by gene, product, change…" : "Filter by sequence or type…",
+    where: (r) => !sel.value || r.effects.includes(sel.value),
+    tools: [sel],
+    // the variant in the genome browser, with the reads that support it
+    locus: (r) => ({ chr: r.chrom, start: r.pos, end: r.pos + Math.max(r.ref.length, 1) - 1, pad: 60 }),
+    browse: root.showInBrowser,
+    save: "variants.tsv",
+    empty: "No variants.", none: "No variant matches the filter.",
+  });
+  sel.onchange = () => t.refresh();
 }
 
 const HIGH = new Set(["transcript_ablation", "frameshift_variant", "stop_gained", "stop_lost", "start_lost"]);
@@ -458,7 +406,6 @@ export const snippy = {
   /** Variant counts, counts by effect, and the table (sortable, filterable). */
   async renderResults(root, outputs, ok) {
     const verdict = $("#verdict", root);
-    const filters = $("#var-filters", root);
     const effectStats = $("#effect-stats", root);
     effectStats.replaceChildren();
     $("#effect-head", root).hidden = true;
@@ -467,7 +414,7 @@ export const snippy = {
       verdict.className = "verdict partial";
       $("#stats", root).replaceChildren();
       $("#variant-table", root).replaceChildren();
-      filters.hidden = true;
+      (root.varEffect ||= $("#var-effect", root)).hidden = true;
       { const c = $("#result-charts", root); if (c) c.hidden = true; }
       return;
     }
@@ -531,21 +478,13 @@ export const snippy = {
     }
     charts.hidden = !n;
 
-    const impact = (r) => (r.effects.some((e) => HIGH.has(e)) ? "high" : r.effects.some((e) => MODERATE.has(e)) ? "moderate" : "low");
-    root.varState = { rows, annotated, sort: { by: null, dir: 1 }, effect: "", query: "", impact };
-    const sel = $("#var-effect", root);
-    const search = $("#var-search", root);
-    filters.hidden = !n;
-    sel.hidden = !annotated;
+    const sel = (root.varEffect ||= $("#var-effect", root)); // (it lives in the table's bar once drawn)
+    sel.hidden = !annotated || !n;
     const present = new Map();
     for (const r of rows) for (const e of r.effects) present.set(e, (present.get(e) || 0) + 1);
     sel.replaceChildren(new Option("All effects", ""), ...[...present.keys()]
       .sort((a, b) => (EFFECT_ORDER.indexOf(a) + 1 || 99) - (EFFECT_ORDER.indexOf(b) + 1 || 99))
       .map((e) => new Option(`${pretty(e)[0].toUpperCase()}${pretty(e).slice(1)} (${present.get(e).toLocaleString()})`, e)));
-    search.value = "";
-    search.placeholder = annotated ? "Filter by gene, product, change…" : "Filter by sequence or type…";
-    sel.onchange = () => { root.varState.effect = sel.value; drawTable(root); };
-    search.oninput = () => { root.varState.query = search.value.trim(); drawTable(root); };
-    drawTable(root);
+    drawTable(root, rows, annotated, sel);
   },
 };

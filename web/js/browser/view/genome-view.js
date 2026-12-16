@@ -4,7 +4,8 @@
 //   view.setReference({ name, contigs: [{ name, length }], seq(chr, start, end) → Promise<string> });
 //   view.addTrack({ type: "features" | "signal" | "variants" | "alignments", name, … });   (see tracks.js)
 //   view.locus() → { chr, start, end }      view.goTo({ chr, start, end })      view.search("dnaK")
-//   view.on("locus" | "select" | "tracks", fn)      view.saveSvg(name)      view.savePng(name)
+//   view.on("locus" | "select" | "tracks" | "pick" | "menu", fn)      view.saveSvg(name)      view.savePng(name)
+//   view.selectItem(track, item, region)      view.order(names)
 //
 // Navigation: drag to pan, pinch or Ctrl/⌘ + wheel to zoom at the pointer, a sideways
 // wheel pans, double-click zooms in (Shift: out), drag on the ruler (or Shift + drag
@@ -182,12 +183,50 @@ export class GenomeView {
   select(region) {
     this.sel = region ? { ...region } : null;
     this._overlay();
+    this._drawOverview(window.devicePixelRatio || 1);
+  }
+
+  /** Mark a feature or variant of a track as the one picked (from a list beside the view); no event. */
+  selectItem(track, item, region = null) {
+    for (const t of this._all) t.selected = null;
+    if (track && this._all.includes(track)) track.selected = item;
+    if (region) this.sel = { ...region };
+    this._overlay();
+    this.invalidate();
+  }
+
+  /** Put the tracks named in `names` in that order, at the top; the rest keep theirs below. */
+  order(names) {
+    const rank = new Map(names.map((n, i) => [n, i]));
+    const fixed = this._all.filter((t) => t.fixed);
+    const rest = this._all.filter((t) => !t.fixed);
+    const at = (t) => (rank.has(t.name) ? rank.get(t.name) : names.length + rest.indexOf(t));
+    rest.sort((a, b) => at(a) - at(b));
+    this._all = [...fixed, ...rest];
+    for (const t of rest) this.lanes.insertBefore(t.el, this.cursor);
+    this.invalidate();
   }
 
   svg() {
     const g = new SvgG();
     const size = this._paint(g);
     return g.document(size.width, size.height, this.theme.bg);
+  }
+  /**
+   * The tracks as a picture for "Save figure", in the colours of the theme in force now
+   * (the dialog switches to the light one first). Returns { svg, perPx, left, legend }.
+   */
+  figure() {
+    const was = this.theme;
+    this.theme = readTheme(this.root);
+    try {
+      const g = new SvgG();
+      const size = this._paint(g);
+      const v = this._viewport();
+      const legend = [];
+      for (const t of this._all) for (const it of t.legendIn?.(v) || []) if (!legend.some((x) => x.label === it.label)) legend.push(it);
+      return { svg: g.document(size.width, size.height, this.theme.bg), perPx: this.bpp, left: this.gutter, legend };
+    } finally { this.theme = was; }
   }
   saveSvg(name = "genome-browser.svg") { download(new Blob([this.svg()], { type: "image/svg+xml" }), name); }
   async savePng(name = "genome-browser.png") {
@@ -265,6 +304,7 @@ export class GenomeView {
     this.lanes.addEventListener("pointermove", (e) => { if (!this._drag) this._hover(e); });
     this.lanes.addEventListener("pointerleave", () => { if (!this._drag) this._unhover(); });
     this.lanes.addEventListener("dblclick", (e) => this._dbl(e));
+    this.lanes.addEventListener("contextmenu", (e) => this._context(e));
     this.lanes.addEventListener("wheel", (e) => this._wheel(e), { passive: false });
     this.overview.addEventListener("pointerdown", (e) => this._overviewDown(e));
     r.addEventListener("keydown", (e) => this._key(e));
@@ -309,7 +349,7 @@ export class GenomeView {
   _help(anchor) {
     const rows = [["Drag", "move along the sequence"], ["Pinch, or Ctrl / ⌘ + wheel", "zoom at the pointer"], ["Sideways wheel, ← →", "move"],
       ["Double-click", "zoom in (Shift: out); on a gene, show all of it"], ["Drag on the ruler, or Shift + drag", "select a range for the tools"],
-      ["Click", "details of a gene, variant or read"], ["+  −  0", "zoom in, zoom out, whole sequence"], ["[  ]", "previous, next variant"],
+      ["Click", "details of a gene, variant or read"], ["Drag an end of a picked gene", "move it, where genes can be corrected (Alt: single bases)"], ["+  −  0", "zoom in, zoom out, whole sequence"], ["[  ]", "previous, next variant"],
       ["/", "type a position or a gene name"], ["Esc", "clear the selection"]];
     this.pop.className = "gv-pop gv-pop-card";
     this.pop.replaceChildren(el("dl.gv-keys", null, ...rows.flatMap(([k, what]) => [el("dt", { text: k }), el("dd", { text: what })])));
@@ -525,7 +565,8 @@ export class GenomeView {
   }
 
   _down(e) {
-    if (e.button !== 0) return;
+    // (Ctrl + click on a Mac is a right-click: the menu, not a drag)
+    if (e.button !== 0 || (e.ctrlKey && /Mac/.test(navigator.platform || ""))) return;
     // a second finger turns the drag into a pinch: the fingers' spread zooms, their midpoint moves
     const first = this._drag;
     if (e.pointerType === "touch" && first && first.mode === "pan" && !first.pts) {
@@ -539,6 +580,9 @@ export class GenomeView {
     e.preventDefault();
     this.root.focus({ preventScroll: true });
     cancelAnimationFrame(this._anim);
+    // an end of the picked feature, on a track whose features can be edited: drag it
+    const grip = !e.shiftKey && at.track.grip?.(at.x, at.y, this._viewport());
+    if (grip) { this._dragEnd(e, at.track, grip); return; }
     const mode = e.shiftKey || at.track.kind === "ruler" ? "select" : "pan";
     const d = this._drag = { mode, id: e.pointerId, cx: e.clientX, x0: at.x, cx0: e.clientX, start0: this.start, bp0: this.start + at.x * this.bpp, moved: false, at };
     const box = this.lanes.getBoundingClientRect();
@@ -582,12 +626,58 @@ export class GenomeView {
     addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   }
 
+  /**
+   * Drag one end of the picked feature to a new place, with the place and length shown as it
+   * moves. A CDS keeps whole codons (hold Alt for single bases). Esc puts it back. On release:
+   * a "resize" event { track, item, start, end, side }.
+   */
+  _dragEnd(e, t, side) {
+    const f = t.selected;
+    const box = this.lanes.getBoundingClientRect();
+    const codon = f.type === "CDS";
+    let start = f.start, end = f.end, cancelled = false;
+    this.lanes.classList.add("resizing");
+    this.tip.hidden = true;
+    const say = () => {
+      const n = end - start;
+      this.readout.textContent = `${side === "start" ? "Start" : "End"} ${nf(side === "start" ? start + 1 : end)} · ${nf(start + 1)}–${nf(end)} · ${nf(n)} bp${codon ? (n % 3 ? " · not whole codons" : ` · ${nf(n / 3 - 1)} aa`) : ""}`;
+    };
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const x = ev.clientX - box.left - this.gutter;
+      const bp = Math.max(0, Math.min(this.len, Math.round(this.start + x * this.bpp)));
+      if (side === "start") {
+        start = Math.min(bp, end - 1);
+        if (codon && !ev.altKey) { const n = Math.max(3, Math.round((end - start) / 3) * 3); start = end - n; if (start < 0) start += 3; }
+      } else {
+        end = Math.max(bp, start + 1);
+        if (codon && !ev.altKey) { const n = Math.max(3, Math.round((end - start) / 3) * 3); end = start + n; if (end > this.len) end -= 3; }
+      }
+      t.preview = { item: f, start, end };
+      say();
+      this.invalidate();
+    };
+    const key = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancelled = true; up({ pointerId: e.pointerId }); } };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); removeEventListener("keydown", key, true);
+      this.lanes.classList.remove("resizing");
+      t.preview = null;
+      this.readout.textContent = "";
+      this.invalidate();
+      if (!cancelled && (start !== f.start || end !== f.end)) this._emit("resize", { track: t, item: f, start, end, side });
+    };
+    say();
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up); addEventListener("keydown", key, true);
+  }
+
   _click(e, at) {
     const hit = at.track.hit(at.x, at.y, this._viewport());
     for (const t of this._all) t.selected = null;
-    if (!hit || !hit.item) { this._closePop(); this.invalidate(); return; }
+    if (!hit || !hit.item) { this._closePop(); this.invalidate(); this._emit("pick", null); return; }
     at.track.selected = hit.item;
     if (hit.region) { this.sel = { ...hit.region }; this._emit("select", { ...hit.region }); }
+    this._emit("pick", { track: at.track, item: hit.item, region: hit.region ? { ...hit.region } : null });
     this._details(hit, e.clientX, e.clientY);
     this.invalidate();
   }
@@ -609,6 +699,31 @@ export class GenomeView {
     }
     box.replaceChildren(...kids);
     this._place(box, clientX, clientY);
+  }
+
+  /** A right-click: what is under the pointer, for the menu the owner of the view shows ("menu" event). */
+  _context(e) {
+    if (!this._handlers.get("menu")?.length || !this.ref) return;
+    const at = this._at(e);
+    if (!at.track) return;
+    e.preventDefault();
+    this._closePop();
+    this.tip.hidden = true;
+    const hit = at.inLane ? at.track.hit(at.x, at.y, this._viewport()) : null;
+    const bp = Math.max(0, Math.min(this.len - 1, Math.floor(this.start + Math.max(0, at.x) * this.bpp)));
+    const sel = this.sel && this.sel.chr === this.chr ? { ...this.sel } : null;
+    // a right-click inside the selected range is about the range, not what is under it
+    const inSel = sel && bp >= sel.start && bp < sel.end && (!hit?.region || hit.region.end - hit.region.start !== sel.end - sel.start || hit.region.start !== sel.start);
+    if (hit?.item && !inSel) {
+      for (const t of this._all) t.selected = null;
+      at.track.selected = hit.item;
+      if (hit.region) this.sel = { ...hit.region };
+      this.invalidate();
+      if (hit.region) this._emit("select", { ...hit.region });
+      this._emit("pick", { track: at.track, item: hit.item, region: hit.region ? { ...hit.region } : null });
+    }
+    this._emit("menu", { x: e.clientX, y: e.clientY, chr: this.chr, bp, track: at.track,
+      item: inSel ? null : hit?.item || null, region: inSel ? null : hit?.region ? { ...hit.region } : null, sel: inSel ? sel : null });
   }
 
   _dbl(e) {
@@ -637,6 +752,7 @@ export class GenomeView {
     if (bp >= 0 && bp < this.len) this.readout.textContent = nf(bp + 1); else this.readout.textContent = "";
     const hit = at.track?.hit(at.x, at.y, this._viewport());
     this.lanes.classList.toggle("over-item", !!hit?.item);
+    this.lanes.classList.toggle("over-grip", !!at.track?.grip?.(at.x, at.y, this._viewport()));
     if (!hit || !this.pop.hidden) { this.tip.hidden = true; return; }
     this.tip.replaceChildren(...hit.lines.filter(Boolean).map((line, i) => el(i ? "span" : "b", { text: line })));
     this._place(this.tip, e.clientX + 4, e.clientY + 6);
@@ -730,6 +846,7 @@ export class GenomeView {
     this.sel = { ...r };
     this.goTo({ chr: r.chr, start: r.start - pad, end: r.end + pad });
     this._emit("select", { ...r });
+    this._emit("pick", { track: match.track, item: match.feature, region: { ...r } });
     this.matchList.hidden = true;
   }
 

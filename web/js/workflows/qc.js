@@ -6,6 +6,7 @@
 // representative genomes, kept in the browser's storage once downloaded.
 import { run as runTool, setDataFiles } from "../engine/tools.js";
 import { blobOf } from "../lib/bytes.js";
+import { gzipSink } from "../engine/gzip-sink.js";
 import * as datastore from "../engine/datastore.js";
 import { parseReadstats, guessReadType } from "../lib/reads.js";
 import { formatBp } from "../lib/assembly.js";
@@ -17,7 +18,7 @@ const FASTA_RE = /\.(fasta|fa|fna|fas)(\.gz)?$/i;
 // GTDB R214 representative genomes (sourmash's gtdb-rs214-reps.k31 LCA database,
 // converted by tools/qc/make-gtdb-db.py). A mirror is a folder with the file and
 // a manifest.json ({ files: [{ path, size }] }), as for Bakta's database.
-const GTDB = {
+export const GTDB = {
   name: "gtdb-rs214-reps-k31",
   file: "gtdb-rs214-reps.k31.fgdb",
   bytes: 190889712,
@@ -152,10 +153,11 @@ export const qc = {
     if (!reads.length) throw new Error("Add reads as FASTQ files (.fastq or .fq, gzipped or not), or an assembly (FASTA).");
     if (reads.length > 2) throw new Error("Add the reads of one sample at a time (one file, or an R1/R2 pair).");
     const byPath = (p) => files.find((f) => "/input/" + f.name === p);
-    // counts, lengths, GC and quality of a read file (an input, or bytes in memory)
-    const statsOf = async (path, data) => {
-      const r = await runTool("readstats", [path], null, { files: data ? [[path, data]] : [], dirs: [] },
-        data ? [] : files, null, {}, {});
+    // counts, lengths, GC and quality of a read file: an input, or (file) a result,
+    // read from its gzipped Blob as readstats goes, not from a copy in memory
+    const statsOf = async (path, file) => {
+      if (file) path = "/input/" + file.name;
+      const r = await runTool("readstats", [path], null, { files: [], dirs: [] }, file ? [file] : files, null, {}, {});
       if (r.code !== 0) throw new Error("readstats failed: " + decoder.decode(r.stderr));
       return parseReadstats(decoder.decode(r.stdout));
     };
@@ -188,11 +190,30 @@ export const qc = {
       const pc = await runTool("porechop", args, null, { files: [], dirs: [] }, files, say, {}, {});
       if (pc.code !== 0) return { code: pc.code, outputs: { "qc.log": new Blob([log.join("\n") + "\n"]) } };
       longIn = "/work/porechop.fastq";
-      longFiles = [[longIn, pc.stdout]];
+      longFiles = [[longIn, pc.stdout]]; // (handed over to the filter below: opts.give)
     }
 
     say(">>> stage filter");
-    const kept = {}; // cleaned reads' bytes, for their statistics
+    const kept = {}; // cleaned reads (gzipped), for their statistics
+    // A long-read filter writes the kept reads to stdout: they go through a pipe
+    // into gzip as they are written (as `filtlong ... | gzip > kept.fastq.gz`),
+    // not into memory whole and then again as gzip's input.
+    const filterLong = async (tool, args) => {
+      const sink = gzipSink();
+      let r;
+      try {
+        r = await runTool(tool, args, null, { files: longFiles, dirs: ["/work"] }, files, say, {},
+          { cwd: "/work", give: true, ...(sink ? { pipeOut: sink.pipe } : {}) });
+      } catch (e) { sink?.cancel(); throw e; }
+      longFiles = [];
+      if (r.code !== 0) { sink?.cancel(); return r; }
+      if (tool === "chopper") say(decoder.decode(r.stderr).trim());
+      say("Compressing the kept reads…");
+      const blob = sink ? await sink.blob : await gzip(r.stdout);
+      outputs[qcName(reads[0])] = blob;
+      kept[qcName(reads[0])] = blob;
+      return r;
+    };
     let res;
     if (type === "short") {
       const args = ["-i", reads[0], "-o", "/work/out/" + qcName(reads[0])];
@@ -205,7 +226,9 @@ export const qc = {
       say("$ fastp " + args.join(" "));
       res = await runTool("fastp", args, null, { files: [], dirs: ["/work/out"] }, files, say, {}, { cwd: "/work" });
       for (const [path, data] of res.changed) {
-        if (path.startsWith("/work/out/")) { outputs[path.slice(10)] = blobOf(data); kept[path.slice(10)] = data; }
+        if (!path.startsWith("/work/out/")) continue;
+        outputs[path.slice(10)] = blobOf(data);
+        if (/\.gz$/.test(path)) kept[path.slice(10)] = outputs[path.slice(10)];
       }
     } else if (values["long-filter"] === "chopper") {
       if (reads.length > 1) throw new Error("chopper takes one long-read file; add one file at a time.");
@@ -214,13 +237,7 @@ export const qc = {
       const args = ["-q", String(values["min-q-long"] || 0), "-l", String(values["min-len-long"] || 1000),
         "-t", "1", "-i", longIn];
       say("$ chopper " + args.join(" "));
-      res = await runTool("chopper", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
-      if (res.code === 0) {
-        say(decoder.decode(res.stderr).trim());
-        say("Compressing the kept reads…");
-        outputs[qcName(reads[0])] = await gzip(res.stdout);
-        kept[qcName(reads[0])] = res.stdout;
-      }
+      res = await filterLong("chopper", args);
     } else {
       const args = ["--min_length", String(values["min-len-long"] || 1000)];
       if (values["keep-percent"]) args.push("--keep_percent", String(values["keep-percent"]));
@@ -228,19 +245,14 @@ export const qc = {
       if (reads.length > 1) throw new Error("Filtlong takes one long-read file; add one file at a time.");
       args.push(longIn);
       say("$ filtlong " + args.join(" "));
-      res = await runTool("filtlong", args, null, { files: longFiles, dirs: ["/work"] }, files, say, {}, { cwd: "/work" });
-      if (res.code === 0) {
-        say("Compressing the kept reads…");
-        outputs[qcName(reads[0])] = await gzip(res.stdout);
-        kept[qcName(reads[0])] = res.stdout;
-      }
+      res = await filterLong("filtlong", args);
     }
 
     say(">>> stage summary");
     const after = [];
     for (const p of reads) {
       const name = qcName(p);
-      if (kept[name]) after.push(await statsOf("/work/" + name.replace(/\.gz$/, ""), kept[name]));
+      if (kept[name]) after.push(await statsOf(null, new File([kept[name]], name)));
     }
     lastRun = { type, before, after, reads: reads.map((p) => p.split("/").pop()), species, contamPct: values["contam-pct"] };
     outputs["qc.log"] = new Blob([log.join("\n") + "\n"]);

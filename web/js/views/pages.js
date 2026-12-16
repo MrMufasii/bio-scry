@@ -1,19 +1,23 @@
 // The simpler tabs: one tool on its own, the genome browser, databases, licences.
 import { $, h, fill, download } from "../ui/dom.js";
 import { app } from "../ui/ctx.js";
+import { BRAND } from "../core/brand.js";
 import { WORKFLOWS } from "../workflows/index.js";
 import { genomeBrowser } from "../browser/genome-browser.js";
 import * as datastore from "../engine/datastore.js";
 import { qc } from "../workflows/qc.js";
 import { setupData } from "../core/runner.js";
+import * as databases from "../core/databases.js";
 
 const TOOLS = WORKFLOWS.filter((w) => !w.mount);
 export const browserHost = h("div.browser-host");
 
 export function toolView(main, r) {
-  const step = app.toolStep(r.id);
+  // (a finished run moves to a result tab of its own; the page then shows the tool's fresh form)
+  let step = app.toolStep(r.id);
   fill(main, step.root);
-  return { primary: () => step.submit(), primaryLabel: () => `Run ${step.wf.name}` };
+  const update = () => { const now = app.toolStep(r.id); if (now !== step) { step = now; fill(main, step.root); } };
+  return { update, shown: update, primary: () => step.submit(), primaryLabel: () => `Run ${step.wf.name}` };
 }
 
 export function browserView(main) {
@@ -27,7 +31,7 @@ export function dataView(main) {
   const list = h("div.data-list");
   fill(main, h("div.doc-head", h("div", h("h1", "Databases & storage"),
     h("p.step-sub", "Some tools need a reference database. Each is downloaded once and kept in this browser's storage on this computer; nothing is uploaded."))),
-  usage, list);
+  usage, databases.card(h, { title: "All of them at once" }), list);
   const showUsage = () => datastore.quota().then(({ quota, usage: used }) => {
     usage.textContent = quota ? `Using ${(used / 1e9).toFixed(1)} GB of the ${(quota / 1e9).toFixed(0)} GB this browser allows.` : "";
   }, () => { usage.textContent = ""; });
@@ -60,13 +64,14 @@ export function aboutView(main) {
   fill(main, h("div.about",
     h("div.doc-head", h("h1", "Licences & references")),
     h("div.about-intro",
-      h("p", "Bio-Scry runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
+      BRAND.notice ? h("p.about-notice", h("b", BRAND.notice[0] + ". "), BRAND.notice[1]) : null,
+      h("p", BRAND.name + " runs established open-source bioinformatics tools, compiled to WebAssembly, inside this browser. Each tool keeps its own licence and authors. The app adds the interface and the glue between tools; it does not change their methods."),
       h("p", "If you publish results, cite the tools that produced them, with the versions listed here. The citation each author asks for is given with its tool."),
       h("p.about-links",
         globalThis.BENCHTOP_CONFIG?.sourceUrl ? h("a", { href: globalThis.BENCHTOP_CONFIG.sourceUrl, target: "_blank", rel: "noopener" }, "Source code, build scripts and patches") : null,
         globalThis.BENCHTOP_CONFIG?.legal ? [h("a", { href: "/app-privacy" }, "Privacy"), h("a", { href: "/app-terms" }, "Terms of use")] : null)),
     h("div.about-tools", search,
-      h("button.btn.quiet", { type: "button", onclick: () => download("bio-scry-references.txt", refsText) }, "Download the reference list")),
+      h("button.btn.quiet", { type: "button", onclick: () => download(BRAND.slug + "-references.txt", refsText) }, "Download the reference list")),
     body));
   import("../core/credits.js").then(({ CREDITS, DATABASES = [], NOTES = [] }) => {
     const doi = (c) => (c.doi ? h("a", { href: "https://doi.org/" + c.doi, target: "_blank", rel: "noopener" }, "doi:" + c.doi) : null);

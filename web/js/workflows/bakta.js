@@ -1,5 +1,6 @@
 // Genome annotation with Bakta (light database).
 import { chartsHost, figure, split, histogram } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 import { formatBp } from "../lib/assembly.js";
 
 const $ = (sel, root) => root.querySelector(sel);
@@ -237,15 +238,11 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
 
     const tsv = outputName({ suffix: ".tsv" });
     const table = $("#feature-table", root);
-    table.innerHTML = `<thead><tr><th>Locus</th><th>Type</th><th class="num">Start</th><th class="num">End</th>
-      <th>Gene</th><th>Product</th></tr></thead>`;
+    table.replaceChildren();
     const charts = chartsHost(root, $("#stats", root));
     charts.hidden = true;
     if (!tsv) return;
-    const SHOWN = 400;
-    const text = await outputs[tsv].text();
-    const every = parseBaktaTsv(text);
-    const rows = every.slice(0, SHOWN + 1);
+    const every = parseBaktaTsv(await outputs[tsv].text());
     const cds = every.filter((r) => r.type === "cds");
     if (cds.length >= 20) {
       const hypo = cds.filter((r) => /hypothetical/i.test(r.product || "")).length;
@@ -260,28 +257,23 @@ await pyodide_js.loadPackage(["biopython"] + [_root + "vendor/bakta/wheels/" + w
         figure("Protein lengths", histogram(cds.map((r) => Math.round((r.stop - r.start + 1) / 3)), { bins: 40, range: [0, 1200], xLabel: "Amino acids", xFmt: (v) => v.toLocaleString(), label: "Protein lengths" }),
           "Most bacterial proteins are 100 to 500 amino acids long. A pile-up of very short ones can mean a fragmented assembly or frameshifts from sequencing errors."));
     }
-    const tbody = document.createElement("tbody");
-    for (const r of rows.slice(0, SHOWN)) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td></td><td></td><td class="num"></td><td class="num"></td><td class="gene"></td><td class="product"></td>`;
-      const td = tr.children;
-      td[0].textContent = r.locus || "";
-      td[1].textContent = r.type;
-      td[2].textContent = r.start.toLocaleString();
-      td[3].textContent = r.stop.toLocaleString();
-      td[4].textContent = r.gene || "";
-      td[5].textContent = r.product || "";
-      if (/hypothetical/i.test(r.product || "")) td[5].classList.add("hypo");
-      tbody.append(tr);
-    }
-    if (rows.length > SHOWN) {
-      const total = text.split("\n").filter((l) => l && !l.startsWith("#")).length;
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td colspan="6" class="more"></td>`;
-      tr.firstChild.textContent = `…and ${(total - SHOWN).toLocaleString()} more features (all are in the downloads)`;
-      tbody.append(tr);
-    }
-    table.append(tbody);
+    // every feature, a row per gene: only the rows in view are drawn
+    dataTable(table, {
+      id: "bakta-features", label: "Features", rows: every, filter: "Filter by gene, product, locus…",
+      columns: [
+        { key: "locus", label: "Locus" },
+        { key: "seq", label: "Contig" },
+        { key: "type", label: "Type" },
+        { key: "start", label: "Start", num: true, text: (r) => (Number.isFinite(r.start) ? r.start.toLocaleString() : "") },
+        { key: "stop", label: "End", num: true, text: (r) => (Number.isFinite(r.stop) ? r.stop.toLocaleString() : "") },
+        { key: "strand", label: "Strand" },
+        { key: "gene", label: "Gene", cls: "gene" },
+        { key: "product", label: "Product", cellCls: (r) => (/hypothetical/i.test(r.product || "") ? "hypo" : "") },
+      ],
+      locus: (r) => (r.seq && r.start ? { chr: r.seq, start: r.start, end: r.stop } : null),
+      browse: root.showInBrowser,
+      save: "features.tsv", empty: "No features.", none: "No feature matches the filter.",
+    });
   },
 };
 

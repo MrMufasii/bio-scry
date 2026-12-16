@@ -74,7 +74,30 @@ build_hmmer() {
                 --host=x86_64-pc-linux-gnu --enable-threads --enable-sse --disable-vmx --disable-neon \
                 > configure.log 2>&1 || { tail -20 configure.log; die "configure failed ($b)"; }
         fi
-        $MAKE_ -j "$JOBS" LDFLAGS="$LINK" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
+        # HMMER reads a profile's numbers with atof: without musl's 128-bit floats
+        # (fast-strtod.c; same doubles, tools/checkm/test-fast-strtod.sh)
+        # shellcheck disable=SC2086
+        emcc -O2 -pthread $MEM64 -c "$HERE/fast-strtod.c" -o "$WORK/fast-strtod.o"
+        # make links a program again only when its objects change: when the link
+        # flags, the shared C layer (tools/common/stdio-lib.sh) or fast-strtod.c
+        # changed, the programs go, so that they are linked with what is current.
+        # -flto as for Bakta's Infernal (tools/bakta/build-tools.sh: the DP loops'
+        # calls to the log-sum helpers are inlined; V8 inlines only a few of them)
+        local opt="$OPT" ld="$LINK $WORK/fast-strtod.o -Wl,--wrap=strtod,--wrap=atof" t
+        case " $OPT " in *" -flto "*) ;; *) opt="$OPT -flto"; ld="$ld -flto" ;; esac
+        if [ "$(cat compile.flags 2>/dev/null)" != "$opt" ]; then
+            $MAKE_ clean > /dev/null 2>&1 || true   # objects compiled with other flags
+            printf '%s' "$opt" > compile.flags
+        fi
+        for t in hmmalign hmmfetch hmmsearch; do
+            t="hmmer/src/$t"
+            if [ -f "$t" ] && { [ "$(cat link.flags 2>/dev/null)" != "$ld" ] || [ "${STDIO_LINK%% *}" -nt "$t" ] \
+                    || [ "$HERE/fast-strtod.c" -nt "$t" ]; }; then
+                mv -f "$t" "$t.old"
+            fi
+        done
+        printf '%s' "$ld" > link.flags
+        $MAKE_ -j "$JOBS" CFLAGS="$opt" LDFLAGS="$ld" > build.log 2>&1 || { grep -E "error" build.log | head; die "Infernal build failed ($b/build.log)"; }
     else
         # Native reference: the SSE code too (not the NEON one, which differs in the
         # last digit of a few E-values/scores): SSE intrinsics through SIMDe

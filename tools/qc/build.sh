@@ -116,9 +116,12 @@ build_filtlong() {
 }
 
 build_readstats() {
+    # zlib-ng, as fracgather: reading the gzip input is most of its time, and
+    # Emscripten's zlib inflates at a third of the speed of the system's zlib
+    [ -f "$ZNG/lib/libz.a" ] || build_zlibng
     local O="$WORK/readstats"; mkdir -p "$O"
     # shellcheck disable=SC2086
-    $CC $OPT -O2 -Wall "$HERE/readstats.c" -o "$O/readstats$EXE" $LINK -lz
+    $CC $OPT -O2 -Wall -I"$ZNG/include" "$HERE/readstats.c" -o "$O/readstats$EXE" "$ZNG/lib/libz.a" $LINK
     install_bin "$O/readstats$EXE" readstats
 }
 

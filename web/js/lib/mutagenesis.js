@@ -17,6 +17,7 @@
 // DOM-free: it runs on the page, in a worker and under Node (test/mutagenesis.test.mjs).
 import { revcomp, translate, codonToAa } from "../browser/seqtools.js";
 import { synonymous } from "./codon.js";
+import { tm } from "./tm.js";
 
 export const DEFAULTS = {
   table: 11,
@@ -165,3 +166,101 @@ export function proteinOf(rec, cds) {
   const coding = codonsOf(rec, cds).map((c) => c.codon).join("");
   return translate(coding, { table: 11 });
 }
+
+// --- any edit, not just one codon -------------------------------------------------------
+// A substitution, an insertion and a deletion are one thing with different numbers in it:
+// the bases from `start` to `end` become `replacement`. Below, that one description drives
+// both primer designs, so the three kinds cannot drift apart.
+
+/**
+ * Replace `[start, end)` of a record with `replacement` (either may be empty).
+ * @returns {{ seq, start, end, replacement, kind, circular, changed: number[], mismatches }}
+ *   `start`/`end` are where the change sits in the NEW sequence, which is what the primer
+ *   designs below need.
+ */
+export function edit(rec, start, end, replacement = "") {
+  const seq = String(rec.seq).toUpperCase();
+  const from = Math.max(0, Math.min(start, seq.length));
+  const to = Math.max(from, Math.min(end, seq.length));
+  const text = String(replacement || "").toUpperCase().replace(/[^ACGTRYSWKMBDHVN]/g, "");
+  if (from === to && !text) throw new Error("That change would do nothing.");
+  const next = seq.slice(0, from) + text + seq.slice(to);
+  const kind = !text ? "deletion" : from === to ? "insertion" : to - from === text.length ? "substitution" : "replacement";
+  const changed = [];
+  for (let i = 0; i < text.length; i++) if (seq[from + i] !== text[i]) changed.push(from + i);
+  return { seq: next, start: from, end: from + text.length, replacement: text, kind,
+    circular: !!rec.circular, removed: to - from, changed,
+    mismatches: kind === "substitution" ? changed.length : Math.max(text.length, to - from) };
+}
+
+/** What an edit did, in one line. */
+export function describeEdit(change) {
+  const at = change.start + 1;
+  if (change.kind === "deletion") return `${change.removed} base${change.removed === 1 ? "" : "s"} deleted at ${at}`;
+  if (change.kind === "insertion") return `${change.replacement.length} base${change.replacement.length === 1 ? "" : "s"} inserted at ${at}`;
+  return `${change.removed} base${change.removed === 1 ? "" : "s"} at ${at} replaced by ${change.replacement.length}`;
+}
+
+export const BACK_TO_BACK = {
+  targetTm: 60,       // for the part that sits on the template
+  minAnneal: 18,
+  maxAnneal: 32,
+};
+
+/**
+ * The other way to make a change in a plasmid: two primers back to back, pointing away
+ * from each other, amplifying the whole plasmid as one linear piece which is then closed
+ * again (the Q5 / KLD way). Nothing overlaps, so there is no primer-dimer-shaped product,
+ * and an insertion or a deletion of any size is as easy as a substitution.
+ *
+ * The forward primer sits on the template just after the change and carries whatever is
+ * being put in as a 5' tail. The reverse primer sits just before it, on the other strand,
+ * and is not changed at all.
+ *
+ * `change` is what `edit` above returns, together with the ORIGINAL record, because the
+ * primers have to anneal to the template, not to the product.
+ *
+ * @returns {{ forward, reverse, product, kind, warnings }}
+ */
+export function backToBackPrimers(rec, start, end, replacement = "", opts = {}) {
+  const o = { ...BACK_TO_BACK, ...opts };
+  const seq = String(rec.seq).toUpperCase();
+  const n = seq.length;
+  const from = Math.max(0, Math.min(start, n));
+  const to = Math.max(from, Math.min(end, n));
+  const text = String(replacement || "").toUpperCase();
+  const at = (i) => seq[((i % n) + n) % n];
+  const take = (a, len) => Array.from({ length: len }, (_, k) => at(a + k)).join("");
+  const warnings = [];
+  if (!rec.circular) warnings.push("The template is linear here. Back-to-back primers amplify a whole circle, so this design is meant for a plasmid.");
+
+  // forward: anneals to the template from `to` onwards, grown until it is hot enough
+  let fLen = o.minAnneal;
+  while (fLen < o.maxAnneal && tmOf(take(to, fLen)) < o.targetTm) fLen++;
+  const fAnneal = take(to, fLen);
+  // reverse: anneals to the template ending just before `from`, read on the other strand
+  let rLen = o.minAnneal;
+  while (rLen < o.maxAnneal && tmOf(take(from - rLen, rLen)) < o.targetTm) rLen++;
+  const rAnneal = revcomp(take(from - rLen, rLen));
+
+  const forward = text + fAnneal;
+  const reverse = rAnneal;
+  if (text.length > 40) {
+    warnings.push(`The insertion is ${text.length} bases, which makes a ${forward.length}-base primer. `
+      + "Over about 60 bases an oligo is worth splitting between the two primers, or ordering as a gene fragment.");
+  }
+  if (tmOf(fAnneal) < o.targetTm - 3 || tmOf(rAnneal) < o.targetTm - 3) {
+    warnings.push("One of the annealing parts is cooler than asked for; the sequence either side of the change is AT-rich.");
+  }
+  // the product is the whole plasmid, opened at the change: tail, then everything from `to`
+  // round to `from`
+  const product = text + take(to, n - (to - from));
+  return { forward, reverse, product, kind: !text ? "deletion" : from === to ? "insertion" : "substitution",
+    forwardTm: tmOf(fAnneal), reverseTm: tmOf(rAnneal), forwardAnneal: fAnneal, reverseAnneal: rAnneal,
+    tail: text, warnings };
+}
+
+// The annealing parts are judged by the nearest-neighbour sum (lib/tm.js, the published
+// parameters), not by the QuikChange formula above, which is only for overlapping primers
+// carrying a mismatch.
+const tmOf = (s) => tm(s);

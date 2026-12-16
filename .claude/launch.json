@@ -19,6 +19,16 @@
         "site/dist"
       ],
       "port": 8081
+    },
+    {
+      "name": "infex",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/web/serve.mjs",
+        "8082",
+        "site/dist-infex"
+      ],
+      "port": 8082
     }
   ]
 }

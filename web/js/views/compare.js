@@ -3,6 +3,7 @@ import { h, fill, download, pref, plural, toast } from "../ui/dom.js";
 import { missing } from "../core/runner.js";
 import { app } from "../ui/ctx.js";
 import * as project from "../core/project.js";
+import { classColour } from "../ui/genomeglyph.js";
 
 const parsed = new WeakMap(); // results blob -> rows
 async function amrRows(s) {
@@ -33,10 +34,11 @@ export function compareView(main) {
   fill(main, h("div.doc-head", h("div", h("h1", "Compare samples"), scopeLine), seg), body);
 
   // ---- core-genome tree (the phylogeny tool, fed from the samples) ----
-  const step = app.getCompareStep();
+  // (a finished tree moves to a result tab of its own: the page then takes the fresh step)
+  let step = app.getCompareStep();
   const mine = new WeakSet();
   const picker = h("div.panel.from-samples");
-  const filesOf = (s) => { const a = project.currentAssembly(s); return a ? [a] : [...s.short, ...s.long]; };
+  const filesOf = (s) => { const a = project.filesOfKind(s, "assembly"); return a.length ? a : [...project.filesOfKind(s, "short"), ...project.filesOfKind(s, "long")]; };
   function renderPicker() {
     if (!project.samples.length) return fill(picker, h("p.muted", "No samples yet. Add files below, or add samples first and bring them in from here."));
     const inScope = scoped();
@@ -125,7 +127,7 @@ export function compareView(main) {
     for (const [, v] of cols) { if (bands.at(-1)?.cls === v.cls) bands.at(-1).n++; else bands.push({ cls: v.cls, n: 1 }); }
     fill(matrix, h("table.matrix",
       h("thead",
-        h("tr.bands", h("th"), bands.map((b) => h("th", { colSpan: b.n, title: b.cls }, h("span", b.cls)))),
+        h("tr.bands", h("th"), bands.map((b) => h("th", { colSpan: b.n, title: b.cls, style: `--cls:${classColour(b.cls)}` }, h("span", b.cls)))),
         h("tr.genes", h("th", "Sample"), cols.map(([g, v]) => h("th", { title: `${g} · ${v.cls} · in ${plural(v.n, "sample")}` }, h("span", g))))),
       h("tbody", have.map(([s, rows]) => h("tr",
         h("th", h("a", { href: `#/s/${s.id}/amr` }, s.name)),
@@ -138,6 +140,11 @@ export function compareView(main) {
   }
 
   function update() {
+    if (app.getCompareStep() !== step) {
+      step = app.getCompareStep();
+      fill(treePane, step.root);
+      step.root.querySelector(".wf-head")?.after(picker);
+    }
     const list = scoped();
     fill(scopeLine, app.compareScope
       ? [`Comparing the ${list.length} samples selected in the table: ${list.map((s) => s.name).join(", ")}. `,
@@ -155,5 +162,6 @@ export function compareView(main) {
     }
   }
   update();
-  return { update, primary: () => { if (tab === "tree") step.submit(); }, primaryLabel: () => (tab === "tree" ? "Build the tree" : null) };
+  return { update, showTree: () => { tab = "tree"; update(); }, showGenes: () => { tab = "genes"; update(); },
+    primary: () => { if (tab === "tree") step.submit(); }, primaryLabel: () => (tab === "tree" ? "Build the tree" : null) };
 }

@@ -376,9 +376,9 @@ record per-tool times, timestamped log lines and result checksums in
 ### Low-memory mode
 
 Flye counts k-mers in a fixed 8 GB table (4^17 / 2 bytes at k=17) for raw or older
-reads (not for `--nano-hq`, which uses a minimizer index). Natively the operating
-system only commits the pages it touches, but a browser tab has to allocate the
-whole table and later scan it. Low-memory mode (`FLYE_HASH_KMER_COUNTER=1`, an option
+reads (not for `--nano-hq`, which uses a minimizer index). Native Flye fills the
+whole table too (8.1 GB on the 500 kb set, measured with `tools/flye/native-memory.py`),
+and so does the browser (8.8 GB). Low-memory mode (`FLYE_HASH_KMER_COUNTER=1`, an option
 in the web app) counts in Flye's hash table instead. The frequencies are the same, but
 the table is iterated in a different order, so assemblies can differ by a few bases
 (2 bp on the 500 kb set). The default stays exactly upstream.
@@ -408,6 +408,10 @@ tools/flye/
   build-wasm.sh                 build flye-modules, flye-minimap2, flye-samtools
   test-node.sh                  run Flye's Python driver against the WebAssembly tools
   test_parallel_merge.py        parallel Python stages == sequential, byte for byte
+  test-browser.mjs              the Flye page in headless Chrome: time and memory per stage
+  native-memory.py              native Flye's memory per stage, measured the same way
+  patch-web-alignment.py        web build: minimap2 | samtools view | sort streamed again
+  check-batch-sizes.sh          minimap2 -K and samtools sort -m leave alignments unchanged
   patches/flye-mingw.patch      portability patch (from Flye-for-Windows)
   patches/flye-low-memory-kmer-counter.patch   runtime low-memory switch
   patches/flye-buffered-polisher-output.patch  no per-bubble flush in the polisher
@@ -669,6 +673,28 @@ forwards tool requests ◀─── Python driver (Flye, spades.py,    spades-co
     mappers, 1 to 8 GB for the others) instead of 16 GB each, and idle hosts are made to
     collect when a tool waits for memory. A tool that outgrows its ceiling stops with an
     out-of-memory error.
+- **Memory.** Memory, not CPU, decides whether a large run works on an ordinary
+  16 GB computer. On a 480 Mb nanopore read set (Flye, 8 threads, Chrome on a Mac; the
+  physical footprint of all of Chrome's processes, sampled every second) the browser
+  now peaks at 5.5 GB against native Flye's 4.0 GB, in the same time (245 s and 244 s).
+  It peaked at 13.3 GB before. By stage: assembly 2.7 GB (native 2.4), consensus 4.6 (3.5),
+  repeat graph 1.5 (0.5), polishing 5.5 (4.0). The rest is Chrome itself (0.6 GB for an idle
+  page), the Python runtimes, and intermediate files that native Flye keeps on disk.
+  The output is unchanged: single-threaded, `assembly.fasta` and `assembly_graph.gfa` are
+  byte-identical to before. The changes, all in the engine, so every tool gets them:
+  - A finished tool's memory goes back at once. Chrome returns it only at the tool host's
+    next full garbage collection, 15 to 30 s later, even when the worker is ended; one large
+    ArrayBuffer that is never touched makes V8 collect straight away (`tools.js: release`).
+  - Piped tools run at the same time, joined by shared-memory pipes, as in a shell (Flye's
+    `minimap2 | samtools view | samtools sort`, which the web build had split into steps
+    holding every alignment in memory).
+  - Python reads a tool's output as the tool writes it (`samtools view` per region), as
+    from a real process, instead of getting it whole and copying it.
+  - Large inputs and databases are read from their file as tools read them, not loaded first.
+  - Files of 1 MB or more pass between a Python driver and the tools in shared memory (one
+    copy, not one each), and the page drops its copy when the driver deletes or changes a file.
+  - Helper Pythons end after each parallel stage (a Python's memory never shrinks), and the
+    coordinator takes their results one at a time.
 
 ## Roadmap
 

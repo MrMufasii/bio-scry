@@ -1,0 +1,338 @@
+--- a/src/common/parallel.h
++++ b/src/common/parallel.h
+@@ -8,6 +8,7 @@
+ #include <thread>
+ #include <mutex>
+ #include <condition_variable>
++#include <pthread.h>
+ 
+ #include "progress_bar.h"
+ 
+@@ -74,13 +75,7 @@
+ 		{
+ 			const std::function<void(size_t)>* task;
+ 			size_t count;
+-			{
+-				std::unique_lock<std::mutex> lock(_mutex);
+-				_cvWork.wait(lock, [this, myBatch] {return _batch != myBatch;});
+-				myBatch = _batch;
+-				task = _task;
+-				count = _count;
+-			}
++			this->waitForBatch(myBatch, task, count);
+ 
+ 			while (true)
+ 			{
+@@ -94,6 +89,26 @@
+ 				}
+ 			}
+ 		}
++	}
++
++	//The idle wait, on the pthread calls themselves and with no C++ object alive
++	//around it. WebAssembly: when the program exits, its sleeping threads are
++	//taken out of their wait by unwinding to the worker's event loop
++	//(tools/common/thread-exit.c). std::condition_variable::wait is noexcept, so
++	//that unwinding through it ended in std::terminate: every worker printed
++	//"Aborted()" and the exit was not clean. Same behaviour as the wait it replaces.
++	void waitForBatch(size_t& myBatch, const std::function<void(size_t)>*& task,
++					  size_t& count)
++	{
++		pthread_mutex_lock(_mutex.native_handle());
++		while (_batch == myBatch)
++		{
++			pthread_cond_wait(_cvWork.native_handle(), _mutex.native_handle());
++		}
++		myBatch = _batch;
++		task = _task;
++		count = _count;
++		pthread_mutex_unlock(_mutex.native_handle());
+ 	}
+ 
+ 	size_t 					_numThreads;
+--- a/src/sequence/alignment.cpp
++++ b/src/sequence/alignment.cpp
+@@ -3,6 +3,9 @@
+ //Released under the BSD license (see LICENSE file)
+ 
+ #include <chrono>
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
+ #include <iomanip>
+ 
+ #include "alignment.h"
+@@ -240,35 +243,94 @@
+ 	return errRate;
+ }
+ 
++namespace
++{
++	//The letters of seq[start, start + length), runs of one letter reduced to one
++	//if doCompression: the string homopolymerCompression(...).seq.str() gives,
++	//without packing it into a DnaSequence and reading it back.
++	void compressedLetters(const DnaSequence& seq, int32_t start, int32_t length,
++						   bool doCompression, std::string& out)
++	{
++		out.clear();
++		for (size_t i = 0; i < (size_t)length; ++i)
++		{
++			char letter = seq.at(i + start);
++			if (!doCompression || i == 0 || out.back() != letter) out += letter;
++		}
++	}
++}
++
++//The edit distance is what upstream computes; how it gets there is cheaper.
++//WebAssembly runs this function about 1.5 times slower than native code (every
++//read and write of 64-bit memory is checked), and it is three quarters of the
++//first assembly of a deep read set. So:
++// - the two sequences go to edlib as the letters they are (see above);
++// - edlib's search for the band starts from the overlap's k-mer divergence
++//   estimate, not from 64: upstream doubles k from 64 until the distance fits,
++//   each pass costing in proportion to k. The estimate is low by a steady
++//   factor (1.4 to 1.9 for 9 in 10 overlaps of nanopore reads), so twice the
++//   estimate nearly always fits at once. If it doesn't, k doubles as before. A
++//   pass that fits returns the exact distance whatever k was, so the result is
++//   the same number.
++// - edlib's result is freed (upstream leaks 4 bytes and their bookkeeping per call).
+ float getAlignmentErrEdlib(const OverlapRange& ovlp, const DnaSequence& trgSeq,
+ 					  	   const DnaSequence& qrySeq, float maxAlnErr, bool useHpc)
+ {
++	//(not used here, as upstream; kept because making it draws from rand(),
++	//which the coverage estimate also draws from)
+ 	thread_local ThreadMemPool buf;
+ 	buf.cleanIter();
+ 
+-	auto trgCompressed = homopolymerCompression(trgSeq, ovlp.curBegin, 
+-												ovlp.curRange(), useHpc);
+-	auto qryCompressed = homopolymerCompression(qrySeq, ovlp.extBegin, 
+-												ovlp.extRange(), useHpc);
++	thread_local std::string trgLetters;
++	thread_local std::string qryLetters;
++	compressedLetters(trgSeq, ovlp.curBegin, ovlp.curRange(), useHpc, trgLetters);
++	compressedLetters(qrySeq, ovlp.extBegin, ovlp.extRange(), useHpc, qryLetters);
++	const size_t maxLength = std::max(qryLetters.length(), trgLetters.length());
+ 
+ 	(void)maxAlnErr;
+-	//int bandWidth = std::max(10.0f, maxAlnErr * std::max(ovlp.curRange(), 
+-	//													 ovlp.extRange()));
+-	//letting edlib find k byt iterating over powers of 2. Seems like
+-	//it is in fact a little faster, than having a hard upper limit.
+-	auto edlibCfg = edlibNewAlignConfig(-1, EDLIB_MODE_NW, 
++	int startK = 64;
++	if (ovlp.seqDivergence > 0.0f && ovlp.seqDivergence < 1.0f)
++	{
++		startK = std::max(64, (int)(2.0f * ovlp.seqDivergence * maxLength) + 64);
++	}
++	auto edlibCfg = edlibNewAlignConfig(startK == 64 ? -1 : -startK, EDLIB_MODE_NW, 
+ 										EDLIB_TASK_DISTANCE, nullptr, 0);
+-	auto result = edlibAlign(&qryCompressed.seq.str().c_str()[0], qryCompressed.seq.length(),
+-							 &trgCompressed.seq.str().c_str()[0], trgCompressed.seq.length(), 
++	auto result = edlibAlign(qryLetters.c_str(), qryLetters.length(),
++							 trgLetters.c_str(), trgLetters.length(), 
+ 							 edlibCfg);
+-	//Logger::get().debug() << result.editDistance << " " << result.alignmentLength;
+-	if (result.editDistance < 0)
++	const int editDistance = result.editDistance;
++	edlibFreeAlignResult(result);
++#ifdef FLYE_EDLIB_CHECK
++	//test builds (-DFLYE_EDLIB_CHECK): upstream's way must give the same distance
+ 	{
++		auto trgOld = homopolymerCompression(trgSeq, ovlp.curBegin, ovlp.curRange(), useHpc);
++		auto qryOld = homopolymerCompression(qrySeq, ovlp.extBegin, ovlp.extRange(), useHpc);
++		auto oldResult = edlibAlign(&qryOld.seq.str().c_str()[0], qryOld.seq.length(),
++									&trgOld.seq.str().c_str()[0], trgOld.seq.length(),
++									edlibNewAlignConfig(-1, EDLIB_MODE_NW, EDLIB_TASK_DISTANCE, nullptr, 0));
++		static std::atomic<long long> checked{0}, direct{0};
++		++checked;
++		if (editDistance >= 0 && editDistance <= startK) ++direct;
++		if (oldResult.editDistance != editDistance || qryOld.seq.length() != qryLetters.length() ||
++			trgOld.seq.length() != trgLetters.length() || qryOld.seq.str() != qryLetters ||
++			trgOld.seq.str() != trgLetters)
++		{
++			fprintf(stderr, "EDLIB CHECK FAILED: %d vs %d\n", oldResult.editDistance, editDistance);
++			abort();
++		}
++		if (checked % 2000000 == 0)
++		{
++			fprintf(stderr, "edlib check: %lld distances equal, %lld found in the first pass\n",
++					(long long)checked, (long long)direct);
++		}
++		edlibFreeAlignResult(oldResult);
++	}
++#endif
++	if (editDistance < 0)
++	{
+ 		return 1.0f;
+ 	}
+-	return (float)result.editDistance / std::max(qryCompressed.seq.length(), 
+-												 trgCompressed.seq.length());
+-	//return (float)result.editDistance / result.alignmentLength;
++	return (float)editDistance / maxLength;
+ }
+ 
+ 
+--- a/src/sequence/edlib.cpp
++++ b/src/sequence/edlib.cpp
+@@ -193,7 +193,11 @@
+     int k = config.k;
+     if (k < 0) { // If valid k is not given, auto-adjust k until solution is found.
+         dynamicK = true;
+-        k = WORD_SIZE; // Gives better results than smaller k.
++        // (Flye's WebAssembly build: -1 starts at WORD_SIZE as before; any other
++        // negative k starts the doubling at -k, for a caller with an estimate.
++        // The distance found is the same whatever the start: a pass with a k
++        // below the distance finds nothing, and the next k is tried.)
++        k = (k == -1) ? WORD_SIZE : -k;
+     }
+ 
+     do {
+@@ -779,13 +783,31 @@
+         const Word* Peq_c = Peq + *targetChar * maxNumBlocks;
+ 
+         //----------------------- Calculate column -------------------------//
+-        int hout = 1;
++        // (Flye, WebAssembly build: calculateBlock written out with the carry
++        // between blocks kept as two bits, hp = 1 when hout is +1 and hm = 1
++        // when it is -1: the same arithmetic with a shorter dependency chain
++        // from one block to the next, which V8 compiles less well than clang.)
++        Word hp = 1, hm = 0;
+         bl = blocks + firstBlock;
+-        for (int b = firstBlock; b <= lastBlock; b++) {
+-            hout = calculateBlock(bl->P, bl->M, Peq_c[b], hout, bl->P, bl->M);
+-            bl->score += hout;
+-            bl++;
++        const Word* eqp = Peq_c + firstBlock;
++        Block* const blEnd = blocks + lastBlock + 1;
++        for (; bl < blEnd; bl++, eqp++) {
++            const Word Pv = bl->P, Mv = bl->M;
++            Word Eq = *eqp;
++            const Word Xv = Eq | Mv;
++            Eq |= hm;
++            const Word Xh = (((Eq & Pv) + Pv) ^ Pv) | Eq;
++            Word Ph = Mv | ~(Xh | Pv);
++            Word Mh = Pv & Xh;
++            const Word hpo = Ph >> (WORD_SIZE - 1), hmo = Mh >> (WORD_SIZE - 1);
++            Ph = (Ph << 1) | hp;
++            Mh = (Mh << 1) | hm;
++            bl->P = Mh | ~(Xv | Ph);
++            bl->M = Ph & Xv;
++            bl->score += (int)hpo - (int)hmo;
++            hp = hpo; hm = hmo;
+         }
++        int hout = (int)hp - (int)hm;
+         bl--;
+         //------------------------------------------------------------------//
+         // bl now points to last block
+--- a/src/sequence/sequence_container.cpp
++++ b/src/sequence/sequence_container.cpp
+@@ -15,6 +15,30 @@
+ 
+ size_t SequenceContainer::g_nextSeqId = 0;
+ 
++namespace
++{
++	//Runs step() until it returns false, calling it through a pointer the
++	//optimizers cannot see through. WebAssembly: an engine moves a function to
++	//optimized code only when it is called again, so a loop over a whole reads
++	//file inside one call ran in the baseline compiler's code to its end
++	//(2-3 times slower). One call per line gets the optimized code.
++	template <class Step>
++	struct PerCall
++	{
++		static bool call(void* step) {return (*static_cast<Step*>(step))();}
++	};
++	template <class Step>
++	void repeatWhile(Step& step)
++	{
++		bool (*volatile call)(void*) = &PerCall<Step>::call;
++		while (call(&step)) {}
++	}
++
++	//zlib reads 8 kb at a time by default (16 kb of an uncompressed file); in
++	//the browser every read is a round trip to another thread
++	const unsigned GZ_BUFFER = 1024 * 1024;
++}
++
+ const FastaRecord::Id FastaRecord::ID_NONE = 
+ 			Id(std::numeric_limits<uint32_t>::max());
+ 
+@@ -153,6 +177,7 @@
+ 		delete[] rawBuffer;
+ 		throw ParseException("Can't open reads file");
+ 	}
++	gzbuffer(fd, GZ_BUFFER);
+ 
+ 	record.clear();
+ 	int lineNo = 1;
+@@ -161,8 +186,9 @@
+ 	std::string nextLine;
+ 	try
+ 	{
+-		while(!gzeof(fd))
++		auto nextStep = [&]() -> bool
+ 		{
++			if (gzeof(fd)) return false;
+ 			//get a new line
+ 			for (;;)
+ 			{
+@@ -177,7 +203,7 @@
+ 				}
+ 			}
+ 
+-			if (nextLine.empty()) continue;
++			if (nextLine.empty()) return true;
+ 			if (nextLine.back() == '\r') nextLine.pop_back();
+ 
+ 			if (nextLine[0] == '>')
+@@ -203,7 +229,9 @@
+ 
+ 			++lineNo;
+ 			nextLine.clear();
+-		}
++			return true;
++		};
++		repeatWhile(nextStep);
+ 		
+ 		if (sequence.empty()) throw ParseException("empty sequence");
+ 		if (header.empty())
+@@ -239,6 +267,7 @@
+ 		delete[] rawBuffer;
+ 		throw ParseException("Can't open reads file");
+ 	}
++	gzbuffer(fd, GZ_BUFFER);
+ 
+ 	record.clear();
+ 	int lineNo = 1;
+@@ -247,8 +276,9 @@
+ 	std::string nextLine;
+ 	try
+ 	{
+-		while (!gzeof(fd))
++		auto nextStep = [&]() -> bool
+ 		{
++			if (gzeof(fd)) return false;
+ 			//get a new line
+ 			for (;;)
+ 			{
+@@ -266,7 +296,7 @@
+ 			if (nextLine.empty()) 
+ 			{
+ 				stateCounter = (stateCounter + 1) % 4;
+-				continue;
++				return true;
+ 			}
+ 			if (nextLine.back() == '\r') nextLine.pop_back();
+ 
+@@ -289,7 +319,9 @@
+ 			stateCounter = (stateCounter + 1) % 4;
+ 			++lineNo;
+ 			nextLine.clear();
+-		}
++			return true;
++		};
++		repeatWhile(nextStep);
+ 	}
+ 	catch (ParseException& e)
+ 	{

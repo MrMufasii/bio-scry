@@ -79,7 +79,7 @@ export function ask({ title, label, value = "", action = "OK", allowEmpty = fals
     const d = dialog({ title, body: h("label.field", h("span.label", label), input), buttons: [
       { label: "Cancel" },
       { label: action, primary: true, run: () => { out = input.value.trim() || (allowEmpty ? "" : null); } }] });
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { out = input.value.trim() || (allowEmpty ? "" : null); d.close(); } });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); out = input.value.trim() || (allowEmpty ? "" : null); d.close(); } });
     d.el.addEventListener("close", () => resolve(out));
     input.focus();
     input.select();

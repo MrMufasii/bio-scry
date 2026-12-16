@@ -5,11 +5,12 @@
 // seeds, then alignment); type words and it searches names, descriptions and feature
 // names. Which one it is, is decided from what was typed, and said out loud, so nobody
 // wonders why a search for "ampR" returned nothing.
-import { h, fill, bp, download, toast, pref, plural } from "../ui/dom.js";
+import { h, fill, bp, download, pref, plural } from "../ui/dom.js";
 import { app } from "../ui/ctx.js";
 import * as library from "../core/library.js";
 import { search } from "../lib/search.js";
 import { cleanSequence } from "../browser/seqtools.js";
+import { viewGenome } from "./common.js";
 
 const PCT = [100, 99, 98, 95, 90, 85, 80, 70];
 const looksLikeSequence = (text) => {
@@ -53,7 +54,7 @@ export function findView(main) {
         if (!file) continue;
         for (const contig of await readSequenceFile(file)) {
           list.push({ id: `sample:${s.id}:${contig.name}`, name: `${s.name} · ${contig.name}`, seq: contig.seq,
-            circular: false, kind: "assembly", sample: s });
+            circular: false, kind: "assembly", sample: s, contig: contig.name });
         }
       }
     }
@@ -130,8 +131,8 @@ export function findView(main) {
 
   function open(hit) {
     if (hit.subject.kind === "assembly") {
-      app.go(`#/browser`);
-      return toast(`${hit.name}: ${(hit.start + 1).toLocaleString()}–${hit.end.toLocaleString()}`);
+      // the sample's genome, with the hit selected (and a margin either side)
+      return viewGenome(hit.subject.sample, { chr: hit.subject.contig, start: Math.max(0, hit.start), end: hit.end, exact: true, name: queryName || "" });
     }
     app.seqGoto = { id: hit.subject.id, start: hit.start, end: Math.min(hit.end, hit.subject.seq.length),
       strand: hit.strand === "-" ? -1 : 1 };

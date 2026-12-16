@@ -83,6 +83,8 @@ def setup(spades_py, cpp_functions=None):
 
 _parallel_workers = 1
 _CHUNKS_PER_WORKER = 6
+_ALIGN_ROUNDS = 4            # long-read alignment: rounds, and jobs per helper in each
+_ALIGN_JOBS_PER_WORKER = 6
 
 
 def enable_parallel(workers):
@@ -106,15 +108,26 @@ def _make_pool(base):
 
 def _pmap(calls):
     """Run [(function, args, kwargs)] on the helper Pythons; results in call order."""
+    return _pmap_collect(_pmap_start(calls))
+
+
+def _pmap_start(calls):
+    """Hand a parallel stage to the helpers and return at once (the page runs the jobs
+    while this Python goes on); _pmap_collect waits for the results."""
     import pickle
     import biobridge
     import js
-    from pyodide.ffi import run_sync, to_js
+    from pyodide.ffi import to_js
     ctx = pickle.dumps(calls, protocol=pickle.HIGHEST_PROTOCOL)
-    res = run_sync(js.bioParallelMap(biobridge._CALL_JOB, "", to_js(memoryview(ctx)), len(calls),
-                                     to_js([]), _parallel_workers))
+    return js.bioParallelMap(biobridge._CALL_JOB, "", to_js(memoryview(ctx)), len(calls),
+                             to_js([]), _parallel_workers)
+
+
+def _pmap_collect(promise):
+    import pickle
+    from pyodide.ffi import run_sync
     out = []
-    for r in res:
+    for r in run_sync(promise):
         ok, value = pickle.loads(bytes(r.to_py()))
         if not ok:
             raise value
@@ -149,16 +162,42 @@ def _parallel_seqan(func, arg_list):
     refs = [(r.name, r.sequence) for r in reference_dict.values()]
     params = (ua.VERBOSITY, scoring.match, scoring.mismatch, scoring.gap_open, scoring.gap_extend,
               low_score_threshold, keep_bad, sensitivity or 0)
-    reads = [(a[0].name, a[0].sequence, ';'.join(x.get_concise_string() for x in a[9]))
-             for a in arg_list if a[0].get_length() >= min_align_length]
 
-    chunks = _chunks(reads, _parallel_workers * _CHUNKS_PER_WORKER, lambda r: len(r[1]))
-    results = _pmap([(align_chunk, (refs, params, chunk), {}) for chunk in chunks])
+    def aligned(a):
+        return a[0].get_length() >= min_align_length
+
+    # The reads go in rounds (consecutive reads, about equal total length). While the
+    # helpers align one round, this Python runs Unicycler's per-read code on the round
+    # before (natively the two overlap too: threads, the C++ outside the GIL). Each
+    # round is a stage of its own, so its helpers hold one round's reads and alignments
+    # and end with it; within a round, many small jobs keep the helpers evenly busy.
+    # Every helper receives (and unpickles) all of its stage, not only its own jobs, so
+    # each job's reads also go compressed and a helper expands only the job it runs.
+    nrounds = _ALIGN_ROUNDS if sum(1 for a in arg_list if aligned(a)) >= \
+        _ALIGN_ROUNDS * _parallel_workers * _ALIGN_JOBS_PER_WORKER else 1
+    rounds = _chunks(list(range(len(arg_list))), nrounds,
+                     lambda i: len(arg_list[i][0].sequence) if aligned(arg_list[i]) else 0)
+
+    def start(round_indices):
+        reads = [(arg_list[i][0].name, arg_list[i][0].sequence,
+                  ';'.join(x.get_concise_string() for x in arg_list[i][9]))
+                 for i in round_indices if aligned(arg_list[i])]
+        if not reads:
+            return None, []
+        chunks = _chunks(reads, _parallel_workers * _ALIGN_JOBS_PER_WORKER, lambda r: len(r[1]))
+        calls = [(align_chunk_packed, (refs, params, _pack(chunk)), {}) for chunk in chunks]
+        return _pmap_start(calls), [[n for n, _q, _m in chunk] for chunk in chunks]
+
     done = {}
-    for chunk, value in zip(chunks, results):
-        for (name, _seq, _mm), per_sensitivity in zip(chunk, value):
-            for s, out in enumerate(per_sensitivity):
-                done[(name, s)] = out
+
+    def collect(started):
+        promise, names = started
+        if promise is None:
+            return
+        for chunk_names, value in zip(names, _pmap_collect(promise)):
+            for name, per_sensitivity in zip(chunk_names, value):
+                for s, out in enumerate(per_sensitivity):
+                    done[(name, s)] = out
 
     real = ua.semi_global_alignment
 
@@ -168,13 +207,31 @@ def _parallel_seqan(func, arg_list):
                                                 minimap_alignments_str, *rest)
 
     def results():
+        collect(start(rounds[0]))
         ua.semi_global_alignment = precomputed
         try:
-            for a in arg_list:
-                yield func(a)
+            for r, round_indices in enumerate(rounds):
+                ahead = start(rounds[r + 1]) if r + 1 < len(rounds) else None
+                for i in round_indices:
+                    yield func(arg_list[i])
+                if ahead is not None:
+                    collect(ahead)
         finally:
             ua.semi_global_alignment = real
     return results()
+
+
+def _pack(obj):
+    import pickle
+    import zlib
+    return zlib.compress(pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL), 1)
+
+
+def align_chunk_packed(refs, params, packed):
+    """Helper side: align_chunk of a chunk packed by _pack."""
+    import pickle
+    import zlib
+    return align_chunk(refs, params, pickle.loads(zlib.decompress(packed)))
 
 
 _refs_cache = {"refs": None, "ptr": None}
@@ -213,13 +270,76 @@ def _parallel_finalise(arg_list):
     order = [i for c in chunks for i in c]
     n = len(chunks)
     chunks = [order[k::n] for k in range(n)]
-    results = _pmap([(finalise_chunk, ([arg_list[i] for i in c],), {}) for c in chunks])
+    # As for the alignment: every helper unpickles all of a stage, so each job goes as a
+    # compressed pickle of its own bridges, expanded only by the helper that runs it. The
+    # graph and the graph segments (references of the reads' alignments) are what every
+    # bridge points to: they go once, in a shared part each helper expands once.
+    shared = _SharedPickler(arg_list[0][0].graph)
+    jobs = [shared.pack([arg_list[i] for i in c]) for c in chunks]
+    shared_packed = _pack(shared.table())
+    results = _pmap([(finalise_chunk_packed, (shared_packed, job), {}) for job in jobs])
     outputs = [None] * len(arg_list)
     for c, value in zip(chunks, results):
         for i, (output, state) in zip(c, value):
             arg_list[i][0].__dict__.update(state)
             outputs[i] = output
     return iter(outputs)
+
+
+class _SharedPickler:
+    """Pickles objects with the graph and every graph-segment Reference left out (by
+    name); table() is what was left out, for _shared_loads."""
+
+    def __init__(self, graph):
+        self.graph = graph
+        self.refs = {}
+
+    def pack(self, obj):
+        import io
+        import pickle
+        import zlib
+        graph, refs = self.graph, self.refs
+
+        class P(pickle.Pickler):
+            def persistent_id(self, o):
+                if o is graph:
+                    return ("graph",)
+                if type(o).__name__ == "Reference" and type(o).__module__.endswith("read_ref"):
+                    if refs.setdefault(o.name, o) is o:
+                        return ("ref", o.name)
+                return None
+
+        buf = io.BytesIO()
+        P(buf, protocol=pickle.HIGHEST_PROTOCOL).dump(obj)
+        return zlib.compress(buf.getvalue(), 1)
+
+    def table(self):
+        return (self.graph, self.refs)
+
+
+_shared_cache = {"packed": None, "table": None}
+
+
+def _shared_loads(shared_packed, packed):
+    import io
+    import pickle
+    import zlib
+    if _shared_cache["packed"] is not shared_packed:
+        _shared_cache.update(packed=None, table=None)
+        _shared_cache.update(packed=shared_packed,
+                             table=pickle.loads(zlib.decompress(shared_packed)))
+    graph, refs = _shared_cache["table"]
+
+    class U(pickle.Unpickler):
+        def persistent_load(self, pid):
+            return graph if pid[0] == "graph" else refs[pid[1]]
+
+    return U(io.BytesIO(zlib.decompress(packed))).load()
+
+
+def finalise_chunk_packed(shared_packed, packed):
+    """Helper side: finalise_chunk of bridges packed by _SharedPickler."""
+    return finalise_chunk(_shared_loads(shared_packed, packed))
 
 
 def finalise_chunk(chunk):

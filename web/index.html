@@ -5,9 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bio-Scry</title>
   <meta name="description" content="Bio-Scry: bacterial genomics that runs entirely in your browser. Nothing is uploaded.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56' stroke='%2311161b' stroke-width='2.6'/%3E%3Cpath d='M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26' stroke='%23d9541f' stroke-width='2.6'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%2311161b'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M20.42 13.18A8.5 8.5 0 1 1 13.04 3.56' stroke='%2317212c' stroke-width='2.6'/%3E%3Cpath d='M14.91 4.01A8.5 8.5 0 0 1 20.47 11.26' stroke='%231f4fa8' stroke-width='2.6'/%3E%3Ccircle cx='12' cy='12' r='3.2' fill='%2317212c'/%3E%3C/svg%3E">
   <link rel="preload" href="fonts/ibm-plex-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/start.css">
+  <link rel="stylesheet" href="css/wga.css">
+  <link rel="stylesheet" href="css/bench.css">
+  <link rel="stylesheet" href="css/isolate.css">
+  <link rel="stylesheet" href="css/comparison.css">
   <script src="config.js"></script>
   <script type="module" src="js/app.js"></script>
 </head>
@@ -33,6 +38,7 @@
         <button type="button" class="icon-btn" id="prefs-btn" title="Preferences" aria-label="Preferences"></button>
       </div>
     </header>
+    <nav class="siderail" id="siderail" aria-label="Sections"></nav>
     <aside class="nav" id="nav" aria-label="Navigator"><div class="tree" id="tree"></div></aside>
     <div class="split split-v" id="nav-split" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
     <section class="work">
@@ -106,12 +112,20 @@
         <input id="threads" type="number" min="1" max="64">
       </div>
 
+      <div class="field cap-field">
+        <label class="check"><input type="checkbox" id="cap-coverage" checked> <span><strong>Cap reads at 40x</strong> <small>recommended</small></span></label>
+        <p class="hint cap-note" id="cap-note"></p>
+      </div>
+
       <details class="field advanced">
         <summary>Advanced</summary>
         <label class="check"><input type="checkbox" id="meta"> Metagenome / uneven coverage (<code>--meta</code>)</label>
         <label class="check"><input type="checkbox" id="low-memory"> Low-memory mode <small>uses far less memory than Flye's 8 GB k-mer table; results can differ from standard Flye by a few bases</small></label>
         <label class="label" for="iterations">Polishing rounds</label>
         <input id="iterations" type="number" min="0" max="5" value="1">
+        <label class="label" for="asm-coverage">Your own coverage limit <small>(optional, <code>--asm-coverage</code>)</small></label>
+        <input id="asm-coverage" type="number" min="1" step="1" placeholder="e.g. 40">
+        <p class="hint" id="asm-coverage-note">For very deep read sets: the first assembly uses only the longest reads up to this coverage, which is much faster and lighter. All reads are still used for the steps after it. Needs a genome size. Untick "Cap reads at 40x" to use this.</p>
       </details>
 
       <div class="actions">
@@ -142,7 +156,7 @@
         <svg id="contig-map" role="img" aria-label="Contigs drawn to scale"></svg>
         <figcaption>Contigs to scale. Rings are circular (complete) sequences; bars are linear.</figcaption>
       </figure>
-      <table class="contigs" id="contig-table"></table>
+      <div class="dt-host" id="contig-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -217,7 +231,7 @@
         <svg id="contig-map" role="img" aria-label="Contigs drawn to scale"></svg>
         <figcaption>Contigs to scale. Rings are circular (complete) sequences; bars are linear.</figcaption>
       </figure>
-      <table class="contigs" id="contig-table"></table>
+      <div class="dt-host" id="contig-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -317,7 +331,7 @@
         <img alt="Circular genome plot: genes on both strands, GC content and GC skew">
         <figcaption>Bakta's genome plot: genes on each strand, RNA genes, GC content and GC skew.</figcaption>
       </figure>
-      <div class="table-wrap"><table class="contigs features" id="feature-table"></table></div>
+      <div class="dt-host" id="feature-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -404,12 +418,8 @@
       <dl class="stats" id="stats"></dl>
       <h4 class="sub-head" id="effect-head" hidden>What the variants do <small>(each variant counted once, by its most severe effect)</small></h4>
       <dl class="stats var-effects" id="effect-stats"></dl>
-      <div class="var-filters" id="var-filters" hidden>
-        <select id="var-effect" aria-label="Effect"></select>
-        <input id="var-search" type="search" aria-label="Filter the table" spellcheck="false">
-        <span class="hint" id="var-count"></span>
-      </div>
-      <div class="table-wrap"><table class="contigs features variants" id="variant-table"></table></div>
+      <select id="var-effect" aria-label="Effect" hidden></select>
+      <div class="dt-host" id="variant-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -752,18 +762,16 @@
       <h4 class="sub-head">Drug classes per genome</h4>
       <div class="table-wrap"><table class="contigs amr-classes" id="class-table"></table></div>
       <h4 class="sub-head">All hits</h4>
-      <div class="amr-filters">
-        <select id="amr-kind" aria-label="Type">
-          <option value="">All types</option>
-          <option value="resistance">Resistance genes</option>
-          <option value="mutation">Point mutations</option>
-          <option value="virulence">Virulence factors</option>
-          <option value="stress">Stress / other</option>
-          <option value="plasmid">Plasmid replicons</option>
-        </select>
-        <select id="amr-genome" aria-label="Genome"></select>
-      </div>
-      <div class="table-wrap"><table class="contigs amr-hits" id="amr-table"></table></div>
+      <select id="amr-kind" aria-label="Type">
+        <option value="">All types</option>
+        <option value="resistance">Resistance genes</option>
+        <option value="mutation">Point mutations</option>
+        <option value="virulence">Virulence factors</option>
+        <option value="stress">Stress / other</option>
+        <option value="plasmid">Plasmid replicons</option>
+      </select>
+      <select id="amr-genome" aria-label="Genome"></select>
+      <div class="dt-host" id="amr-table"></div>
       <p class="data-help">AMRFinderPlus methods: <code>EXACTX/P</code>, <code>ALLELEX/P</code> exact matches; <code>BLASTX/P</code> close matches; <code>PARTIALX/P</code> partial; <code>POINTX/N</code> point mutations; <code>HMM</code> protein family. abricate hits are nucleotide BLAST matches (default at least 80% identity and coverage).</p>
       <div class="downloads" id="downloads"></div>
     </section>
@@ -828,7 +836,7 @@
         <svg id="contig-map" role="img" aria-label="Contigs drawn to scale"></svg>
         <figcaption>Contigs to scale. Rings are circular (complete) sequences; bars are linear.</figcaption>
       </figure>
-      <table class="contigs" id="contig-table"></table>
+      <div class="dt-host" id="contig-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -881,6 +889,7 @@
           <span class="gbt-resolved" id="gbt-resolved"></span>
           <span class="gbt-grow"></span>
           <button type="button" class="btn quiet" id="gbt-bookmark" title="Remember the region for this session">Bookmark</button>
+          <button type="button" class="btn quiet" id="gbt-fig" title="Save what is in view as a figure for a paper">Figure</button>
           <button type="button" class="btn quiet" id="gbt-svg" title="Save the browser picture as SVG">SVG</button>
           <button type="button" class="btn quiet" id="gbt-png" title="Save the browser picture as PNG">PNG</button>
         </div>
@@ -1131,7 +1140,7 @@
         <p class="verdict" id="verdict"></p>
       </div>
       <dl class="stats" id="stats"></dl>
-      <div class="table-wrap"><table class="contigs" id="contig-table"></table></div>
+      <div class="dt-host" id="contig-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -1216,7 +1225,7 @@
       <div class="table-wrap"><table class="contigs plasmids" id="plasmid-table"></table></div>
       <div id="contig-section" hidden>
         <h4>Contigs</h4>
-        <div class="table-wrap"><table class="contigs plasmids" id="contig-table"></table></div>
+        <div class="dt-host" id="contig-table"></div>
       </div>
       <div class="downloads" id="downloads"></div>
     </section>
@@ -1288,8 +1297,68 @@
       </div>
       <div id="gene-section" hidden>
         <h4>Genes not in every genome</h4>
-        <div class="table-wrap"><table class="contigs plasmids" id="gene-table"></table></div>
+        <div class="dt-host" id="gene-table"></div>
       </div>
+      <div class="downloads" id="downloads"></div>
+    </section>
+  </template>
+
+  <template id="tpl-wga">
+    <section class="wf-head">
+      <p class="eyebrow">Compare genomes</p>
+      <h2>Align whole genomes and see what moved, flipped or is missing</h2>
+      <p class="lede">Aligns every pair of genomes with minimap2 and joins the alignments into collinear blocks: stretches in the same order on both genomes. Shows the genomes stacked with bands between the parts they share, a dot plot of any pair, the inversions and rearrangements, and the regions only one genome has. Runs in this browser; nothing is uploaded.</p>
+      <p class="note">For 2 to 16 bacterial genomes: complete genomes or draft assemblies (FASTA), or annotated genomes (GenBank, which adds the genes to the drawing). The contigs of a draft are put in order and orientation along the first genome for the drawing. Each file is one genome.</p>
+    </section>
+
+    <form id="wga-form" class="panel inputs" autocomplete="off">
+      <div class="field reads">
+        <span class="label">Genomes</span>
+        <label class="drop" id="drop">
+          <input type="file" id="reads" accept=".fasta,.fna,.fa,.fas,.fsa,.gb,.gbk,.gbff,.gz" multiple>
+          <span class="drop-icon" aria-hidden="true">⇣</span>
+          <span class="drop-text"><strong>Drop two or more genomes</strong> or click to choose<br><small>FASTA or GenBank, gzipped or not; one genome per file</small></span>
+        </label>
+        <div class="picked" id="picked" hidden></div>
+        <p class="hint" id="wga-detected"></p>
+      </div>
+
+      <div class="field">
+        <label class="label" for="wga-preset">How different the genomes are</label>
+        <select id="wga-preset">
+          <option value="auto">Work it out for each pair (recommended)</option>
+          <option value="asm5">Very close: under 1% different (asm5)</option>
+          <option value="asm10">Close: up to about 5% (asm10)</option>
+          <option value="asm20">More distant: up to about 20% (asm20)</option>
+        </select>
+        <input id="threads" type="hidden">
+      </div>
+
+      <div class="actions">
+        <button type="submit" class="run" id="run">Compare genomes</button>
+        <span class="hint" id="run-hint"></span>
+      </div>
+    </form>
+
+    <section class="panel progress" id="progress" hidden>
+      <div class="progress-head">
+        <h3>Running</h3>
+        <span class="elapsed" id="elapsed">0:00</span>
+      </div>
+      <ol class="gel" id="gel"></ol>
+      <details class="log-wrap">
+        <summary>Log</summary>
+        <pre class="log" id="log"></pre>
+      </details>
+    </section>
+
+    <section class="panel results" id="results" hidden>
+      <div class="results-head">
+        <h3>Genome comparison</h3>
+        <p class="verdict" id="verdict"></p>
+      </div>
+      <dl class="stats" id="stats"></dl>
+      <div id="wga-view"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -1360,7 +1429,7 @@
         <svg id="contig-map" role="img" aria-label="Contigs drawn to scale"></svg>
         <figcaption>Contigs to scale. Rings are circular (complete) sequences; bars are linear.</figcaption>
       </figure>
-      <table class="contigs" id="contig-table"></table>
+      <div class="dt-host" id="contig-table"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>
@@ -1486,12 +1555,12 @@
       </div>
       <dl class="stats" id="stats"></dl>
       <h4 class="sub-head" id="ra-h1"></h4>
-      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table"></table></div>
+      <div class="dt-host ra-wrap" id="ra-table"></div>
       <div id="ra-plots"></div>
       <h4 class="sub-head" id="ra-h2"></h4>
-      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table2"></table></div>
+      <div class="dt-host ra-wrap" id="ra-table2"></div>
       <h4 class="sub-head" id="ra-h3"></h4>
-      <div class="table-wrap ra-wrap"><table class="contigs" id="ra-table3"></table></div>
+      <div class="dt-host ra-wrap" id="ra-table3"></div>
       <div class="downloads" id="downloads"></div>
     </section>
   </template>

@@ -7,8 +7,9 @@
 # the native reference run on the same input (same sources, built natively).
 #
 # Both runs use the Perl helpers in tools/snippy/bin (freebayes-parallel,
-# vcfstreamsort, vcfuniq, vcffirstheader, fasta_generate_regions.py), which
-# replace bash/GNU parallel/Python/vcflib pieces with the same output.
+# vcffirstheader, fasta_generate_regions.py), which replace bash/GNU parallel/
+# Python pieces with the same output, and vcflib's vcfstreamsort and vcfuniq
+# (C++, build-tools.sh vcflib), as the web app does.
 #
 # Usage: tools/snippy/test-node.sh [cpus] [ref.fa] [R1] [R2]
 set -euo pipefail
@@ -28,7 +29,7 @@ NATIVE="$BUILD_ROOT/native/snippy-tools"
 WORK="$BUILD_ROOT/test-snippy-node$V"
 
 rm -rf "$WORK"; mkdir -p "$WORK/bin"
-for tool in samtools bcftools bwa seqtk freebayes vt bgzip tabix; do
+for tool in samtools bcftools bwa seqtk freebayes vt bgzip tabix vcfstreamsort vcfuniq; do
     # stdin/stdout through temp files: NODERAWFS cannot read or write pipes reliably
     cat > "$WORK/bin/$tool" <<EOF
 #!/bin/sh
@@ -58,8 +59,8 @@ run() { # name PATH-prefix perl
     echo "[test] $1: $(( $(date +%s) - start )) s"
 }
 mkdir -p "$BUILD_ROOT/native/pyshim"
-run native "$HERE/bin:$NATIVE:$SNIPPY/bin:$SNIPPY/binaries/noarch" perl
-run wasm "$HERE/bin:$WORK/bin:$SNIPPY/bin:$SNIPPY/binaries/noarch" "$WORK/bin/perl"
+run native "$NATIVE:$HERE/bin:$SNIPPY/bin:$SNIPPY/binaries/noarch" perl
+run wasm "$WORK/bin:$HERE/bin:$SNIPPY/bin:$SNIPPY/binaries/noarch" "$WORK/bin/perl"
 
 # Same sample name on both sides (from the output folder "sample"); ## header
 # lines hold paths and dates.

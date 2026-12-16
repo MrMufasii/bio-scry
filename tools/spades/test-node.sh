@@ -11,7 +11,7 @@ set -euo pipefail
 
 BUILD_ROOT="${BUILD_ROOT:-$HOME/.cache/bioinfo-universal}"
 NATIVE="$BUILD_ROOT/native-spades"
-DIST="$BUILD_ROOT/dist-node/spades"
+DIST="${DIST:-$BUILD_ROOT/dist-node/spades}"   # DIST=...: another build (e.g. dist-node/spades-lto)
 THREADS="${1:-1}"; shift || true
 WORK="$BUILD_ROOT/test-spades-node${NAME:+-$NAME}"
 [ -f "$DIST/spades-core.wasm" ] || { echo "build first: tools/spades/build-wasm.sh" >&2; exit 1; }

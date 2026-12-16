@@ -16,6 +16,7 @@ import { amr } from "./amr.js";
 import { quality } from "./quality.js";
 import { refasm } from "./refasm.js";
 import { pangenome } from "./pangenome.js";
+import { wga } from "./wga.js";
 
 export const WORKFLOWS = [
   qc,
@@ -32,5 +33,6 @@ export const WORKFLOWS = [
   snippy,
   phylo,
   pangenome,
+  wga,
   genomeBrowser,
 ];

@@ -9,6 +9,7 @@
 // and any files are blobs beside it.
 import * as store from "./store.js";
 import { toGenbank, fromGenbank } from "../lib/seqio.js";
+import * as undo from "./undo.js";
 
 export const sequences = [];
 export const alignments = [];
@@ -42,13 +43,14 @@ export async function fullSequence(rec) {
 const summary = (rec) => ({ id: rec.id, kind: "sequence", name: rec.name, type: rec.type || "dna",
   circular: !!rec.circular, description: rec.description || "", length: rec.length ?? (rec.seq || "").length,
   features: rec.features || [], folder: rec.folder || "", tags: rec.tags || [], origin: rec.origin || "",
+  construction: rec.construction || null,
   created: rec.created || now(), modified: rec.modified || now() });
 
 /** Add a sequence to the library. `rec` is a lib/seqio.js record. */
-export async function addSequence(rec, { folder = "", origin = "", tags = [] } = {}) {
+export async function addSequence(rec, { folder = "", origin = "", tags = [], construction = null } = {}) {
   const id = newId("seq");
   const letters = String(rec.seq || "").toUpperCase();
-  const row = summary({ ...rec, id, length: letters.length, folder, origin, tags });
+  const row = summary({ ...rec, id, length: letters.length, folder, origin, tags, construction: construction || rec.construction || null });
   seqCache.set(id, letters);
   await store.putBlob(`${id}/seq`, new Blob([letters], { type: "text/plain" }));
   await store.saveSample(row);
@@ -57,17 +59,63 @@ export async function addSequence(rec, { folder = "", origin = "", tags = [] } =
   return row;
 }
 
+/**
+ * Add several sequences as one step, which Undo takes back together: a designed set of
+ * primers, or a product and the primers that make it. `label` is what Undo says it does.
+ * Returns the rows added.
+ */
+export async function addSequences(list, { label = "add to the library", ...opts } = {}) {
+  const rows = [];
+  for (const rec of list) rows.push(await addSequence(rec, opts));
+  if (!rows.length) return rows;
+  let gone = false;
+  const take = () => {
+    for (const row of rows) {
+      const i = sequences.indexOf(row);
+      if (i >= 0) sequences.splice(i, 1);
+      store.hide(row.id);
+    }
+    changed();
+  };
+  const back = () => {
+    for (const row of rows) if (!sequences.includes(row)) { store.unhide(row.id); sequences.push(row); }
+    changed();
+  };
+  undo.push({ label,
+    undo: take,
+    redo: back,
+    drop: () => {
+      if (gone) return;
+      gone = true;
+      for (const row of rows) {
+        if (sequences.includes(row)) continue;
+        store.drop(row.id).catch((err) => console.warn("not deleted:", err));
+      }
+    } });
+  return rows;
+}
+
 /** Change a sequence: any of its details, and its letters and features together. */
 export async function updateSequence(id, patch) {
   const row = sequences.find((s) => s.id === id);
   if (!row) return null;
+  // a change of name, folder, tags or description can be undone here; the editor keeps
+  // its own undo for the letters and features
+  const DETAILS = ["name", "folder", "tags", "description"];
+  if (patch.seq == null && Object.keys(patch).every((k) => DETAILS.includes(k))) {
+    const was = Object.fromEntries(Object.keys(patch).map((k) => [k, row[k]]));
+    if (Object.keys(patch).some((k) => JSON.stringify(was[k] ?? "") !== JSON.stringify(patch[k] ?? ""))) {
+      undo.push({ label: "name" in patch ? "rename sequence" : "folder" in patch ? "move to a folder" : "edit sequence details",
+        undo: () => updateSequence(id, was), redo: () => updateSequence(id, patch) });
+    }
+  }
   if (patch.seq != null) {
     const letters = String(patch.seq).toUpperCase();
     seqCache.set(id, letters);
     await store.putBlob(`${id}/seq`, new Blob([letters], { type: "text/plain" }));
     row.length = letters.length;
   }
-  for (const k of ["name", "type", "circular", "description", "features", "folder", "tags", "origin"]) {
+  for (const k of ["name", "type", "circular", "description", "features", "folder", "tags", "origin", "construction"]) {
     if (patch[k] !== undefined) row[k] = patch[k];
   }
   row.modified = now();
@@ -76,13 +124,28 @@ export async function updateSequence(id, patch) {
   return row;
 }
 
-export async function removeSequence(id) {
-  const i = sequences.findIndex((s) => s.id === id);
+/**
+ * Take a record out of one of the lists. Its stored data stays, out of sight
+ * (store.hide), until it leaves the undo stack: Undo puts the same row back.
+ */
+function removeUndoably(list, id, label) {
+  const i = list.findIndex((s) => s.id === id);
   if (i < 0) return;
-  sequences.splice(i, 1);
-  seqCache.delete(id);
-  await store.dropRecord(id);
+  const row = list[i];
+  list.splice(i, 1);
+  store.hide(id);
   changed();
+  let gone = false;
+  const out = () => { const k = list.indexOf(row); if (k >= 0) { list.splice(k, 1); store.hide(id); changed(); } };
+  undo.push({ label,
+    undo: () => { if (gone || list.includes(row)) return; store.unhide(id); list.splice(Math.min(i, list.length), 0, row); changed(); },
+    redo: out,
+    drop: () => { if (gone || list.includes(row)) return; gone = true; store.drop(id).catch((err) => console.warn("not deleted:", err)); } });
+}
+
+export async function removeSequence(id, label = "delete sequence") {
+  seqCache.delete(id);
+  removeUndoably(sequences, id, label);
 }
 
 /** A copy, with "copy" added to its name. */
@@ -146,12 +209,8 @@ export async function rowsOf(rec) {
   return rows;
 }
 export async function removeAlignment(id) {
-  const i = alignments.findIndex((a) => a.id === id);
-  if (i < 0) return;
-  alignments.splice(i, 1);
   rowsCache.delete(id);
-  await store.dropRecord(id);
-  changed();
+  removeUndoably(alignments, id, "delete alignment");
 }
 
 // --- Sanger traces -----------------------------------------------------------------------
@@ -174,17 +233,17 @@ export const traceFile = (rec, name) => store.getBlob(`${rec.id}/${name}`);
 export async function updateTraces(id, patch) {
   const row = traceSets.find((t) => t.id === id);
   if (!row) return null;
+  if (Object.keys(patch).length === 1 && "name" in patch && patch.name !== row.name) {
+    const was = row.name;
+    undo.push({ label: "rename traces", undo: () => updateTraces(id, { name: was }), redo: () => updateTraces(id, patch) });
+  }
   Object.assign(row, patch, { modified: now() });
   await store.saveSample(row);
   changed();
   return row;
 }
 export async function removeTraces(id) {
-  const i = traceSets.findIndex((t) => t.id === id);
-  if (i < 0) return;
-  traceSets.splice(i, 1);
-  await store.dropRecord(id);
-  changed();
+  removeUndoably(traceSets, id, "delete traces");
 }
 
 // --- loading and export ------------------------------------------------------------------

@@ -1,0 +1,10 @@
+/* Infex Bioinformatics: Infex's navy and teal in place of the app's accent. */
+:root {
+  --accent: #1a2980; --accent-text: #1a2980; --accent-soft: #e9ecf8; --accent-ink: #fff;
+}
+:root[data-theme="dark"] {
+  --accent: #26d0ce; --accent-text: #4bdcda; --accent-soft: #0e2a2d; --accent-ink: #04191a;
+}
+.brand-mark img, .empty-mark img { width: 100%; height: 100%; border-radius: 22%; display: block; }
+.brand-name i { color: inherit; margin: 0; }
+.about-notice { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; }

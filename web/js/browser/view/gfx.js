@@ -17,7 +17,7 @@ export function readTheme(el) {
     ink: v("--ink", "#11161b"),
     ink2: v("--ink-2", "#4a535d"),
     ink3: v("--ink-3", "#7b8591"),
-    accent: v("--accent", "#d9541f"),
+    accent: v("--accent", "#1f4fa8"),
     font: `11px ${sans}`,
     fontSmall: `10px ${sans}`,
     fontBold: `600 11px ${sans}`,

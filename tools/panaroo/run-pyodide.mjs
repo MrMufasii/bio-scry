@@ -5,7 +5,9 @@
 // Usage: node run-pyodide.mjs [panaroo args...]
 // Env:   BUILD_ROOT (default ~/.cache/bioinfo-universal), PYODIDE_DIR (Pyodide with
 //        its packages: web/vendor/pyodide after tools/web/stage.sh),
-//        PYTHONHASHSEED (passed to the Python, as for the native run), TIMES=1
+//        PYTHONHASHSEED (passed to the Python, as for the native run), TIMES=1,
+//        PANAROO_DIST (another build of dist-node/panaroo), PANAROO_FAST=0,
+//        PROFILE=<file> (cProfile of the whole run, written there; the top 40 printed)
 //
 // BUILD_ROOT and the current directory are mounted at the same paths inside
 // Pyodide, so the tools (separate Node processes) see the same files.
@@ -19,12 +21,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
 const BUILD_ROOT = process.env.BUILD_ROOT || path.join(os.homedir(), ".cache/bioinfo-universal");
 const PYODIDE_DIR = process.env.PYODIDE_DIR || path.join(REPO, "web/vendor/pyodide");
-const DIST = path.join(BUILD_ROOT, "dist-node/panaroo");
+const DIST = process.env.PANAROO_DIST || path.join(BUILD_ROOT, "dist-node/panaroo");
 const TOOL_JS = { "cd-hit": path.join(DIST, "cd-hit.js"), "cd-hit-est": path.join(DIST, "cd-hit-est.js") };
 
 const args = process.argv.slice(2);
 const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
 const env = process.env.PYTHONHASHSEED ? { PYTHONHASHSEED: process.env.PYTHONHASHSEED } : {};
+if (process.env.PANAROO_FAST) env.PANAROO_FAST = process.env.PANAROO_FAST;   // 0: without tools/panaroo/accel; check: both, compared
 // TIMES=1: seconds since the start in front of every line (which stage takes how long)
 const T0 = Date.now();
 const stamp = (s) => (process.env.TIMES ? `[${((Date.now() - T0) / 1000).toFixed(1).padStart(6)}] ` : "") + s + "\n";
@@ -75,6 +78,12 @@ import sys
 sys.path[:0] = ["/opt", "${site}", "${site}/site"]
 import panaroo_bridge
 panaroo_bridge.setup()
-panaroo_bridge.run(list(panaroo_args))
+${process.env.PROFILE ? `
+import cProfile, pstats
+_pr = cProfile.Profile()
+_rc = _pr.runcall(panaroo_bridge.run, list(panaroo_args))
+_pr.dump_stats("${process.env.PROFILE}")
+pstats.Stats(_pr).sort_stats("tottime").print_stats(40)
+_rc` : "panaroo_bridge.run(list(panaroo_args))"}
 `);
 process.exit(rc);

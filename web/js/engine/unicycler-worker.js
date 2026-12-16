@@ -85,8 +85,10 @@ async function runUnicycler({ files, args, env, pythonWorkers }) {
     }
   };
 
-  self.bioParallelMap = (module, func, ctx, njobs, shared, workers) =>
-    client.parallelMap(module, func, ctx, njobs, shared, workers);
+  // Unicycler's parallel stages come in long runs of like size (its alignment
+  // rounds): the same helper Pythons run them all (keep, see pool.js).
+  self.bioParallelMap = (module, func, ctx, njobs, shared, workers, keep) =>
+    client.parallelMap(module, func, ctx, njobs, shared, workers, keep ?? true);
 
   { const p = pyodide.toPy([...args, "-o", OUT_DIR]); pyodide.globals.set("uni_args", p); p.destroy(); } // (not left to the garbage collector: see pyenv.js)
   pyodide.globals.set("python_workers", pythonWorkers || 1);

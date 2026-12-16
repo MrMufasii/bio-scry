@@ -7,14 +7,21 @@ import { register as registerTool, registerScript, serveTools, clearFileCache, s
 import * as datastore from "../engine/datastore.js";
 import { servePython } from "../engine/pool.js";
 import { chartsHost, figure, cumulativeChart, scatter, shortBp } from "../ui/charts.js";
+import { dataTable } from "../ui/table.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
 export const caps = checkCapabilities();
 export const missing = caps.filter((c) => !c.ok);
 
-/** Set by the app: { openBrowser(files, region), fromSample(button, wf, addFiles) }. */
-export const hooks = { openBrowser() {}, fromSample: null };
+/**
+ * Set by the app: { openBrowser(files, region, step), fromSample(button, wf, addFiles),
+ * resultActions(wf, downloads, outputs, inputs, { ok, ownPage }), genomeOpener(step, inputs) }
+ * (resultActions adds what can be done with a finished run's files, next to its downloads;
+ * openBrowser shows the run's genome as a document of its own when the step is known;
+ * genomeOpener gives root.showInGenome to results whose rows are places on the input genome).
+ */
+export const hooks = { openBrowser() {}, fromSample: null, resultActions: null, genomeOpener: null };
 
 // --- events -------------------------------------------------------------------------
 const listeners = new Set();
@@ -181,6 +188,10 @@ export function createStep(wf, { fixedInputs = false, fromSample = true } = {}) 
       else if (step.state === "running") step.abort?.();
     },
   };
+  // (the results know their step: which sample or tool page their genome belongs to)
+  root.step = step;
+  // a tool on its own page (not a sample's step, not the comparison): its runs open as "t:<tool id>"
+  step.toolKey = !fixedInputs && fromSample ? wf.id : null;
 
   // A tool's own page: results on show that came from other files than the ones now chosen.
   const fileSig = (list) => list.map((f) => `${f.name}:${f.size}`).sort().join("|");
@@ -241,7 +252,7 @@ export function createStep(wf, { fixedInputs = false, fromSample = true } = {}) 
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "link from-sample";
-    btn.textContent = "Use a sample's files";
+    btn.textContent = "Use a sample's files or another tool's result";
     btn.addEventListener("click", () => hooks.fromSample?.(btn, wf, addFiles));
     picked.after(btn);
   }
@@ -416,7 +427,8 @@ function execute(step) {
     try { await showResults(wf, root, outputs, ok, files); } catch (err) { appendLog(String(err && err.stack ? (String(err.stack).includes(String(err.message)) ? err.stack : `${err}\n${err.stack}`) : err)); }
     step.setState(ok ? "done" : "failed");
     // a tool's own page keeps its form on top: bring the results into view if it is showing
-    if (ok && !root.classList.contains("fixed-inputs") && root.isConnected) {
+    // (not when the finished run has just moved to a result tab of its own: that opens at its top)
+    if (ok && !root.classList.contains("fixed-inputs") && root.isConnected && !step.resultId) {
       $("#results", root)?.scrollIntoView({ block: "start", behavior: "smooth" });
     }
     resolve({ ok, outputs });
@@ -503,13 +515,13 @@ export function outputName(out, outputs) {
 }
 
 /**
- * "Open in genome browser": the files a workflow names in wf.browse, each an
- * output spec ({ name } or { suffix }, as in wf.outputs) or { input: RegExp } for
- * one of the files the user gave (Snippy's reference).
+ * The files a workflow names in wf.browse, each an output spec ({ name } or { suffix },
+ * as in wf.outputs) or { input: RegExp } for one of the files the user gave (Snippy's
+ * reference). The outputs are not copied: each File is a view of the stored result.
  */
-function addBrowseButton(wf, downloads, outputs, inputs) {
+export function browseFiles(wf, outputs, inputs = []) {
   const files = [];
-  for (const spec of wf.browse) {
+  for (const spec of wf.browse || []) {
     if (spec.input) {
       const f = inputs.find((x) => spec.input.test(x.name));
       if (f) files.push(f);
@@ -518,21 +530,30 @@ function addBrowseButton(wf, downloads, outputs, inputs) {
     const name = outputName(spec, outputs);
     if (name) files.push(new File([outputs[name]], name));
   }
+  return files;
+}
+
+/** "Open in genome browser": the run's genome (see browseFiles), as a document of its own. */
+function addBrowseButton(wf, downloads, outputs, inputs) {
+  const files = browseFiles(wf, outputs, inputs);
+  const root = downloads.closest(".step");
   // (a results table can open them at a place: root.showInBrowser({ chr, start, end }))
-  downloads.closest(".step").showInBrowser = files.length ? (region) => hooks.openBrowser(files, region) : null;
+  root.showInBrowser = files.length ? (region) => hooks.openBrowser(files, region, root.step) : null;
   if (!files.length) return;
   const b = document.createElement("button");
   b.type = "button";
   b.className = "browse";
   b.textContent = "Open in genome browser";
   b.title = files.map((f) => f.name).join(", ");
-  b.addEventListener("click", () => hooks.openBrowser(files));
+  b.addEventListener("click", () => hooks.openBrowser(files, null, root.step));
   downloads.prepend(b);
 }
 
 // --- reference databases ----------------------------------------------------------------
 /** Status and install controls for a workflow's database (wf.data). */
 const dataPanels = new Set(); // every panel's refresh, so an install shows everywhere
+/** Show every database panel as it now is (after an install made elsewhere). */
+export function refreshDataPanels() { for (const s of dataPanels) s(); }
 export function setupData(wf, root, onReady) {
   const panel = $("#data-panel", root);
   const state = $("#data-state", panel);
@@ -641,6 +662,11 @@ export async function showResults(wf, root, outputs, ok, inputs = []) {
   }
   root.showInBrowser = null;
   if (ok && wf.browse) addBrowseButton(wf, downloads, outputs, inputs);
+  // rows that are places on the genome that was screened (resistance genes, plasmid contigs)
+  root.showInGenome = null;
+  try { root.showInGenome = (ok && hooks.genomeOpener?.(root.step, inputs)) || null; } catch (err) { console.warn(err); }
+  try { hooks.resultActions?.(wf, downloads, outputs, inputs, { ok, ownPage: !root.classList.contains("fixed-inputs") }); }
+  catch (err) { console.warn("result actions of", wf.id, err); }
   results.hidden = false;
   const verdict = $("#verdict", root);
   if (wf.renderResults) {
@@ -680,34 +706,21 @@ export async function showResults(wf, root, outputs, ok, inputs = []) {
     wf.coverage === false ? "" : stat(wf.coverageLabel || "Mean coverage", [s.meanCoverage.toFixed(0), "×"]),
   ].join("");
 
-  const table = $("#contig-table", root);
+  // every contig (a fragmented short-read assembly has thousands): only the rows in view are drawn
   const cov = wf.coverage !== false;
-  table.innerHTML = `<thead><tr><th>Contig</th><th class="num">Length</th>${cov ? '<th class="num">Coverage</th>' : ""}
-    ${shapes ? '<th>Shape</th><th class="hide-sm">Repeat</th>' : ""}</tr></thead>`;
-  const tbody = document.createElement("tbody");
-  const SHOWN = 500; // a fragmented short-read assembly can have thousands of contigs
-  for (const c of contigs.slice(0, SHOWN)) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td></td><td class="num"></td>` + (cov ? `<td class="num"></td>` : "") +
-      (shapes ? `<td></td><td class="hide-sm"></td>` : "");
-    const td = [...tr.children];
-    td[0].textContent = c.name;
-    td[1].textContent = c.length.toLocaleString();
-    if (cov) td[2].textContent = (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×";
-    const k = cov ? 3 : 2;
-    if (shapes) {
-      td[k].innerHTML = c.circular ? '<span class="pill circ">circular</span>' : '<span class="pill">linear</span>';
-      td[k + 1].textContent = c.repeat ? "yes" : "";
-    }
-    tbody.append(tr);
-  }
-  if (contigs.length > SHOWN) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="${(shapes ? 5 : 3) - (cov ? 0 : 1)}" class="more"></td>`;
-    tr.firstChild.textContent = `…and ${(contigs.length - SHOWN).toLocaleString()} shorter contigs (all are in the download)`;
-    tbody.append(tr);
-  }
-  table.append(tbody);
+  dataTable($("#contig-table", root), {
+    id: "contigs" + (cov ? "" : "-nocov") + (shapes ? "" : "-noshape"), label: "Contigs", rows: contigs, filter: "Filter contigs",
+    columns: [
+      { key: "name", label: "Contig" },
+      { key: "length", label: "Length", num: true, text: (c) => c.length.toLocaleString() },
+      cov ? { key: "coverage", label: "Coverage", num: true, text: (c) => (Number.isInteger(c.coverage) ? c.coverage : c.coverage.toFixed(1)) + "×" } : null,
+      shapes ? { key: "circular", label: "Shape", value: (c) => (c.circular ? "circular" : "linear"), cellCls: (c) => (c.circular ? "shape-circ" : "") } : null,
+      shapes ? { key: "repeat", label: "Repeat", value: (c) => (c.repeat ? "yes" : "") } : null,
+    ].filter(Boolean),
+    locus: (c) => ({ chr: c.name, start: 1, end: c.length, pad: 0 }),
+    browse: root.showInBrowser,
+    save: "contigs.tsv", empty: "No contigs.", none: "No contig matches the filter.",
+  });
   drawContigMap($("#contig-map", root), contigs);
   // charts: where the assembly's length sits, and which contigs stand apart in read depth
   const mapFigure = $("#contig-map", root).closest("figure");
